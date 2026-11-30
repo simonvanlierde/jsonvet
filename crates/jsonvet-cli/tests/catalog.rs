@@ -271,7 +271,7 @@ fn an_unusable_catalog_schema_does_not_stop_the_other_files() {
         ]})
         .to_string(),
     );
-    std::fs::write(path.join("other.json"), "{}").expect("document");
+    std::fs::write(path.join("other.json"), "{,}").expect("document");
     std::fs::write(path.join("rows.json"), "{\"port\":\"bad\"}").expect("document");
     let args = [
         "--no-config",
@@ -281,7 +281,12 @@ fn an_unusable_catalog_schema_does_not_stop_the_other_files() {
     ];
     let result = run(&path, &args);
     let stderr = String::from_utf8_lossy(&result.stderr);
-    assert_eq!(result.status.code(), Some(0), "{stderr}");
+    // Exit 1: other.json is invalid, so it was checked after package.json's note.
+    assert_eq!(result.status.code(), Some(1), "{stderr}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("other.json"),
+        "{stderr}"
+    );
     assert_eq!(
         stderr.matches("checked without a schema").count(),
         1,
@@ -314,10 +319,65 @@ fn an_unusable_catalog_schema_does_not_stop_the_other_files() {
             "rows.json",
         ],
     );
-    let stdout = String::from_utf8_lossy(&json.stdout);
+    assert_eq!(json.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON report");
+    let notes = report["notes"].as_array().expect("notes");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    let note = notes[0].as_str().expect("note text");
     assert!(
-        stdout.contains("\"notes\"") && stdout.contains("checked without a schema"),
-        "{stdout}"
+        note.starts_with("package.json: checked without a schema")
+            && note.contains("http://127.0.0.1/schema"),
+        "{note}"
     );
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn a_catalog_that_cannot_be_loaded_stops_the_run() {
+    let path = setup();
+    seed(&path.join("cache/jsonvet/schemastore"), CATALOG, "{");
+    let result = run(&path, &["--no-config", "--schema-catalog", "package.json"]);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(2), "{stderr}");
+    assert!(!stderr.contains("checked without a schema"), "{stderr}");
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn catalog_schemas_past_the_run_pattern_limit_stop_the_run_without_a_note() {
+    let path = setup();
+    let cache = path.join("cache/jsonvet/schemastore");
+    // Each URL holds "/json", which the test transport answers without a network.
+    let urls = [
+        "https://www.schemastore.org/json-a.json",
+        "https://www.schemastore.org/json-b.json",
+    ];
+    seed(
+        &cache,
+        CATALOG,
+        &serde_json::json!({"schemas":[
+            {"url":urls[0],"fileMatch":["a.json"]},
+            {"url":urls[1],"fileMatch":["b.json"]}
+        ]})
+        .to_string(),
+    );
+    for (url, name) in urls.iter().zip(["a", "b"]) {
+        let patterns: Vec<_> = (0..600)
+            .map(|i| serde_json::json!({"pattern": format!("^{name}{i}$")}))
+            .collect();
+        seed(
+            &cache,
+            url,
+            &serde_json::json!({"anyOf": patterns}).to_string(),
+        );
+        std::fs::write(path.join(format!("{name}.json")), "\"x\"").expect("document");
+    }
+    let result = run(
+        &path,
+        &["--no-config", "--schema-catalog", "a.json", "b.json"],
+    );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(2), "{stderr}");
+    assert!(!stderr.contains("checked without a schema"), "{stderr}");
     let _ = std::fs::remove_dir_all(path);
 }

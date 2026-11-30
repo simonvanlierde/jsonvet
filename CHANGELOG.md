@@ -23,7 +23,9 @@ breaking public contract.
 
 - With `--schema-catalog`, a matched schema that cannot be used no longer stops the run with exit 2:
   that file gets a note and is checked without a schema, and other files carry on. A catalog that
-  cannot be loaded still exits 2.
+  cannot be loaded still exits 2, and so does a catalog schema that takes the run past 1,000
+  patterns. A cached schema less than a week old that cannot be used is no longer downloaded
+  again on every run, and the note says why it cannot be used instead of giving a download error.
 - A file whose `\u` escapes spell no letter of `$schema`, such as text with every accent
   escaped, is no longer read twice to look for one: 22% faster on 48 MB of such text.
 - `--warn syntax`, `--ignore syntax` and `syntax = "off"` in a settings file now exit 2 like the

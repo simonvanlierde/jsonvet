@@ -1,6 +1,7 @@
 //! Explicit SchemaStore fetching; documents and repository settings never enable it.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,12 +31,13 @@ struct Entry {
     patterns: Vec<Glob>,
 }
 
+#[derive(Default)]
 pub(crate) struct Catalog {
     cache: PathBuf,
     entries: Option<Vec<Entry>>,
     notes: Vec<String>,
     /// Schema URLs that already have a note for being unusable.
-    unusable: std::collections::HashSet<String>,
+    unusable: HashSet<String>,
     /// The first network failure of the run: later downloads fail the same way at once instead
     /// of each waiting for its own timeout.
     down: RefCell<Option<String>>,
@@ -81,9 +83,11 @@ impl Catalog {
             {
                 let name = shown(file).to_string_lossy().into_owned();
                 if !crate::schema::select::names_local_schema(&name, text, settings) {
-                    // Only a failure of the catalog index stops the run.
+                    // A catalog index that cannot be loaded stops the run, and so does a schema
+                    // past the run's pattern limit, as with any other schema.
                     let found = self
                         .schema(&name, schemas)
+                        .and_then(|found| schemas.over().map(|()| found))
                         .map_err(|error| output::printable(&error))?;
                     *schema = match found {
                         Some((url, Err(error))) => {
@@ -128,10 +132,7 @@ impl Catalog {
             .ok_or_else(|| messages::text("catalog.no-cache").to_owned())?;
         Ok(Self {
             cache: base.join("jsonvet/schemastore"),
-            entries: None,
-            notes: Vec::new(),
-            unusable: std::collections::HashSet::default(),
-            down: RefCell::default(),
+            ..Self::default()
         })
     }
 
@@ -394,9 +395,11 @@ fn resource<T>(
     if let Some((body, time)) = &old
         && *time <= now()
         && now() - time < WEEK
-        && let Ok(parsed) = parse(body)
     {
-        return Ok(parsed);
+        // The copy was checked before it was saved, so a fresh one that fails now fails on this
+        // run's limits, and a download would bring the same body.
+        return parse(body)
+            .map_err(|error| messages::fill("catalog.fetch", &[("url", &url), ("error", &error)]));
     }
     let fetched = fetch(url, max)
         .map_err(|failed| failed.message)
@@ -472,6 +475,25 @@ mod tests {
     }
 
     #[test]
+    fn a_fresh_cached_copy_that_cannot_be_used_is_not_downloaded_again() {
+        let cache = folder();
+        let url = "https://www.schemastore.org/x.json";
+        save(&cache, url, "{}").expect("seed cache");
+        let calls = AtomicU64::new(0);
+        let fetch = |_: &str, _: u64| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok("{}".to_owned())
+        };
+        let error = resource(&cache, url, SCHEMA_BYTES, &fetch, |_| {
+            Err::<(), _>("too many patterns".to_owned())
+        })
+        .expect_err("unusable cached copy");
+        assert!(error.contains("too many patterns"), "{error}");
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
     fn after_a_network_failure_stale_copies_are_used_without_waiting() {
         let cache = folder();
         let schema = "https://json.schemastore.org/x.json";
@@ -487,10 +509,7 @@ mod tests {
         };
         let mut catalog = Catalog {
             cache: cache.clone(),
-            entries: None,
-            notes: Vec::new(),
-            unusable: std::collections::HashSet::default(),
-            down: RefCell::default(),
+            ..Catalog::default()
         };
         let found = catalog
             .schema_with("x.json", &Schemas::default(), &timeout)
@@ -525,10 +544,7 @@ mod tests {
         };
         let mut catalog = Catalog {
             cache: cache.clone(),
-            entries: None,
-            notes: Vec::new(),
-            unusable: std::collections::HashSet::default(),
-            down: RefCell::default(),
+            ..Catalog::default()
         };
         let found = catalog
             .schema_with("x.json", &Schemas::default(), &fetch)
@@ -558,10 +574,7 @@ mod tests {
                 let cache = folder();
                 let mut catalog = Catalog {
                     cache: cache.clone(),
-                    entries: None,
-                    notes: Vec::new(),
-                    unusable: std::collections::HashSet::default(),
-                    down: RefCell::default(),
+                    ..Catalog::default()
                 };
                 let error = catalog
                     .schema_with("x.json", &Schemas::default(), &fetch)
@@ -590,9 +603,7 @@ mod tests {
                 entries(r#"{"schemas":[{"url":"https://www.schemastore.org/unmatched.json"}]}"#)
                     .expect("catalog entry without fileMatch"),
             ),
-            notes: Vec::new(),
-            unusable: std::collections::HashSet::default(),
-            down: RefCell::default(),
+            ..Catalog::default()
         };
         assert!(
             catalog
@@ -609,10 +620,7 @@ mod tests {
         expire(&cache, CATALOG);
         let mut catalog = Catalog {
             cache: cache.clone(),
-            entries: None,
-            notes: Vec::new(),
-            unusable: std::collections::HashSet::default(),
-            down: RefCell::default(),
+            ..Catalog::default()
         };
         assert!(
             catalog
@@ -910,10 +918,7 @@ mod tests {
         let cache = folder();
         let mut catalog = Catalog {
             cache: cache.clone(),
-            entries: None,
-            notes: Vec::new(),
-            unusable: std::collections::HashSet::default(),
-            down: RefCell::default(),
+            ..Catalog::default()
         };
         let calls = AtomicU64::new(0);
         let download = |url: &str, _: u64| {
