@@ -785,6 +785,16 @@ fn number_arrays_fill_the_width_when_asked() {
         fill(Dialect::Jwcc, 12, "[1,2,3,4,5,6,7,\n\n]"),
         fill(Dialect::Jwcc, 12, "[1,2,3,4,5,6,7,]")
     );
+    // A comment on any number, the first one included, keeps one number per line.
+    let jsonc = Dialect::Jsonc;
+    let plain = |text| format(text, &Config::new(jsonc), &width(12)).unwrap();
+    for text in [
+        "[1, // one\n2,3,4,5,6,7]",
+        "[1,2,3, // three\n4,5,6,7]",
+        "[// all\n1,2,3,4,5,6,7]",
+    ] {
+        assert_eq!(fill(jsonc, 12, text), plain(text), "{text}");
+    }
 }
 
 /// The example in docs/format.md, typed out so the page cannot drift from the formatter.
