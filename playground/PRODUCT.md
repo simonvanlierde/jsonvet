@@ -108,7 +108,7 @@ fragment, which browsers do not send to a server.
 
 - Name: jsonvet, written in lower case.
 - Voice: plain, short sentences, as in the README.
-- The favicon is a `{}` on a dark rounded square.
+- The icon (`playground/favicon.svg` and `editors/vscode/icon.png`) is ink `{}` framing a proofreader's red vet mark on warm paper.
 
 ## Evidence on Hand
 
