@@ -122,6 +122,10 @@ jobs:
       # a docs page.
       - name: Load the page in Chrome
         run: playground/browser-check.sh
+      # The same Chrome drives the page through the saved draft and Restore, the drop errors and a
+      # drop that typing overtakes, and checks the layout at 320 px.
+      - name: Drive the page in Chrome
+        run: node playground/e2e.mjs
       # A pull request keeps screenshots of its page and three docs pages, desktop and phone in light
       # and dark, as an artifact that the `screenshots` job links from the pull request, since Pages
       # cannot host a preview.
