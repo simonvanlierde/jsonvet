@@ -1,8 +1,9 @@
 name: release
 
 # Publishes jsonvet to PyPI and the jsonvet and jsonvet-cli crates to crates.io with trusted
-# publishing, and the VS Code extension to the VS Code Marketplace and Open VSX with tokens. The PyPI project trusts this workflow and the `pypi` environment, and both crates
-# trust it and the `crates-io` environment. Each environment only accepts v* tags, so a copy of this
+# publishing, and the VS Code extension to the VS Code Marketplace and Open VSX with tokens. The
+# PyPI project trusts this workflow and the `pypi` environment, and both crates trust it and the
+# `crates-io` environment. Each environment only accepts v* tags, so a copy of this
 # workflow on a branch cannot publish.
 #
 # The wheels hold the jsonvet binary (maturin bindings = "bin"), so a
@@ -390,7 +391,7 @@ jobs:
           name: vsix
           path: vsix/
       - if: env.OVSX_PAT != ''
-        run: pnpm dlx ovsx@1.4.0 publish vsix/jsonvet-*.vsix -p "$OVSX_PAT" # zizmor: ignore[use-trusted-publishing] neither registry supports it
+        run: pnpm dlx ovsx@1.4.0 publish vsix/jsonvet-*.vsix # zizmor: ignore[use-trusted-publishing] neither registry supports it
 
   # Publishes the draft once every package is up. Only the newest vX.Y.Z becomes the latest
   # release, so a patch to an older minor or a pre-release does not take over the release page.
