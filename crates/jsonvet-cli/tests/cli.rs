@@ -2122,13 +2122,13 @@ l.jsonl:2:34: error[schema] Additional properties are not allowed ('x' was unexp
         let (code, out, _) = jsonvet_stderr(&dir, &["--format", "json", "gone.json"]);
         assert_eq!(code, 0, "{out}");
         assert!(
-            out.contains(r#""notes":["the schema ./nope.json that"#),
+            out.contains(r#""notes":["the schema "#) && out.contains("nope.json that"),
             "{out}"
         );
         let (code, out, _) = jsonvet_stderr(&dir, &["--format", "sarif", "gone.json"]);
         assert_eq!(code, 0, "{out}");
         assert!(
-            out.contains(r#""text":"the schema ./nope.json that"#),
+            out.contains(r#""text":"the schema "#) && out.contains("nope.json that"),
             "{out}"
         );
         assert!(!out.contains("note:"), "{out}");

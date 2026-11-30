@@ -486,6 +486,32 @@ mod tests {
     use jsonschema::Draft;
     use serde_json::{Value, json};
 
+    /// The `uri` of the error `registry` gives for `schema`.
+    fn missing(schema: &Value) -> String {
+        match registry(schema) {
+            Err(jsonschema::ReferencingError::Unretrievable { uri, .. }) => uri,
+            other => panic!("expected an unretrievable reference, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn one_missing_ref_is_named_as_written() {
+        let schema = json!({"properties": {"a": {"$ref": "./sub/a.json"}}});
+        assert_eq!(missing(&schema), "./sub/a.json");
+    }
+
+    #[test]
+    fn the_first_of_several_missing_refs_in_sorted_order_is_named() {
+        let schema = json!({"properties": {
+            "z": {"$ref": "https://x.test/z.json"},
+            "m": {"$ref": "https://x.test/m.json"},
+            "a": {"$ref": "https://x.test/a.json"},
+        }});
+        for _ in 0..20 {
+            assert_eq!(missing(&schema), "https://x.test/a.json");
+        }
+    }
+
     #[test]
     fn a_schema_of_exactly_the_size_limit_fits() {
         let visit = |size| Visit {
