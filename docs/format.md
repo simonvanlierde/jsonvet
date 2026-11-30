@@ -19,7 +19,7 @@ The pre-commit hook is `jsonvet-format`. In an existing config, add it to the re
 ```yaml
 repos:
   - repo: https://github.com/simonvanlierde/jsonvet
-    rev: v4.1.0
+    rev: v4.1.1
     hooks:
       - id: jsonvet-format
 ```

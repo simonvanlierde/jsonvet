@@ -76,7 +76,7 @@ under `repos` or update the hook you already use.
 ```yaml
 repos:
   - repo: https://github.com/simonvanlierde/jsonvet
-    rev: v4.1.0
+    rev: v4.1.1
     hooks:
       - id: jsonvet
         args: [--fix]

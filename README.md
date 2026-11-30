@@ -50,7 +50,7 @@ Save this as `.pre-commit-config.yaml` for [pre-commit](https://pre-commit.com) 
 ```yaml
 repos:
   - repo: https://github.com/simonvanlierde/jsonvet
-    rev: v4.1.0
+    rev: v4.1.1
     hooks:
       - id: jsonvet
 ```

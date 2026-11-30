@@ -13,7 +13,7 @@ from setuptools import setup  # ty: ignore[import-not-found]
 setup(
     name="pre_commit_placeholder_package",
     version="0.0.0",
-    install_requires=["jsonvet==4.1.0"],
+    install_requires=["jsonvet==4.1.1"],
     packages=[],
     py_modules=[],
 )

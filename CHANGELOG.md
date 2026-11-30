@@ -9,6 +9,8 @@ breaking public contract.
 
 ## [Unreleased]
 
+## [4.1.1] - 2026-12-01
+
 ### Fixed
 
 - The VS Code extension names a `jsonvet` older than 3.4.0, which has no language server, and
@@ -992,7 +994,8 @@ hook's output, or imports `pre_commit_hooks.check_json5`, needs a change (see Ch
 
 - Renamed from `pre-commit-check-json5` to `check-json5`.
 
-[Unreleased]: https://github.com/simonvanlierde/jsonvet/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/simonvanlierde/jsonvet/compare/v4.1.1...HEAD
+[4.1.1]: https://github.com/simonvanlierde/jsonvet/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/simonvanlierde/jsonvet/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/simonvanlierde/jsonvet/compare/v3.5.1...v4.0.0
 [3.5.1]: https://github.com/simonvanlierde/jsonvet/compare/v3.5.0...v3.5.1
