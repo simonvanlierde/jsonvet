@@ -223,14 +223,13 @@ A release changes the version in these places, in one commit on a branch:
 
 1. `version` in the root `Cargo.toml`, and `Cargo.lock` with it
 2. the `=x.y.z` pin on `jsonvet` in `crates/jsonvet-cli/Cargo.toml`
-3. the library version in `crates/jsonvet-python/Cargo.lock`
+3. the `jsonvet` version in `crates/jsonvet-python/Cargo.lock`, a separate workspace that
+   `cargo metadata --locked` in `lint` checks
 4. the pin in `setup.py`
 5. `version` in `editors/vscode/package.json`
 6. `rev: vX.Y.Z` in the hook examples in `README.md`, `docs/usage.md` and `docs/format.md`
 7. in `CHANGELOG.md`, the Unreleased entries moved under a new `## [X.Y.Z] - date` heading, and
    the compare links at the bottom
-7. the `jsonvet` version in `crates/jsonvet-python/Cargo.lock`, a separate workspace that
-   `cargo metadata --locked` in `lint` checks
 
 [cargo-release](https://github.com/crate-ci/cargo-release) bumps the main workspace and commits the
 changes. It refuses to run on `main` ([0011](docs/decisions/0011-release-tooling.md)). Update the
