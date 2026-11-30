@@ -305,9 +305,11 @@ fn may_name_a_path(text: &str) -> bool {
     let bytes = text.as_bytes();
     memmem::find_iter(bytes, b"$schema").any(|at| {
         let rest = text[at + "$schema".len()..].trim_start_matches(['"', '\'']);
-        rest.trim_start()
-            .strip_prefix(':')
-            .is_none_or(|value| !is_url(value.trim_start().trim_start_matches(['"', '\''])))
+        rest.trim_start().strip_prefix(':').is_none_or(|value| {
+            // Only the opening quote: a quote after it is part of the value.
+            let value = value.trim_start();
+            !is_url(value.strip_prefix(['"', '\'']).unwrap_or(value))
+        })
     }) || {
         let mut from = 0;
         while let Some(found) = memchr::memchr(b'\\', &bytes[from..]) {
@@ -504,6 +506,9 @@ mod tests {
             ),
             ("{\"a\": \"\\\\u0024schema\"}", false),
             ("{\"a\": \"\\\\\\u0024schema\"}", true),
+            // A quote inside the value is part of it, so this names no URL.
+            (r#"{"$schema": "'https://x"}"#, true),
+            (r#"{$schema: '"https://x'}"#, true),
         ] {
             assert_eq!(super::may_name_a_path(text), path, "{text}");
         }
