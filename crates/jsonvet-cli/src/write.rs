@@ -8,10 +8,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::messages;
 
 /// Replace the file `path` leads to with `text`: write a temporary file beside it, give it the
-/// file's owner (where the process may) and permissions, then rename it over the file, so a crash leaves the old text or the new
-/// one and never half of either. A symlink is followed and stays a symlink. A hard link to
-/// the file is not followed: the other names keep the old text. A read-only file is refused, as the
-/// rename would replace it anyway. The error is a message ready to show.
+/// file's owner (where the process may) and permissions, then rename it over the file, so a crash
+/// leaves the old text or the new one and never half of either. A symlink is followed and stays a
+/// symlink. A hard link to the file is not followed: the other names keep the old text. A
+/// read-only file is refused, as the rename would replace it anyway. The error is a message ready
+/// to show.
 pub(crate) fn write_atomically(path: &Path, text: &str) -> Result<(), String> {
     let failed = |e: io::Error| messages::fill("write.failed", &[("error", &e.to_string())]);
     let target = std::fs::canonicalize(path).map_err(failed)?;
