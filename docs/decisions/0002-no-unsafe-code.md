@@ -10,8 +10,8 @@ panic. Parsers usually reach for `unsafe` for speed: SIMD, unchecked indexing, m
 
 ## Options
 
-- **Allow it in hot paths.** Nothing we measured needs it: simdutf8 saved about 1%
-  ([0004](0004-measure-before-adopting-a-speed-up.md)), #62's 16-byte string skip compiles to SIMD
+- **Allow it in hot paths.** Nothing we measured needs it: simdutf8 saves about 1% at best, and
+  without `unsafe` it made runs up to 11% slower ([0004](0004-measure-before-adopting-a-speed-up.md)), #62's 16-byte string skip compiles to SIMD
   in safe code, and the gap to serde_json is instructions per token (237M against 77M on 8 MB,
   2026-10-19), which `unsafe` doesn't remove.
 - **An opt-in flag or a cargo feature.** The code still ships, or fuzzing has twice as much to
