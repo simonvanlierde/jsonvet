@@ -371,7 +371,9 @@ impl<W: Write> Printer<W> {
                     Severity::Warning => *warnings += 1,
                     _ => {}
                 }
-                let record = json::record("diagnostic", &diagnostic());
+                let object = diagnostic();
+                let members = object.strip_prefix('{').and_then(|o| o.strip_suffix('}'));
+                let record = json::record("diagnostic", members.unwrap_or(&object));
                 return self.out.write_all(record.as_bytes());
             }
             Sink::Sarif { written, dropped } => {

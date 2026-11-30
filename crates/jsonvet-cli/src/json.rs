@@ -50,11 +50,10 @@ pub(crate) fn notes(notes: &[String]) -> String {
     format!(",\"notes\":[{notes}]")
 }
 
-/// A JSON Lines record and its newline: the `object` written by the functions here, with
-/// `type` and `schema_version` members in front.
-pub(crate) fn record(kind: &str, object: &str) -> String {
-    let members = object.strip_prefix('{').unwrap_or(object);
-    format!("{{\"type\":\"{kind}\",\"schema_version\":{VERSION},{members}\n")
+/// A JSON Lines record and its newline: an object of `members`, with `type` and
+/// `schema_version` members in front.
+pub(crate) fn record(kind: &str, members: &str) -> String {
+    format!("{{\"type\":\"{kind}\",\"schema_version\":{VERSION},{members}}}\n")
 }
 
 /// The record for one file once it is reported, with its counts.
@@ -62,7 +61,7 @@ pub(crate) fn file_record(file: &OsStr, errors: usize, warnings: usize) -> Strin
     record(
         "file",
         &format!(
-            r#"{{"file":{},"error_count":{errors},"warning_count":{warnings}}}"#,
+            r#""file":{},"error_count":{errors},"warning_count":{warnings}"#,
             string(&file.to_string_lossy())
         ),
     )
@@ -79,8 +78,8 @@ pub(crate) fn summary_record(
         "summary",
         &format!(
             concat!(
-                r#"{{"files":{},"files_with_problems":{},"error_count":{},"warning_count":{},"#,
-                r#""exit_code":{}{}}}"#
+                r#""files":{},"files_with_problems":{},"error_count":{},"warning_count":{},"#,
+                r#""exit_code":{}{}"#
             ),
             files,
             failed,
@@ -96,7 +95,7 @@ pub(crate) fn summary_record(
 pub(crate) fn failure_record(message: &str, help: &str) -> String {
     record(
         "summary",
-        &format!(r#"{{"exit_code":2,{}}}"#, errors(message, help)),
+        &format!(r#""exit_code":2,{}"#, errors(message, help)),
     )
 }
 
