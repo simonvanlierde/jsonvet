@@ -175,7 +175,7 @@ pub fn check_schema_text(
 ) -> Result<Vec<(usize, bool)>, String> {
     let settings = settings::Settings::default();
     let schemas = schema::select::Schemas::default();
-    let path = Path::new("schema.json");
+    let path = Path::new("fuzz-schema.json");
     let loaded = schemas.get(path, true, |admit| {
         schema::Schema::load_text(path, schema, &settings, true, admit)
     })?;
