@@ -53,6 +53,13 @@ differential CASES="5000" SEED="7":
 # ci.yml `lint` and `test` on this OS. CONTRIBUTING.md lists the CI jobs it leaves out.
 check: lint test
 
+# ci.yml `python`: the Python bindings' tests, in a throwaway venv.
+python:
+    uv venv --clear .venv-python
+    VIRTUAL_ENV=.venv-python uv pip install pytest==9.2.0
+    VIRTUAL_ENV=.venv-python uvx maturin@1.15.0 develop --uv --locked -m crates/jsonvet-python/Cargo.toml
+    .venv-python/bin/pytest crates/jsonvet-python/tests
+
 # ci.yml `msrv`: the oldest Rust the crates support (`rust-version` in Cargo.toml).
 msrv:
     cargo +1.88 check --workspace --lib --bins --locked
