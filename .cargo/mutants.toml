@@ -155,7 +155,9 @@ exclude_re = [
   # A member or its comma never starts at a line's end, the line break itself, so the search
   # finds the same suppressed line.
   "fixes.rs:\\d+:55: replace < with <= in duplicate_groups$",
-  # The fuzz target `prescan` asserts this is false on every input, so on correct code a mutant
-  # that keeps it false changes nothing a test can see.
-  "(schema/select|jsonvet-cli/src/lib)\\.rs:.* prescan_misses",
+  # The fuzz target `prescan` asserts prescan_misses is false on every input, so on correct code
+  # a mutant that keeps it false changes nothing a test can see: returning false outright, or
+  # returning false for every dialect but JSON Lines.
+  "(schema/select|jsonvet-cli/src/lib)\\.rs:\\d+:\\d+: replace prescan_misses -> bool with false$",
+  "schema/select\\.rs:\\d+:\\d+: replace == with != in prescan_misses$",
 ]

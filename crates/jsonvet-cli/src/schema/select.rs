@@ -499,45 +499,59 @@ mod tests {
         );
     }
 
+    /// Documents and whether the pre-scan finds a `$schema` that may hold a path in each.
+    const PRESCANNED: &[(&str, bool)] = &[
+        ("{}", false),
+        (r#"{"$schema": "https://x/s.json", "a": 1}"#, false),
+        ("{$schema: 'https://x/s.json'}", false),
+        (
+            r#"{"a": {"$schema":"http://x"}, "$schema" : "urn:x"}"#,
+            false,
+        ),
+        (r#"{"$schema": "s.json"}"#, true),
+        (r#"{"$schema": "C:\\s.json"}"#, true),
+        (r#"{"$schema": /* https://x */ "s.json"}"#, true),
+        (r#"{"$schema" /* c */: "https://x"}"#, true),
+        (r#"{"$schema": 1}"#, true),
+        (r#"{"a": "https://x", "$schema": "s.json"}"#, true),
+        ("{\"$schema", true),
+        (r#"{"\u0024schema": "https://x"}"#, true),
+        (r#"{"\x24schema": "https://x"}"#, true),
+        ("{\"$sch\\\nema\": \"https://x\"}", true),
+        ("{\"$sch\\\u{2028}ema\": \"https://x\"}", true),
+        (r#"{"a\tb": "c:\\d", "$schema": "https://x"}"#, false),
+        // JSON5 reads `\a` as `a`.
+        (r#"{"$schem\a": "https://x"}"#, true),
+        (r#"{"$\u0073chema": "https://x"}"#, true),
+        (r#"{"$sch\x45ma": "https://x"}"#, false),
+        (r#"{"$sch\x65ma": "https://x"}"#, true),
+        // Escapes that spell no character of the key, and an escaped backslash.
+        (
+            r#"{"a": "caf\u00e9 \u4e2d \"q\"", "b": "C:\\src\\schemas"}"#,
+            false,
+        ),
+        ("{\"a\": \"\\\\u0024schema\"}", false),
+        ("{\"a\": \"\\\\\\u0024schema\"}", true),
+        // A quote inside the value is part of it, so this names no URL.
+        (r#"{"$schema": "'https://x"}"#, true),
+        (r#"{$schema: '"https://x'}"#, true),
+    ];
+
     #[test]
     fn only_a_dollar_schema_that_may_hold_a_path_is_worth_parsing() {
-        for (text, path) in [
-            ("{}", false),
-            (r#"{"$schema": "https://x/s.json", "a": 1}"#, false),
-            ("{$schema: 'https://x/s.json'}", false),
-            (
-                r#"{"a": {"$schema":"http://x"}, "$schema" : "urn:x"}"#,
-                false,
-            ),
-            (r#"{"$schema": "s.json"}"#, true),
-            (r#"{"$schema": "C:\\s.json"}"#, true),
-            (r#"{"$schema": /* https://x */ "s.json"}"#, true),
-            (r#"{"$schema" /* c */: "https://x"}"#, true),
-            (r#"{"$schema": 1}"#, true),
-            (r#"{"a": "https://x", "$schema": "s.json"}"#, true),
-            ("{\"$schema", true),
-            (r#"{"\u0024schema": "https://x"}"#, true),
-            (r#"{"\x24schema": "https://x"}"#, true),
-            ("{\"$sch\\\nema\": \"https://x\"}", true),
-            ("{\"$sch\\\u{2028}ema\": \"https://x\"}", true),
-            (r#"{"a\tb": "c:\\d", "$schema": "https://x"}"#, false),
-            // JSON5 reads `\a` as `a`.
-            (r#"{"$schem\a": "https://x"}"#, true),
-            (r#"{"$\u0073chema": "https://x"}"#, true),
-            (r#"{"$sch\x45ma": "https://x"}"#, false),
-            (r#"{"$sch\x65ma": "https://x"}"#, true),
-            // Escapes that spell no character of the key, and an escaped backslash.
-            (
-                r#"{"a": "caf\u00e9 \u4e2d \"q\"", "b": "C:\\src\\schemas"}"#,
-                false,
-            ),
-            ("{\"a\": \"\\\\u0024schema\"}", false),
-            ("{\"a\": \"\\\\\\u0024schema\"}", true),
-            // A quote inside the value is part of it, so this names no URL.
-            (r#"{"$schema": "'https://x"}"#, true),
-            (r#"{$schema: '"https://x'}"#, true),
-        ] {
+        for &(text, path) in PRESCANNED {
             assert_eq!(super::may_name_a_path(text), path, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_prescan_misses_no_local_schema_in_its_own_table() {
+        for &(text, _) in PRESCANNED {
+            for name in ["x.json", "x.jsonc", "x.json5"] {
+                // Through the crate's wrapper for the fuzz target, which reaches this module's.
+                let misses = crate::prescan_misses(name, text);
+                assert!(!misses, "{name}: {text}");
+            }
         }
     }
 
