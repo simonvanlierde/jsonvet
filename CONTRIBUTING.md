@@ -277,10 +277,14 @@ two publish the extension:
 - The Marketplace uses trusted publishing. On the publisher's page at
   marketplace.visualstudio.com/manage, add a trusted publishing policy for this repository and
   the workflow `release.yml`.
-- `OVSX_PAT` is an access token from your open-vsx.org user settings. Before the first publish,
-  create the namespace once with `pnpm exec ovsx create-namespace simonvanlierde -p <token>` in
+- Open VSX takes the first release only with a token. Make an access token in your open-vsx.org
+  user settings and add it as the `OVSX_PAT` secret of the `open-vsx` environment. Create the
+  namespace once with `pnpm exec ovsx create-namespace simonvanlierde -p <token>` in
   `editors/vscode`.
-- The Open VSX job skips the publish while `OVSX_PAT` is empty and leaves the run green.
+- After that release, on open-vsx.org Settings > Trusted Publishers, add owner `simonvanlierde`,
+  repository `jsonvet`, workflow `release.yml` and environment `open-vsx`. Then delete the
+  `OVSX_PAT` secret: a token always wins over trusted publishing.
+- With neither the secret nor the trusted publisher, the Open VSX job fails.
 
 If a publish job fails, use "Re-run failed jobs", never "Re-run all jobs". A full re-run builds the
 wheels again, so PyPI and the GitHub release could hold different builds.
