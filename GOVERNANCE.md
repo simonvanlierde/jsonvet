@@ -28,9 +28,10 @@ can change the repository and the packages.
   through trusted publishing with no stored token. Its `pypi` and `crates-io` environments accept
   only `v*` tags and wait for an approval from @simonvanlierde.
 - The VS Code extension `simonvanlierde.jsonvet` is published by `release.yml` too, to the
-  Marketplace and Open VSX through trusted publishing. Open VSX holds the `OVSX_PAT` secret only
-  until its first release. The `vscode-marketplace` and `open-vsx` environments also accept only
-  `v*` tags and wait for an approval from @simonvanlierde.
+  Marketplace and Open VSX through trusted publishing, so all four registries hold no stored
+  token. The `vscode-marketplace` and `open-vsx` environments also accept only `v*` tags and wait
+  for an approval from @simonvanlierde. That approval gates the publish job. The Marketplace
+  trusts the repository and `release.yml`, not the environment.
 - Release tags are signed with the maintainer's key ([CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
 - Renovate opens the dependency pull requests.
 

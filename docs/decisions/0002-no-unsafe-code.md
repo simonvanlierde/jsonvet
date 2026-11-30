@@ -33,5 +33,5 @@ that do use `unsafe`. Memory maps are out.
 
 ## Revisit if
 
-Only `unsafe` can give a speed-up past 5% end to end, and we can fuzz it and run Miri on it on
-every target.
+Only `unsafe` can give a speed-up whose gain outweighs its cost (see
+[0004](0004-measure-before-adopting-a-speed-up.md)), and we can fuzz it and run Miri on it on every target.

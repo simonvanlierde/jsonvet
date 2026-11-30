@@ -239,6 +239,10 @@ kbd { padding: 0 4px; font-size: .8em; border: 1px solid var(--rule-strong); bor
   .stages button:nth-child(3n) { border-right: 0; }
   .stages button:nth-child(n + 4) { border-top: 1px solid var(--rule); }
 }
+@media (max-width: 560px) {
+  .stages button { padding-inline: 8px 6px; }
+  .v { overflow-wrap: anywhere; white-space: normal; }
+}
 @media (width < 860px) {
   .verdict { margin-top: 8px; padding-top: 6px; }
   #verdict-problem { display: inline-block; }

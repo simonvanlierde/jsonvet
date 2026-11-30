@@ -27,7 +27,7 @@ flowchart LR
   wasm --> parse
   bindings --> parse
   cli --> schema["--schema: jsonschema"]
-  report --> out["text, JSON, SARIF, GitLab Code Quality"]
+  report --> out["text, JSON, JSON Lines, SARIF, GitLab Code Quality"]
   schema --> out
 ```
 
@@ -38,8 +38,8 @@ flowchart LR
    report holds the problems by byte offset.
 3. With `--schema`, the CLI folds the same events into the values jsonschema checks
    (`crates/jsonvet-cli/src/schema/`), and places each schema error back at its key or value.
-4. The CLI turns byte offsets into lines and columns and writes its report as text, JSON, SARIF
-   or GitLab Code Quality. `--fix` and `jsonvet fmt` write the result through `write.rs`, which
+4. The CLI turns byte offsets into lines and columns and writes its report as text, JSON, JSON Lines,
+   SARIF or GitLab Code Quality. `--fix` and `jsonvet fmt` write the result through `write.rs`, which
    replaces a file safely.
 
 ## The parts

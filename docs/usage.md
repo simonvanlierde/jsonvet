@@ -61,8 +61,9 @@ Rules:
 jsonvet writes a temporary file in the same folder, gives it the file's permissions, and renames
 it over the file, so a crash leaves the old text or the new one. A symlink is followed and stays
 a link. A read-only file is not changed and fails the run with an error. The new file keeps the
-mode but not the owner or extended attributes of the old one, and the rename replaces the file, so
-other hard links to it keep the old content.
+mode of the old one, and its owner and group where the process may set them: root keeps both,
+and another member of the file's group keeps the group. Extended attributes are lost. The rename
+replaces the file, so other hard links to it keep the old content.
 
 With standard input, `--fix` prints the fixed text to standard output and the problems left to
 standard error, so `jsonvet --fix --stdin-filename x.json < x.json > fixed.json` works. A text it
@@ -149,7 +150,7 @@ JSON and annotations, and exactly in SARIF.
 | ---: | --- |
 |    0 | all files passed, or there were no files |
 |    1 | a file has an error, a file cannot be read, or warnings exceed `--max-warnings` |
-|    2 | a usage error, such as an unknown option or an unusable `--schema` file |
+|    2 | a usage error, such as an unknown option or an unusable `--schema` file, or the output cannot be written |
 |  101 | a bug in jsonvet: it panicked |
 
 On a panic, jsonvet prints the message and where it happened to standard error, with a link to
@@ -606,7 +607,7 @@ jsonvet --format json config.json5 | jq -r '.diagnostics[] | "\(.file):\(.line) 
   standard error when `--fix` reads standard input, where standard output holds the fixed text.
   `diagnostics` is then empty, the exit status is 2, and each entry has a `message` and a `help`
   for the next step. An error after the first diagnostic still goes to standard error as text.
-- Optional `notes` holds runtime notices, such as a missing schema or a stale catalog cache.
+- Optional `notes` holds runtime notices, such as a missing schema, an unusable catalog schema or a stale catalog cache.
   These do not change the exit status or count toward `--max-warnings`.
 - `diagnostics` holds one object per problem, in the order text output prints them. Each has:
 

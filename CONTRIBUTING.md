@@ -232,8 +232,8 @@ A release changes the version in these places, in one commit on a branch:
    the compare links at the bottom
 
 [cargo-release](https://github.com/crate-ci/cargo-release) bumps the main workspace and commits the
-changes. It refuses to run on `main` ([0011](docs/decisions/0011-release-tooling.md)). Update the
-Python bindings' lockfile in its own workspace and add it to the release commit. Write the
+changes, the Python bindings' lockfile included. It refuses to run on `main`
+([0011](docs/decisions/0011-release-tooling.md)). Write the
 Unreleased entries first so the release commit can move them. Every figure in a release's
 CHANGELOG section compares with the last release.
 
@@ -241,9 +241,7 @@ CHANGELOG section compares with the last release.
 git fetch && git switch -c release/X.Y.Z origin/main
 cargo release X.Y.Z                       # dry run: shows every change
 SKIP=dco-signoff,check-versions cargo release X.Y.Z --execute   # commits "chore: release X.Y.Z"
-(cd crates/jsonvet-python && cargo update --workspace)
 cargo metadata --locked --manifest-path crates/jsonvet-python/Cargo.toml --format-version 1 > /dev/null
-git add crates/jsonvet-python/Cargo.lock
 git commit --amend -s --no-edit           # cargo-release cannot sign off
 git push -u origin release/X.Y.Z          # when X.Y changes: refresh the speed table from bench.yml
 gh workflow run bench.yml --ref release/X.Y.Z

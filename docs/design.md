@@ -67,6 +67,8 @@ Median of 40 runs of jsonvet from `uv run scripts/bench.py`, on 4 cores of an EP
 | 1.8 MB JSON5               |         22,525 ms |         22,397 ms |     10.4 ms |              2,149x |     2,161x |
 <!-- speed:end -->
 
+The figures come from one `bench.yml` run on whatever runner it got, so they compare tools within a release, not across releases.
+
 1.4 sent strict JSON and JSONC to Python's C parser, so those were already fast, and everything
 else through pure Python. 1.0.1, the original hook that pre-commit configs pin from GitHub, sent
 every file through pure Python. jsonvet reads each file once with one parser, and checks files on every
@@ -263,8 +265,7 @@ and Windows, and on the oldest supported Rust (1.88). What each layer is for:
 
 A pushed `vX.Y.Z` tag starts `release.yml`, not a published GitHub release, so the release can be
 immutable. The workflow publishes to PyPI, crates.io, the VS Code Marketplace and Open VSX by
-trusted publishing. Open VSX takes the first release only with the token in the `open-vsx`
-environment. Then it publishes the GitHub release it drafted, with the binary archives, the SBOM
+trusted publishing, with no stored token on any of the four. Then it publishes the GitHub release it drafted, with the binary archives, the SBOM
 and `SHA256SUMS`. The archives hold the binaries from the wheels, so PyPI and the GitHub release
 ship the same bytes. Every file gets
 a build provenance attestation, the binaries an attestation of the SBOM, and the release carries

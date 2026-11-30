@@ -93,6 +93,7 @@ body { background: var(--paper); }
   .docs-search > kbd { display: flex; gap: .25em; }
 }
 .direct-result { margin-block: .75rem; padding: .5rem 0; border-bottom: 1px solid var(--rule); }
+.direct-result:empty { margin: 0; padding: 0; border: 0; }
 .sl-markdown-content :is(p, li) { max-inline-size: 72ch; }
 #options + ul code { display: inline-block; max-inline-size: 100%; }
 @media (max-width: 49.99rem) {
