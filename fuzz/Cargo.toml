@@ -73,3 +73,17 @@ path = "fuzz_targets/config_file.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "schema"
+path = "fuzz_targets/schema.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "prescan"
+path = "fuzz_targets/prescan.rs"
+test = false
+doc = false
+bench = false

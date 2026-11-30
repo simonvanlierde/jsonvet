@@ -254,6 +254,19 @@ pub(crate) fn names_local_schema(name: &str, text: &str, settings: &Settings) ->
     own.found.is_some()
 }
 
+/// Whether the pre-scan [`may_name_a_path`] would skip a document that does name a local schema:
+/// a false negative, which silently drops the schema. Public only through the fuzz target
+/// `prescan`.
+pub(crate) fn prescan_misses(name: &str, text: &str, settings: &Settings) -> bool {
+    let config = settings.config_for(name, text);
+    if config.dialect() == Dialect::JsonLines || may_name_a_path(text) {
+        return false;
+    }
+    let mut own = OwnSchema::default();
+    jsonvet::parse_with(text, &config, &mut |event| own.event(&event));
+    own.found.is_some()
+}
+
 impl OwnSchema {
     fn event(&mut self, event: &Event<'_>) {
         if self.done {

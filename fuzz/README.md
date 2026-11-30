@@ -8,6 +8,8 @@ asserts is in the doc comment at the top of its file in `fuzz_targets/`.
 | `check` | text | every dialect: report invariants, dialect nesting, JSON Lines in parts |
 | `config` | bytes: dialect, rule severities, depth limit, file name, then the text | names and `FromStr`, `for_path`, rule overrides, `parse_with`, `report` |
 | `config_file` | bytes as a `jsonvet.toml` or `pyproject.toml` | the config loader: `rules`, `per-file-rules`, `per-file-format`, `dialects`, `schemas`, `format`, error text on one line |
+| `schema` | bytes: selector, schema, NUL, instance | `--schema` offline: the schema loads or is refused, findings stay within the 100-per-document cap |
+| `prescan` | bytes: selector, document | the `$schema` pre-scan never skips a document whose `$schema` is a path |
 | `parse` | text | events against `check` and serde_json |
 | `fix` | text | `fix` is idempotent and leaves no handled problem |
 | `format` | text | `format` output has no syntax error and formatting it again changes nothing |
