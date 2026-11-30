@@ -272,19 +272,7 @@ provenance and SBOM attestations against the release tag
 ([verification commands](SECURITY.md#verifying-a-release)).
 
 Then approve the `pypi`, `crates-io`, `vscode-marketplace` and `open-vsx` environments. The last
-two publish the extension:
-
-- The Marketplace uses trusted publishing. On the publisher's page at
-  marketplace.visualstudio.com/manage, add a trusted publishing policy for this repository and
-  the workflow `release.yml`.
-- Open VSX takes the first release only with a token. Make an access token in your open-vsx.org
-  user settings and add it as the `OVSX_PAT` secret of the `open-vsx` environment. The
-  `simonvanlierde` namespace exists; trusted publishing needs you to own it, which you claim once
-  with a "Claim namespace ownership" issue at github.com/EclipseFdn/open-vsx.org.
-- After that release, on open-vsx.org Settings > Trusted Publishers, add owner `simonvanlierde`,
-  repository `jsonvet`, workflow `release.yml` and environment `open-vsx`. Then delete the
-  `OVSX_PAT` secret: a token always wins over trusted publishing.
-- With neither the secret nor the trusted publisher, the Open VSX job fails.
+two publish the extension.
 
 If a publish job fails, use "Re-run failed jobs", never "Re-run all jobs". A full re-run builds the
 wheels again, so PyPI and the GitHub release could hold different builds.
