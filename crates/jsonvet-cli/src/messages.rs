@@ -65,6 +65,10 @@ const ENGLISH: &[(&str, &str)] = &[
         "catalog.skipped",
         "not tried after an earlier download failed: {error}",
     ),
+    (
+        "catalog.unusable",
+        "{file}: checked without a schema, because the catalog schema {url} cannot be used: {error}",
+    ),
     ("catalog.cache-write", "cannot cache {url}: {error}"),
     (
         "catalog.fetch",

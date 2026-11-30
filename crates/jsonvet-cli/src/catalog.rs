@@ -3,14 +3,16 @@
 use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
 use crate::glob::{Glob, Target};
-use crate::schema::{Schema, select::Schemas};
+use crate::schema::{
+    Schema,
+    select::{Loaded, Schemas},
+};
 use crate::settings::Settings;
 use crate::{messages, output};
 
@@ -32,6 +34,8 @@ pub(crate) struct Catalog {
     cache: PathBuf,
     entries: Option<Vec<Entry>>,
     notes: Vec<String>,
+    /// Schema URLs that already have a note for being unusable.
+    unusable: std::collections::HashSet<String>,
     /// The first network failure of the run: later downloads fail the same way at once instead
     /// of each waiting for its own timeout.
     down: RefCell<Option<String>>,
@@ -77,9 +81,23 @@ impl Catalog {
             {
                 let name = shown(file).to_string_lossy().into_owned();
                 if !crate::schema::select::names_local_schema(&name, text, settings) {
-                    *schema = self
+                    // Only a failure of the catalog index stops the run.
+                    let found = self
                         .schema(&name, schemas)
                         .map_err(|error| output::printable(&error))?;
+                    *schema = match found {
+                        Some((url, Err(error))) => {
+                            // One note for each unusable schema, naming the first file it matched.
+                            if self.unusable.insert(url.clone()) {
+                                self.notes.push(messages::fill(
+                                    "catalog.unusable",
+                                    &[("file", &name), ("url", &url), ("error", &error)],
+                                ));
+                            }
+                            None
+                        }
+                        found => found.and_then(|(_, loaded)| loaded.ok()),
+                    };
                 }
             }
         }
@@ -112,15 +130,17 @@ impl Catalog {
             cache: base.join("jsonvet/schemastore"),
             entries: None,
             notes: Vec::new(),
+            unusable: std::collections::HashSet::default(),
             down: RefCell::default(),
         })
     }
 
+    /// The matched schema's URL and whether it loaded. `Err` is a failure of the catalog index.
     pub(crate) fn schema(
         &mut self,
         name: &str,
         schemas: &Schemas,
-    ) -> Result<Option<Arc<Schema>>, String> {
+    ) -> Result<Option<(String, Loaded)>, String> {
         self.schema_with(name, schemas, &fetch)
     }
 
@@ -129,7 +149,7 @@ impl Catalog {
         name: &str,
         schemas: &Schemas,
         fetch: &impl Fn(&str, u64) -> Result<String, Failed>,
-    ) -> Result<Option<Arc<Schema>>, String> {
+    ) -> Result<Option<(String, Loaded)>, String> {
         let down = &self.down;
         let fetch = |url: &str, max: u64| {
             if let Some(message) = down.borrow().as_deref() {
@@ -166,7 +186,7 @@ impl Catalog {
             return Ok(None);
         };
         let url = &entry.url;
-        let schema = schemas.get_catalog(url, |admit| {
+        let loaded = schemas.get_catalog(url, |admit| {
             resource(
                 &self.cache,
                 url,
@@ -175,8 +195,8 @@ impl Catalog {
                 |text| Schema::load_text(Path::new(url), text, &Settings::default(), false, admit),
                 &mut self.notes,
             )
-        })?;
-        Ok(Some(schema))
+        });
+        Ok(Some((url.clone(), loaded)))
     }
 }
 
@@ -469,12 +489,13 @@ mod tests {
             cache: cache.clone(),
             entries: None,
             notes: Vec::new(),
+            unusable: std::collections::HashSet::default(),
             down: RefCell::default(),
         };
         let found = catalog
             .schema_with("x.json", &Schemas::default(), &timeout)
             .expect("stale schema");
-        assert!(found.is_some());
+        assert!(found.is_some_and(|(_, loaded)| loaded.is_ok()));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         let notes = catalog.take_notes();
         assert_eq!(notes.len(), 2, "{notes:?}");
@@ -506,12 +527,13 @@ mod tests {
             cache: cache.clone(),
             entries: None,
             notes: Vec::new(),
+            unusable: std::collections::HashSet::default(),
             down: RefCell::default(),
         };
         let found = catalog
             .schema_with("x.json", &Schemas::default(), &fetch)
             .expect("fresh schema");
-        assert!(found.is_some());
+        assert!(found.is_some_and(|(_, loaded)| loaded.is_ok()));
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         let _ = std::fs::remove_dir_all(cache);
     }
@@ -538,10 +560,14 @@ mod tests {
                     cache: cache.clone(),
                     entries: None,
                     notes: Vec::new(),
+                    unusable: std::collections::HashSet::default(),
                     down: RefCell::default(),
                 };
                 let error = catalog
                     .schema_with("x.json", &Schemas::default(), &fetch)
+                    .expect("index")
+                    .expect("matched")
+                    .1
                     .err()
                     .expect("unusable schema");
                 let _ = std::fs::remove_dir_all(cache);
@@ -565,6 +591,7 @@ mod tests {
                     .expect("catalog entry without fileMatch"),
             ),
             notes: Vec::new(),
+            unusable: std::collections::HashSet::default(),
             down: RefCell::default(),
         };
         assert!(
@@ -584,6 +611,7 @@ mod tests {
             cache: cache.clone(),
             entries: None,
             notes: Vec::new(),
+            unusable: std::collections::HashSet::default(),
             down: RefCell::default(),
         };
         assert!(
@@ -878,12 +906,13 @@ mod tests {
     }
 
     #[test]
-    fn filenames_select_once_and_bad_matched_schemas_fail() {
+    fn filenames_select_once_and_bad_matched_schemas_are_unusable() {
         let cache = folder();
         let mut catalog = Catalog {
             cache: cache.clone(),
             entries: None,
             notes: Vec::new(),
+            unusable: std::collections::HashSet::default(),
             down: RefCell::default(),
         };
         let calls = AtomicU64::new(0);
@@ -915,7 +944,8 @@ mod tests {
         assert!(
             catalog
                 .schema_with("bad.json", &schemas, &download)
-                .is_err()
+                .expect("index")
+                .is_some_and(|(_, loaded)| loaded.is_err())
         );
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         let _ = std::fs::remove_dir_all(cache);

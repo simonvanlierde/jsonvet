@@ -678,16 +678,19 @@ For JSON Lines, a matching schema checks each document separately.
 
 The first matching entry wins. Downloads and redirects support only `https://schemastore.org`,
 `https://www.schemastore.org` and `https://json.schemastore.org`. A matched entry on another
-origin is a usage error. External `$ref` files and URLs remain unsupported, including in
-downloaded schemas; a matched schema that cannot be used is an error.
+origin cannot be used. External `$ref` files and URLs remain unsupported, including in
+downloaded schemas. A matched schema that cannot be used does not stop the run. That file is checked without a
+schema, and a note names the file and the reason: on stderr in text output, and in `notes` in
+JSON output. Each such schema gets one note. Other files are checked as usual.
 For example, the current `package.json` schema references `prettierrc.json` and cannot be used
 through the catalog. Supply a self-contained schema with `--schema` for such files.
 No document text or local paths are sent to SchemaStore.
 
 Catalogs and schemas stay fresh for seven days. If a refresh fails or returns unusable data,
-jsonvet uses a usable stale copy and warns on stderr. Without a usable copy, it stops with a
-usage error (exit 2). A download that cannot be written to the cache is still used, with a
-warning. Downloads allow three redirects and take at most 30 seconds each. After a timeout, an
+jsonvet uses a usable stale copy and warns on stderr. Without a usable copy of the
+catalog, the run stops with a usage error (exit 2). Without a usable copy of a schema, that
+schema cannot be used, as above. A download that cannot be written to the cache is still used,
+with a warning. Downloads allow three redirects and take at most 30 seconds each. After a timeout, an
 unknown host or a connection error, the rest of the run tries no more downloads and uses cached
 copies; their warnings say they were not tried.
 The catalog is limited to 4 MiB, 10,000 entries and 100,000 patterns; a schema is limited to

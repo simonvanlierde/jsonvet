@@ -166,7 +166,7 @@ fn catalog_precedence_uses_the_fixed_schema_declaration() {
 }
 
 #[test]
-fn a_catalog_error_after_stdin_diagnostics_adds_no_second_json_document() {
+fn an_unusable_catalog_schema_after_stdin_diagnostics_adds_no_second_json_document() {
     use std::io::Write;
     use std::process::Stdio;
 
@@ -208,15 +208,15 @@ fn a_catalog_error_after_stdin_diagnostics_adds_no_second_json_document() {
         .expect("write input");
     let result = child.wait_with_output().expect("jsonvet exits");
     let stderr = String::from_utf8_lossy(&result.stderr);
-    assert_eq!(result.status.code(), Some(2), "{stderr}");
+    assert_eq!(result.status.code(), Some(1), "{stderr}");
+    assert_eq!(stderr.matches("\"schema_version\"").count(), 1, "{stderr}");
     assert!(stderr.contains("\"rule\":\"schema\""), "{stderr}");
     assert!(stderr.contains("unsupported catalog URL"), "{stderr}");
-    assert!(!stderr.contains("\"errors\""), "{stderr}");
     let _ = std::fs::remove_dir_all(path);
 }
 
 #[test]
-fn matched_unsupported_origin_is_a_usage_error() {
+fn matched_unsupported_origin_is_a_note_and_the_file_is_checked_without_a_schema() {
     let path = setup();
     seed(
         &path.join("cache/jsonvet/schemastore"),
@@ -224,8 +224,13 @@ fn matched_unsupported_origin_is_a_usage_error() {
         r#"{"schemas":[{"url":"http://127.0.0.1/schema","fileMatch":["package.json"]}]}"#,
     );
     let result = run(&path, &["--no-config", "--schema-catalog", "package.json"]);
-    assert_eq!(result.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("unsupported catalog URL"));
+    assert_eq!(result.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("package.json: checked without a schema"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("unsupported catalog URL"), "{stderr}");
     let _ = std::fs::remove_dir_all(path);
 }
 
@@ -250,5 +255,69 @@ fn stale_cache_is_used_with_a_warning_when_the_refresh_fails() {
     );
     assert_eq!(result.status.code(), Some(1), "{stderr}");
     assert!(String::from_utf8_lossy(&result.stdout).contains("error[schema]"));
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn an_unusable_catalog_schema_does_not_stop_the_other_files() {
+    let path = setup();
+    let cache = path.join("cache/jsonvet/schemastore");
+    seed(
+        &cache,
+        CATALOG,
+        &serde_json::json!({"schemas":[
+            {"url":"http://127.0.0.1/schema","fileMatch":["package.json","other.json"]},
+            {"url":SCHEMA,"fileMatch":["rows.json"]}
+        ]})
+        .to_string(),
+    );
+    std::fs::write(path.join("other.json"), "{}").expect("document");
+    std::fs::write(path.join("rows.json"), "{\"port\":\"bad\"}").expect("document");
+    let args = [
+        "--no-config",
+        "--schema-catalog",
+        "package.json",
+        "other.json",
+    ];
+    let result = run(&path, &args);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        stderr.matches("checked without a schema").count(),
+        1,
+        "{stderr}"
+    );
+    let result = run(
+        &path,
+        &[
+            "--no-config",
+            "--schema-catalog",
+            "package.json",
+            "rows.json",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("package.json: checked without a schema"),
+        "{stderr}"
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("rows.json"));
+    let json = run(
+        &path,
+        &[
+            "--no-config",
+            "--format",
+            "json",
+            "--schema-catalog",
+            "package.json",
+            "rows.json",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&json.stdout);
+    assert!(
+        stdout.contains("\"notes\"") && stdout.contains("checked without a schema"),
+        "{stdout}"
+    );
     let _ = std::fs::remove_dir_all(path);
 }
