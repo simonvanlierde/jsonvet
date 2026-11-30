@@ -287,8 +287,7 @@ impl OwnSchema {
 /// Whether some `$schema` in `text` may hold a path rather than a URL, so the text is worth
 /// parsing into events: they take 10 times its memory and 2.5 times as long as a plain check,
 /// and most `$schema` values are URLs. Anything but `$schema`, a quote, `:` and a URL is a maybe,
-/// and so is any escape that can spell the key: `\u`, JSON5's `\x`, and a backslash that
-/// continues a JSON5 string over a line break.
+/// and so is any escape that [`may_spell_the_key`] says can spell the key.
 fn may_name_a_path(text: &str) -> bool {
     let bytes = text.as_bytes();
     memmem::find_iter(bytes, b"$schema").any(|at| {
@@ -296,15 +295,39 @@ fn may_name_a_path(text: &str) -> bool {
         rest.trim_start()
             .strip_prefix(':')
             .is_none_or(|value| !is_url(value.trim_start().trim_start_matches(['"', '\''])))
-    }) || memchr::memchr_iter(b'\\', bytes).any(|at| {
-        let next = &bytes[at + 1..];
-        next.starts_with(b"u")
-            || next.starts_with(b"x")
-            || next.starts_with(b"\n")
-            || next.starts_with(b"\r")
-            || next.starts_with("\u{2028}".as_bytes())
-            || next.starts_with("\u{2029}".as_bytes())
-    })
+    }) || {
+        let mut from = 0;
+        while let Some(found) = memchr::memchr(b'\\', &bytes[from..]) {
+            let at = from + found;
+            match bytes.get(at + 1) {
+                // An escaped backslash, so the byte after it stands for itself.
+                Some(b'\\') => from = at + 2,
+                _ if may_spell_the_key(&bytes[at + 1..]) => return true,
+                _ => from = at + 1,
+            }
+        }
+        false
+    }
+}
+
+/// Whether the escape whose backslash comes just before `next` can stand for a character of
+/// `$schema` or join two parts of it: `\u` or JSON5's `\x` with the code of one of its
+/// characters, one of them that JSON5 lets stand for itself, such as `\s`, or a backslash that
+/// continues a JSON5 string over a line break.
+fn may_spell_the_key(next: &[u8]) -> bool {
+    let digit = |b: u8| char::from(b).to_digit(16);
+    match *next {
+        [b'u', b'0', b'0', high, low, ..] | [b'x', high, low, ..] => digit(high)
+            .zip(digit(low))
+            .is_some_and(|(high, low)| b"$schema".iter().any(|&c| u32::from(c) == high * 16 + low)),
+        // U+2028 and U+2029 are E2 80 A8 and E2 80 A9.
+        [
+            b'$' | b's' | b'c' | b'h' | b'e' | b'm' | b'a' | b'\n' | b'\r',
+            ..,
+        ]
+        | [0xE2, 0x80, 0xA8 | 0xA9, ..] => true,
+        _ => false,
+    }
 }
 
 /// Whether `text` starts with a URI scheme: a letter, then letters, digits, `+`, `-` or `.`,
@@ -456,6 +479,18 @@ mod tests {
             ("{\"$sch\\\nema\": \"https://x\"}", true),
             ("{\"$sch\\\u{2028}ema\": \"https://x\"}", true),
             (r#"{"a\tb": "c:\\d", "$schema": "https://x"}"#, false),
+            // JSON5 reads `\a` as `a`.
+            (r#"{"$schem\a": "https://x"}"#, true),
+            (r#"{"$\u0073chema": "https://x"}"#, true),
+            (r#"{"$sch\x45ma": "https://x"}"#, false),
+            (r#"{"$sch\x65ma": "https://x"}"#, true),
+            // Escapes that spell no character of the key, and an escaped backslash.
+            (
+                r#"{"a": "caf\u00e9 \u4e2d \"q\"", "b": "C:\\src\\schemas"}"#,
+                false,
+            ),
+            ("{\"a\": \"\\\\u0024schema\"}", false),
+            ("{\"a\": \"\\\\\\u0024schema\"}", true),
         ] {
             assert_eq!(super::may_name_a_path(text), path, "{text}");
         }

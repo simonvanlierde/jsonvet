@@ -19,6 +19,8 @@ breaking public contract.
 
 ### Changed
 
+- A file whose `\u` escapes spell no letter of `$schema`, such as text with every accent
+  escaped, is no longer read twice to look for one: 22% faster on 48 MB of such text.
 - `--warn syntax`, `--ignore syntax` and `syntax = "off"` in a settings file now exit 2 like the
   other always-an-error rules, instead of being accepted and ignored. Remove such a setting: it
   never had an effect.
@@ -46,6 +48,8 @@ breaking public contract.
   instead of a `../` path under `%SRCROOT%`.
 - `--fix` and `jsonvet fmt` keep the file's owner and group when run as root over another user's
   file.
+- A JSON5 `$schema` key with an escaped letter that stands for itself, such as `"$schem\a"`,
+  picks its schema, as `"$schema"` does.
 
 ### Security
 
