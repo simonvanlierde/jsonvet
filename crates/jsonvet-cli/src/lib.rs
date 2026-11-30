@@ -307,7 +307,7 @@ fn run_checked(
     if let Some(check_only) = args.fmt {
         return format::run(&files, check_only, args.stdin_filename, &resolver, out);
     }
-    let schemas = Schemas::default();
+    let schemas = Schemas::requiring_files(args.require_schema_files);
     let load = |path: &Path, quiet| {
         schemas.get(path, quiet, |admit| {
             Schema::load(path, &*settings_for(path)?, quiet, admit)

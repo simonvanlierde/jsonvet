@@ -16,6 +16,8 @@ breaking public contract.
   record with the counts and the exit code. Records are flushed after each file, so a run that
   is stopped keeps what it reported, and an error that ends the run is a summary record too
   ([JSON Lines](docs/usage.md#json-lines), #290).
+- `--require-schema-files` reports a `$schema` that names a local file that does not exist as a
+  schema error at the `$schema` value, so a typo fails the run. By default it is still a note.
 
 ### Changed
 

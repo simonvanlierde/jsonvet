@@ -2216,6 +2216,37 @@ l.jsonl:2:34: error[schema] Additional properties are not allowed ('x' was unexp
     }
 
     #[test]
+    fn require_schema_files_makes_a_missing_own_schema_an_error_at_its_value() {
+        let dir = workdir(&[
+            ("gone.json", "{\n  \"$schema\": \"missing.json\"\n}"),
+            ("ok.json", "{}"),
+        ]);
+        let (code, out, err) = jsonvet_stderr(&dir, &["gone.json", "ok.json"]);
+        assert_eq!((code, out.as_str()), (0, ""), "{err}");
+        assert!(err.contains("note:"), "{err}");
+        let (code, out, err) =
+            jsonvet_stderr(&dir, &["--require-schema-files", "gone.json", "ok.json"]);
+        assert_eq!(code, 1, "{err}");
+        assert_eq!(
+            out,
+            "gone.json:2:14: error[schema] the schema missing.json that `$schema` names does not exist\n"
+        );
+        assert_eq!(err, "");
+        let args = ["--require-schema-files", "--format", "jsonl", "gone.json"];
+        let (code, out, _) = jsonvet_stderr(&dir, &args);
+        assert_eq!(code, 1);
+        assert!(
+            out.contains("\"line\":2") && out.contains("\"column\":14"),
+            "{out}"
+        );
+        // A file with no `$schema` is not affected.
+        let (code, _, _) = jsonvet_stderr(&dir, &["--require-schema-files", "ok.json"]);
+        assert_eq!(code, 0);
+        let (code, _, err) = jsonvet_stderr(&dir, &["fmt", "--require-schema-files", "ok.json"]);
+        assert_eq!(code, 2, "{err}");
+    }
+
+    #[test]
     fn a_schema_that_cannot_be_used_is_reported_unless_a_file_names_a_missing_one() {
         let dir = workdir(&[
             ("gone.json", "{\"$schema\": \"missing.json\", \"a\": 1}"),
