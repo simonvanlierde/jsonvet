@@ -6,7 +6,7 @@ Results from 27 parser runs, including duplicate-key variants.
 
 The report compares jsonvet with 18 other parsers across JSON5, JSONC, JWCC (HuJSON),
 JSON Lines and strict JSON. Each table lists the parsers that claim the dialect.
-Results updated on 2026-11-26. The last full run took 126 s. How to
+Results updated on 2026-11-30. The last full run took 123 s. How to
 rerun it: [conformance/README.md](../conformance/README.md). Use the
 [conformance matrix](https://simonvanlierde.com/jsonvet/docs/matrix.html) to filter the syntax
 results and inspect each file's text and verdicts. See also
@@ -650,11 +650,11 @@ allowed. A dash means the parser rejects the file's syntax, so the test says not
 | `rs-json5` | rust | json5 | 1.3.2 |
 | `rs-serde-json5` | rust | serde_json5 | 0.2.1 |
 | `rs-jsonc-parser` | rust | jsonc-parser | 0.34.0 |
-| `jsonvet-json` | jsonvet | jsonvet | 4.0.0 (230871d) |
-| `jsonvet-json5` | jsonvet | jsonvet | 4.0.0 (230871d) |
-| `jsonvet-jsonc` | jsonvet | jsonvet | 4.0.0 (230871d) |
-| `jsonvet-jwcc` | jsonvet | jsonvet | 4.0.0 (230871d) |
-| `jsonvet-jsonl` | jsonvet | jsonvet | 4.0.0 (230871d) |
-| `jsonvet-dupes` | jsonvet | jsonvet | 4.0.0 (230871d) |
+| `jsonvet-json` | jsonvet | jsonvet | 4.1.0 (1d38b61) |
+| `jsonvet-json5` | jsonvet | jsonvet | 4.1.0 (1d38b61) |
+| `jsonvet-jsonc` | jsonvet | jsonvet | 4.1.0 (1d38b61) |
+| `jsonvet-jwcc` | jsonvet | jsonvet | 4.1.0 (1d38b61) |
+| `jsonvet-jsonl` | jsonvet | jsonvet | 4.1.0 (1d38b61) |
+| `jsonvet-dupes` | jsonvet | jsonvet | 4.1.0 (1d38b61) |
 
-Images: `node:26-slim@sha256:e556a144463cc8dc53afe8de6d2fa0db5c132fd39ffa232c17641bd40df2bf11`, `python:3.14-slim@sha256:fbecd461fc72d21b2143c6eaba25143738079154a6d0ea3da3aec724f50eed4a`, `golang:1.27@sha256:f24164268fc1e741bbdc0066dbadcf1c8426c5a8489f0729c02c3905a53032fd`, `rust:1@sha256:767c71592f7d1f3f242292000f8efd4e67b6732363da176772f4d220332e264f`. Runtimes: node v26.12.0; python 3.14.8; go go1.27.3; rust 1.99.1; jsonvet 4.0.0 (230871d).
+Images: `node:26-slim@sha256:e556a144463cc8dc53afe8de6d2fa0db5c132fd39ffa232c17641bd40df2bf11`, `python:3.14-slim@sha256:fbecd461fc72d21b2143c6eaba25143738079154a6d0ea3da3aec724f50eed4a`, `golang:1.27@sha256:f24164268fc1e741bbdc0066dbadcf1c8426c5a8489f0729c02c3905a53032fd`, `rust:1@sha256:767c71592f7d1f3f242292000f8efd4e67b6732363da176772f4d220332e264f`. Runtimes: node v26.12.0; python 3.14.8; go go1.27.3; rust 1.99.1; jsonvet 4.1.0 (1d38b61).
