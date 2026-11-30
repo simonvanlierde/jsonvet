@@ -27,6 +27,10 @@ Record what we turn down here.
 ## Turned down
 
 - **simdutf8** (2026-10-19): 1.8 against 3.6 ms on 82 MB, about 1% of the run.
+  Tried again on 2026-11-30 under the any-size rule: slower beyond noise in both orders on
+  rows.json (176 to 196 ms), rows.jsonl (35.6 to 39.8 ms) and doc-pretty.json (141 to 152 ms),
+  faster on none. Probably because without `unsafe` the checked bytes cannot become a `String`, so each
+  `&str` borrow validates the text again.
 - **PGO** (2026-10-19, fat LTO both ways): within σ on every `scripts/bench.py` case and on 78 MB
   of JSON Lines, for twice the release build time.
 - **A whitespace-run skip in `trivia`** (2026-10-19): about 3%. An early return measured better
