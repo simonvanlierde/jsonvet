@@ -31,11 +31,14 @@ struct Entry {
     patterns: Vec<Glob>,
 }
 
+/// A message for standard error and the reports, with its stderr label: `note` or `warning`.
+pub(crate) type Note = (&'static str, String);
+
 #[derive(Default)]
 pub(crate) struct Catalog {
     cache: PathBuf,
     entries: Option<Vec<Entry>>,
-    notes: Vec<String>,
+    notes: Vec<Note>,
     /// Schema URLs that already have a note for being unusable.
     unusable: HashSet<String>,
     /// The first network failure of the run: later downloads fail the same way at once instead
@@ -93,9 +96,12 @@ impl Catalog {
                         Some((url, Err(error))) => {
                             // One note for each unusable schema, naming the first file it matched.
                             if self.unusable.insert(url.clone()) {
-                                self.notes.push(messages::fill(
-                                    "catalog.unusable",
-                                    &[("file", &name), ("url", &url), ("error", &error)],
+                                self.notes.push((
+                                    "note",
+                                    messages::fill(
+                                        "catalog.unusable",
+                                        &[("file", &name), ("url", &url), ("error", &error)],
+                                    ),
                                 ));
                             }
                             None
@@ -108,7 +114,7 @@ impl Catalog {
         Ok(selected)
     }
 
-    pub(crate) fn take_notes(&mut self) -> Vec<String> {
+    pub(crate) fn take_notes(&mut self) -> Vec<Note> {
         std::mem::take(&mut self.notes)
     }
 
@@ -388,7 +394,7 @@ fn resource<T>(
     max: u64,
     fetch: &impl Fn(&str, u64) -> Result<String, Failed>,
     parse: impl Fn(&str) -> Result<T, String>,
-    notes: &mut Vec<String>,
+    notes: &mut Vec<Note>,
 ) -> Result<T, String> {
     allowed(url)?;
     let old = cached(cache, url, max).ok().flatten();
@@ -413,18 +419,18 @@ fn resource<T>(
         Ok((parsed, body)) => {
             // A cache that cannot be written only costs the next run a download.
             if let Err(error) = save(cache, url, &body) {
-                notes.push(messages::fill(
-                    "catalog.cache-write",
-                    &[("url", &url), ("error", &error)],
+                notes.push((
+                    "warning",
+                    messages::fill("catalog.cache-write", &[("url", &url), ("error", &error)]),
                 ));
             }
             Ok(parsed)
         }
         Err(error) => {
             if let Some(parsed) = old.and_then(|(body, _)| parse(&body).ok()) {
-                notes.push(messages::fill(
-                    "catalog.stale",
-                    &[("url", &url), ("error", &error)],
+                notes.push((
+                    "warning",
+                    messages::fill("catalog.stale", &[("url", &url), ("error", &error)]),
                 ));
                 return Ok(parsed);
             }
@@ -518,9 +524,11 @@ mod tests {
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         let notes = catalog.take_notes();
         assert_eq!(notes.len(), 2, "{notes:?}");
-        assert!(notes.iter().all(|note| note.contains("timed out")));
+        assert!(notes.iter().all(|note| note.1.contains("timed out")));
         assert!(
-            notes[1].contains("not tried after an earlier download failed"),
+            notes[1]
+                .1
+                .contains("not tried after an earlier download failed"),
             "{notes:?}"
         );
         let _ = std::fs::remove_dir_all(cache);
@@ -630,10 +638,11 @@ mod tests {
         );
         let notes = catalog.take_notes();
         assert_eq!(notes.len(), 1);
-        assert!(notes[0].contains("using stale cached"));
-        assert!(notes[0].contains(CATALOG));
-        assert!(notes[0].contains("offline"));
-        assert_eq!(catalog.take_notes(), Vec::<String>::new());
+        assert_eq!(notes[0].0, "warning");
+        assert!(notes[0].1.contains("using stale cached"));
+        assert!(notes[0].1.contains(CATALOG));
+        assert!(notes[0].1.contains("offline"));
+        assert_eq!(catalog.take_notes(), Vec::<super::Note>::new());
         let _ = std::fs::remove_dir_all(cache);
     }
 
@@ -721,8 +730,9 @@ mod tests {
         .expect("downloaded catalog");
         assert!(schemas.is_empty());
         assert_eq!(notes.len(), 1);
-        assert!(notes[0].contains("cannot cache"), "{notes:?}");
-        assert!(notes[0].contains(CATALOG));
+        assert_eq!(notes[0].0, "warning");
+        assert!(notes[0].1.contains("cannot cache"), "{notes:?}");
+        assert!(notes[0].1.contains(CATALOG));
         let _ = std::fs::remove_dir_all(blocked.parent().expect("cache"));
     }
 

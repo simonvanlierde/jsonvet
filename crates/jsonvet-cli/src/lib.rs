@@ -396,7 +396,7 @@ fn run_checked(
         if let Some(catalog) = &mut catalog {
             selected = Some(catalog.select(chunk, &texts, &shown, &schemas)?);
             if let Err(e) =
-                (catalog.take_notes().into_iter()).try_for_each(|n| printer.note("warning", n))
+                (catalog.take_notes().into_iter()).try_for_each(|(label, n)| printer.note(label, n))
             {
                 break Err(e);
             }

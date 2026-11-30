@@ -227,7 +227,7 @@ fn matched_unsupported_origin_is_a_note_and_the_file_is_checked_without_a_schema
     assert_eq!(result.status.code(), Some(0));
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(
-        stderr.contains("package.json: checked without a schema"),
+        stderr.contains("jsonvet: note: package.json: checked without a schema"),
         "{stderr}"
     );
     assert!(stderr.contains("unsupported catalog URL"), "{stderr}");
