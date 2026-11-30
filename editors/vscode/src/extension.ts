@@ -74,6 +74,9 @@ export async function activate(context: ExtensionContext): Promise<void> {
       throw error;
     }
     client = undefined;
+    // Marks the client disposed. Its stop rejects, as the server never ran, and there is nothing
+    // else to clean up.
+    active.dispose().catch(() => undefined);
     // Not awaited: activation should not wait for an answer.
     void window.showErrorMessage(message, "Open setting").then((choice) => {
       if (choice) {

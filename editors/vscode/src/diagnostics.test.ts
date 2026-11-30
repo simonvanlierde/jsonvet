@@ -63,7 +63,13 @@ test("a program that is not found gets the install hint, any other failure none"
     "Launching server using command jsonvet failed. Error: spawn jsonvet ENOENT",
     "jsonvet",
   );
-  assert.match(message ?? "", /not found .*"jsonvet".*uv tool install jsonvet.*jsonvet\.path/);
-  assert.ok(missingProgramMessage(new Error("spawn /x/jsonvet ENOENT"), "/x/jsonvet"));
+  assert.equal(
+    message,
+    'jsonvet was not found (tried "jsonvet"). Install it with `uv tool install jsonvet`, or set jsonvet.path to the program.',
+  );
+  assert.equal(
+    missingProgramMessage(new Error("spawn /x/jsonvet ENOENT"), "/x/jsonvet"),
+    'jsonvet was not found (tried "/x/jsonvet"). Install it with `uv tool install jsonvet`, or set jsonvet.path to the program.',
+  );
   assert.equal(missingProgramMessage(new Error("Server process exited with code 2"), "jsonvet"), undefined);
 });

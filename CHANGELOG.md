@@ -19,8 +19,9 @@ breaking public contract.
 - `--require-schema-files` reports a `$schema` that names a local file that does not exist as a
   schema error at the `$schema` value, so a typo fails the run. By default it is still a note.
 - The VS Code extension is published to the VS Code Marketplace and Open VSX with each release,
-  as `simonvanlierde.jsonvet`, and has an icon. When `jsonvet` is not found, it now says so, how
-  to install it, and offers to open the `jsonvet.path` setting, instead of "Couldn't start client".
+  as `simonvanlierde.jsonvet`, and has an icon. When `jsonvet` is not found, the language client
+  still reports that it couldn't create a connection, and the extension then says that jsonvet was
+  not found, how to install it, and offers to open the `jsonvet.path` setting.
 
 ### Changed
 

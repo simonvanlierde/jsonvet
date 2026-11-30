@@ -3,6 +3,35 @@ import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 
+let imports = 0;
+
+// Imports a fresh copy of the real extension with these VS Code API and language client stand-ins.
+async function withExtension(modules, run) {
+  imports += 1;
+  const id = imports;
+  const mocks = Object.assign(globalThis, { jsonvetTestModules: modules });
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      // The id makes each data: URL new, so the module is evaluated again with these stand-ins.
+      const source =
+        specifier === "vscode"
+          ? `export const {workspace, window = {}, commands = {}} = globalThis.jsonvetTestModules; export const ConfigurationTarget = {}; // ${id}`
+          : specifier === "vscode-languageclient/node"
+            ? `export const {LanguageClient} = globalThis.jsonvetTestModules; // ${id}`
+            : undefined;
+      return source
+        ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }
+        : nextResolve(specifier, context);
+    },
+  });
+  try {
+    await run(await import(`./extension.ts?${id}`));
+  } finally {
+    hooks.deregister();
+    Reflect.deleteProperty(mocks, "jsonvetTestModules");
+  }
+}
+
 test("replays settings changed during startup or a restart without overlapping restarts", async () => {
   const handshakes = Array.from({ length: 4 }, () => Promise.withResolvers());
   const limits = [];
@@ -40,23 +69,7 @@ test("replays settings changed during startup or a restart without overlapping r
     }
   }
 
-  // Import the real extension while controlling its VS Code API and LSP handshake.
-  const mocks = Object.assign(globalThis, { jsonvetTestModules: { workspace, LanguageClient } });
-  const hooks = registerHooks({
-    resolve(specifier, context, nextResolve) {
-      const source =
-        specifier === "vscode"
-          ? "export const {workspace} = globalThis.jsonvetTestModules; export const window = {}; export const commands = {}; export const ConfigurationTarget = {};"
-          : specifier === "vscode-languageclient/node"
-            ? "export const {LanguageClient} = globalThis.jsonvetTestModules;"
-            : undefined;
-      return source
-        ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }
-        : nextResolve(specifier, context);
-    },
-  });
-  try {
-    const extension = await import("./extension.ts");
+  await withExtension({ workspace, LanguageClient }, async (extension) => {
     const context = { subscriptions: [], workspaceState: { get: () => undefined } };
     const activated = extension.activate(context);
     assert.deepEqual(limits, [0]);
@@ -89,8 +102,51 @@ test("replays settings changed during startup or a restart without overlapping r
     await stopped;
     assert.deepEqual(limits, [0, 1000, 200, 200]);
     assert.equal(stops, 1);
-  } finally {
-    hooks.deregister();
-    Reflect.deleteProperty(mocks, "jsonvetTestModules");
+  });
+});
+
+test("a missing program gets the install message, which opens jsonvet.path; other start failures reject", async () => {
+  let failure = new Error("spawn jsonvet ENOENT");
+  const messages = [];
+  const executed = [];
+  let disposed = 0;
+  const workspace = {
+    getConfiguration: () => ({ get: (_key, fallback) => fallback }),
+    onDidChangeConfiguration: () => ({ dispose: () => undefined }),
+  };
+  const window = {
+    showErrorMessage: async (...args) => {
+      messages.push(args);
+      return "Open setting";
+    },
+  };
+  const commands = {
+    executeCommand: async (...args) => {
+      executed.push(args);
+    },
+  };
+  class LanguageClient {
+    start() {
+      return Promise.reject(failure);
+    }
+    dispose() {
+      disposed += 1;
+      // As the real client's does when its server never ran.
+      return Promise.reject(new Error("Client is not running and can't be stopped."));
+    }
   }
+  await withExtension({ workspace, window, commands, LanguageClient }, async (extension) => {
+    const context = { subscriptions: [], workspaceState: { get: () => undefined } };
+    await extension.activate(context);
+    await setImmediate();
+    assert.equal(messages.length, 1);
+    assert.match(messages[0][0], /^jsonvet was not found \(tried "jsonvet"\)/);
+    assert.equal(messages[0][1], "Open setting");
+    assert.deepEqual(executed, [["workbench.action.openSettings", "jsonvet.path"]]);
+    assert.equal(disposed, 1);
+
+    failure = new Error("Server process exited with code 2");
+    await assert.rejects(extension.activate(context), failure);
+    assert.equal(messages.length, 1);
+  });
 });
