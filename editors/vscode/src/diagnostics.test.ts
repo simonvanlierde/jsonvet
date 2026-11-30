@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { afterAnswer, languageIdOf, shouldAskAboutBuiltIn, withoutBuiltIn } from "./diagnostics.ts";
+import {
+  afterAnswer,
+  languageIdOf,
+  missingProgramMessage,
+  shouldAskAboutBuiltIn,
+  withoutBuiltIn,
+} from "./diagnostics.ts";
 
 const linked = (value: string) => ({ code: { value } });
 const all = [linked("syntax"), linked("duplicate-key"), { code: "duplicate-key" }, linked("schema"), {}];
@@ -50,4 +56,14 @@ test("keeping it is remembered without turning validation off", () => {
 
 test("turning it off is remembered and turns validation off", () => {
   assert.deepEqual(afterAnswer("Turn it off", "Turn it off"), { remember: true, disable: true });
+});
+
+test("a program that is not found gets the install hint, any other failure none", () => {
+  const message = missingProgramMessage(
+    "Launching server using command jsonvet failed. Error: spawn jsonvet ENOENT",
+    "jsonvet",
+  );
+  assert.match(message ?? "", /not found .*"jsonvet".*uv tool install jsonvet.*jsonvet\.path/);
+  assert.ok(missingProgramMessage(new Error("spawn /x/jsonvet ENOENT"), "/x/jsonvet"));
+  assert.equal(missingProgramMessage(new Error("Server process exited with code 2"), "jsonvet"), undefined);
 });

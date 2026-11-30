@@ -46,7 +46,7 @@ test("replays settings changed during startup or a restart without overlapping r
     resolve(specifier, context, nextResolve) {
       const source =
         specifier === "vscode"
-          ? "export const {workspace} = globalThis.jsonvetTestModules; export const window = {}; export const ConfigurationTarget = {};"
+          ? "export const {workspace} = globalThis.jsonvetTestModules; export const window = {}; export const commands = {}; export const ConfigurationTarget = {};"
           : specifier === "vscode-languageclient/node"
             ? "export const {LanguageClient} = globalThis.jsonvetTestModules;"
             : undefined;

@@ -16,6 +16,9 @@ breaking public contract.
   record with the counts and the exit code. Records are flushed after each file, so a run that
   is stopped keeps what it reported, and an error that ends the run is a summary record too
   ([JSON Lines](docs/usage.md#json-lines), #290).
+- The VS Code extension is published to the VS Code Marketplace and Open VSX with each release,
+  as `simonvanlierde.jsonvet`, and has an icon. When `jsonvet` is not found, it now says so, how
+  to install it, and offers to open the `jsonvet.path` setting, instead of "Couldn't start client".
 
 ### Changed
 

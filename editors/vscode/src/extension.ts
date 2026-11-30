@@ -1,8 +1,14 @@
 // A thin client for `jsonvet lsp`: the server does the checking, fixing and formatting.
 
-import { ConfigurationTarget, type ExtensionContext, window, workspace } from "vscode";
+import { ConfigurationTarget, commands, type ExtensionContext, window, workspace } from "vscode";
 import { LanguageClient, type ServerOptions } from "vscode-languageclient/node";
-import { afterAnswer, languageIdOf, shouldAskAboutBuiltIn, withoutBuiltIn } from "./diagnostics.ts";
+import {
+  afterAnswer,
+  languageIdOf,
+  missingProgramMessage,
+  shouldAskAboutBuiltIn,
+  withoutBuiltIn,
+} from "./diagnostics.ts";
 
 let client: LanguageClient | undefined;
 let restarting: Promise<void> | undefined;
@@ -60,7 +66,22 @@ export async function activate(context: ExtensionContext): Promise<void> {
       }
     }),
   );
-  await active.start();
+  try {
+    await active.start();
+  } catch (error) {
+    const message = missingProgramMessage(error, command);
+    if (!message) {
+      throw error;
+    }
+    client = undefined;
+    // Not awaited: activation should not wait for an answer.
+    void window.showErrorMessage(message, "Open setting").then((choice) => {
+      if (choice) {
+        void commands.executeCommand("workbench.action.openSettings", "jsonvet.path");
+      }
+    });
+    return;
+  }
   started = true;
   refreshSettings();
   // Not awaited: the question waits for an answer, and activation should not.

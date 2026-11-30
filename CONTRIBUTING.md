@@ -271,7 +271,9 @@ finishes, download the assets from the draft. Check the archive checksums and ve
 provenance and SBOM attestations against the release tag
 ([verification commands](SECURITY.md#verifying-a-release)).
 
-Then approve the `pypi` and `crates-io` environments.
+Then approve the `pypi` and `crates-io` environments. The `vscode-marketplace` and `open-vsx`
+environments hold the `VSCE_PAT` and `OVSX_PAT` secrets, and the extension's publish job skips
+quietly while its secret is empty.
 If a publish job fails, use "Re-run failed jobs", never "Re-run all jobs". A full re-run builds the
 wheels again, so PyPI and the GitHub release could hold different builds.
 

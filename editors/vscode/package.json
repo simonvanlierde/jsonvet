@@ -4,6 +4,7 @@
   "description": "Problems, safe fixes and formatting for JSON, JSONC, JWCC, JSON5 and JSON Lines, from the jsonvet language server.",
   "version": "4.0.0",
   "publisher": "simonvanlierde",
+  "icon": "icon.png",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
@@ -34,6 +35,7 @@
   "main": "./out/extension.js",
   "files": [
     "out/extension.js",
+    "icon.png",
     "README.md",
     "LICENSE-MIT",
     "LICENSE-APACHE"

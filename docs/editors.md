@@ -51,8 +51,13 @@ diagnostics. Checking and quick fixes still use the whole file.
 The extension in [editors/vscode](../editors/vscode/README.md) is a thin client for `jsonvet lsp`.
 Its README says how it shares JSON and JSONC files with VS Code's own JSON validation.
 
-The extension is not on the Marketplace yet. Build it with `just vsix` from the repository root,
-then install it:
+Install it from the VS Code Marketplace or Open VSX:
+
+```bash
+code --install-extension simonvanlierde.jsonvet
+```
+
+To build it yourself, run `just vsix` from the repository root, then install the file:
 
 ```bash
 code --install-extension editors/vscode/jsonvet-<version>.vsix

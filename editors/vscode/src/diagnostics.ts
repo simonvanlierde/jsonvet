@@ -39,3 +39,13 @@ export function afterAnswer<T extends string>(
 ): { remember: boolean; disable: boolean } {
   return { remember: choice !== undefined, disable: choice === turnOff };
 }
+
+/// The error message for a `jsonvet` that cannot be started because the program is missing, or
+/// undefined for any other failure. vscode-languageclient rejects with a string or an Error whose
+/// text holds Node's `spawn <program> ENOENT`.
+export function missingProgramMessage(error: unknown, program: string): string | undefined {
+  if (!String(error).includes("ENOENT")) {
+    return undefined;
+  }
+  return `jsonvet was not found (tried "${program}"). Install it with \`uv tool install jsonvet\`, or set jsonvet.path to the program.`;
+}

@@ -80,9 +80,15 @@ To apply every safe fix when you save:
 The extension does not run in Restricted Mode: a `jsonvet` found on `PATH` could be one that the
 folder you opened holds.
 
-## Building
+## Installing
 
-The extension is not on the Marketplace yet. Build it from the repository root, then install it:
+Install it from the VS Code Marketplace, or from Open VSX in editors that use it:
+
+```bash
+code --install-extension simonvanlierde.jsonvet
+```
+
+To build it from the repository root instead:
 
 ```bash
 just vsix    # writes editors/vscode/jsonvet-<version>.vsix
