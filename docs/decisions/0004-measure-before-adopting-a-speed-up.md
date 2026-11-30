@@ -1,6 +1,7 @@
 # 4. Measure a speed-up first, and weigh it against what it costs
 
-Status: accepted (2026-10-19), amended 2026-10-27: a speed-up with no cost needs no 5% bar
+Status: accepted (2026-10-19), amended 2026-10-27 and 2026-11-30: a measured gain counts at any
+size; a cost is weighed, not priced at 5%
 
 ## Context
 
@@ -10,10 +11,18 @@ ideas come with other projects' numbers (ruff: PGO 8 to 14%), not ours.
 ## Decision
 
 Build it, time it with `hyperfine -N` against the same build without it, and check the output is
-the same. A speed-up that is only code in the crates we already have is kept when it measures
-faster on the case it targets and no slower on the others. One that adds a cost (a dependency,
-`unsafe`, a slower build, a platform-specific path) must pay for it: at least 5% faster end to
-end. Record what we turn down here.
+the same. Keep a speed-up when it is faster beyond noise on the case it targets and not slower
+beyond noise on any other. Beyond noise means the medians differ by more than twice their
+standard deviation, on a quiet machine, with the runs in both orders.
+
+A speed-up that adds a cost needs more than a gain. A cost is a dependency, a slower build or a
+platform-specific path. Weigh the cost in the pull request, against what the gain is worth:
+
+- A new dependency must be maintained, pass `cargo deny`, and build for `wasm32-unknown-unknown`.
+- A release build that gets noticeably slower needs a gain users notice.
+- No `unsafe` in our own crates ([0002](0002-no-unsafe-code.md)), whatever the gain.
+
+Record what we turn down here.
 
 ## Turned down
 
@@ -31,9 +40,10 @@ Kept under the rule: checking files on every core (#62, 1,100 files 14.2 to 4.0 
 large JSON Lines files (#68, 78 MB 264 to 89 ms), and a byte table for strings (#116: 9 MB of
 short keys 27.5 to 25.3 ms, files full of escapes or JSON5 tabs 10 to 25% faster, up to 6% on
 `scripts/bench.py`).
-A speed-up past 5% on one kind of file counts, if it is no slower on the others. A 5% call needs
-a quiet machine and the median. The 5% bar first applied to every speed-up; since 2026-10-27 it
-applies only to one that adds a cost, as a small gain in plain code is still worth having.
+A speed-up on one kind of file counts, if it is no slower on the others. Until 2026-11-30 a
+speed-up with a cost had to be at least 5% faster end to end. A fixed bar turned down a clear
+small gain from a well-kept crate, and said nothing about how heavy the cost was, so the cost is
+now weighed on its own.
 
 ## Confirmation
 
@@ -43,4 +53,4 @@ Speed-up PRs show `hyperfine -N` numbers; the `bench` job fails on +1% instructi
 ## Revisit if
 
 The parser or compiler changes enough that PGO could differ, or UTF-8 validation or file reading
-passes 5% of a run.
+takes a share of a run large enough for a faster version to measure beyond noise.

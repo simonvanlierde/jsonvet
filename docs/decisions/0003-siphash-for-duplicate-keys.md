@@ -31,4 +31,4 @@ Review of `short_hash` in `parse.rs`, and the `scaling` CI job for ordinary keys
 ## Revisit if
 
 Objects of hundreds of thousands of keys become common, and a hasher as flood-resistant as
-SipHash measures past 5% faster on them.
+SipHash measures faster on them beyond noise.
