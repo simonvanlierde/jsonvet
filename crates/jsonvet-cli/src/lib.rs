@@ -1595,6 +1595,20 @@ mod tests {
     }
 
     #[test]
+    fn schema_text_reports_where_an_instance_fails() {
+        let schema = r#"{"properties": {"a": {"type": "string"}}}"#;
+        assert_eq!(
+            super::check_schema_text(schema, "x.json", r#"{"a": "b"}"#),
+            Ok(vec![])
+        );
+        assert_eq!(
+            super::check_schema_text(schema, "x.json", r#"{"a": 1}"#),
+            Ok(vec![(6, false)])
+        );
+        assert!(super::check_schema_text("[", "x.json", "{}").is_err());
+    }
+
+    #[test]
     fn only_files_with_a_schema_take_a_share() {
         let (dir, schema) = any_schema("shares");
         let _ = std::fs::remove_dir_all(&dir);
