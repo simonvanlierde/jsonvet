@@ -11,8 +11,8 @@ inputs:
   files:
     description: >-
       Files or folders to check: paths or globs, separated by spaces. `**` matches any number of
-      folders, and a glob matches files only. By default, every tracked file the pre-commit hook
-      would check.
+      folders, and a glob matches files only, skipping what git ignores. By default, every tracked
+      file the pre-commit hook would check.
     required: false
     default: ""
   args:

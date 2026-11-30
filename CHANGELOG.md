@@ -23,6 +23,8 @@ breaking public contract.
   its own wheel, not the first one's.
 - With `sarif` set, a bad `args` input or `jsonvet.toml` (exit 2) now points at those, not at
   the jsonvet version.
+- A glob in the `files` input skips files git ignores, such as `node_modules`, as jsonvet does for
+  a folder. A file named in full is still checked.
 
 ## [4.0.0] - 2026-11-28
 

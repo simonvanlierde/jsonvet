@@ -51,7 +51,8 @@ list_files() {
     # since bash 3.2 has no globstar. A pattern that matches nothing stays as it is, so jsonvet
     # reports it as unreadable rather than checking nothing. A file two patterns match is checked
     # once. Wildcards skip symlinks, like the default list: glob.glob follows them, so a link
-    # `loop -> .` repeats the tree under `**` and `out -> /` leaves the repository.
+    # `loop -> .` repeats the tree under `**` and `out -> /` leaves the repository. Wildcards also
+    # skip what git ignores, such as node_modules, as jsonvet does for a folder.
     set -f
     # shellcheck disable=SC2206
     local words=($input)
@@ -62,7 +63,7 @@ list_files() {
       files+=("$file")
     done < <(
       "$python" -I -c '
-import glob, os, sys
+import glob, os, subprocess, sys
 from fnmatch import fnmatch
 
 def expand(done, parts):
@@ -94,11 +95,27 @@ def expand(done, parts):
         elif fnmatch(entry.name, head) and (not rest or entry.is_dir()):
             yield from expand(done + [entry.name], rest)
 
-seen = set()
+def ignored(paths):
+    # Outside a git work tree, or without git, nothing is ignored. Exit 1 means none is ignored.
+    # shortcut: a path outside the work tree fails the whole call (exit 128), so that run filters
+    # nothing; call git per pattern if that matters.
+    try:
+        done = subprocess.run(["git", "check-ignore", "-z", "--stdin"], capture_output=True,
+                              input=b"".join(os.fsencode(p) + b"\0" for p in paths))
+    except OSError:
+        return set()
+    return set(done.stdout.split(b"\0")) if done.returncode in (0, 1) else set()
+
+matches = []
 for pattern in sys.argv[1:]:
     # Wildcards match files only: jsonvet cannot check a folder.
-    matched = [p for p in sorted(expand([], pattern.replace(os.sep, "/").split("/")))
-               if not (glob.has_magic(pattern) and os.path.isdir(p))]
+    matches.append((pattern, [p for p in sorted(expand([], pattern.replace(os.sep, "/").split("/")))
+                              if not (glob.has_magic(pattern) and os.path.isdir(p))]))
+skip = ignored([p for pattern, matched in matches if glob.has_magic(pattern) for p in matched])
+seen = set()
+for pattern, matched in matches:
+    # A name given in full is checked even when git ignores it.
+    matched = [p for p in matched if not (glob.has_magic(pattern) and os.fsencode(p) in skip)]
     for path in matched or [pattern]:
         if path not in seen:
             seen.add(path)

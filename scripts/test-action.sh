@@ -82,6 +82,17 @@ want=$'out/*.json\nlink.json'
 got=$(cd "$repo" && list_files "nested/** nested/*" python3 && printf '%s\n' "${files[@]}")
 want=$'nested/deep/b.jsonc\nnested/*'
 [[ "$got" == "$want" ]] || fail "folders: got [$got], want [$want]"
+# Wildcards skip what git ignores; a name given in full is kept. Odd names survive the round trip
+# through git check-ignore.
+ign="$tmp/ignored"
+mkdir -p "$ign/node_modules/x" "$ign/sp ace"
+(cd "$ign" && git init -q . && printf 'node_modules\n*.tmp.json\n' > .gitignore)
+echo '{}' > "$ign/node_modules/x/bad.json"
+echo '{}' > "$ign/sp ace/a"$'\n'"b.json"
+echo '{}' > "$ign/sp ace/c d.tmp.json"
+got=$(cd "$ign" && list_files "**/*.json node_modules/x/bad.json" python3 && printf '%s|' "${files[@]}")
+want="sp ace/a"$'\n'"b.json|node_modules/x/bad.json|"
+[[ "$got" == "$want" ]] || fail "gitignored files: got [$got], want [$want]"
 # Outside a git work tree the default list is an error, not an empty pass.
 (cd "$tmp/outside" && GIT_CEILING_DIRECTORIES="$tmp" list_files "" python3 2>/dev/null) && fail "default list passed outside a git work tree"
 

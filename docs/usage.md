@@ -426,9 +426,9 @@ All inputs are optional:
 | `version` | the jsonvet version to install: `X.Y.Z` (also with a suffix such as `rc1` or `.post1`), `X.*`, `X.Y.*` or `latest` |
 | `verify`  | `true` (the default) checks the wheel's attestation before installing it; `false` skips that |
 
-In `files`, `**` matches folders at any depth on every runner, and a glob matches files only. The
-Action skips symlinks, and by default submodules. With the default `files`, run `actions/checkout`
-first. With no JSON files, the step passes with a warning. Windows limits a command line to 32,767
+In `files`, `**` matches folders at any depth on every runner, and a glob matches files only. A
+glob skips files git ignores, such as `node_modules`; name one in full to check it. The Action
+skips symlinks, and by default submodules. With the default `files`, run `actions/checkout` first. With no JSON files, the step passes with a warning. Windows limits a command line to 32,767
 characters, so with thousands of JSON files on a Windows runner, narrow `files`.
 
 Do not pass `--fix` in `args`. The fixes stay on the runner and are not committed. The step can
