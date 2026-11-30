@@ -17,7 +17,8 @@ breaking public contract.
   is stopped keeps what it reported, and an error that ends the run is a summary record too
   ([JSON Lines](docs/usage.md#json-lines), #290).
 - `--require-schema-files` reports a `$schema` that names a local file that does not exist as a
-  schema error at the `$schema` value, so a typo fails the run. By default it is still a note.
+  schema error at the `$schema` value, so a typo fails the run. By default it is still a note
+  ([JSON Schema limits](docs/usage.md#json-schema-limits)).
 - The VS Code extension is published to the VS Code Marketplace and Open VSX with each release,
   as `simonvanlierde.jsonvet`, and has an icon. When `jsonvet` is not found, the language client
   still reports that it couldn't create a connection, and the extension then says that jsonvet was
@@ -31,7 +32,9 @@ breaking public contract.
   patterns. A cached schema less than a week old that cannot be used is no longer downloaded
   again on every run, and the note says why it cannot be used instead of giving a download error.
 - A file whose `\u` escapes spell no letter of `$schema`, such as text with every accent
-  escaped, is no longer read twice to look for one: 22% faster on 48 MB of such text.
+  escaped, is no longer read twice to look for one: 22% faster than 4.0 on 48 MB of such text.
+- Cached SchemaStore schemas have new file names that stay the same across Rust versions, so
+  `--schema-catalog` downloads each one once more after the upgrade.
 - `--warn syntax`, `--ignore syntax` and `syntax = "off"` in a settings file now exit 2 like the
   other always-an-error rules, instead of being accepted and ignored. Remove such a setting: it
   never had an effect.
@@ -41,11 +44,13 @@ breaking public contract.
 
 ### Fixed
 
-- The notes in `--format json` and SARIF no longer start with the stderr label `note:`.
+- The notes in `--format json` and SARIF no longer start with the stderr label `note:` or
+  `warning:`.
 - An unusable SchemaStore schema with several unresolvable `$ref`s names the same one on every run.
 - `--fix --unsafe-fixes` no longer drops a duplicate key whose removal moves a suppression comment
   onto another line, which a second run then changed again.
-- The help for the exit status names a failed write of the output, and `fmt -` on a syntax error.
+- The help for the exit status names a failed write of the output, and says that `fmt -` on a
+  syntax error writes nothing to standard output, while `--fix -` copies the input there.
 - Language server formatting and fix-all edits no longer start or end between the CR and LF
   of a line ending. Editors moved such a position to the line end, so an edit could delete
   the line break, which turned the next line into part of a comment, or do nothing.
@@ -61,6 +66,13 @@ breaking public contract.
   file.
 - A JSON5 `$schema` key with an escaped letter that stands for itself, such as `"$schem\a"`,
   picks its schema, as `"$schema"` does.
+- A `$schema` path that starts with a quote and then reads like a URL, such as `'https:x.json`, is
+  used as a path. Before, the file was checked without its schema and without a note.
+- The playground keeps your text and its dialect when you try a sample, refuses a dropped file
+  that is not valid UTF-8, waits for a pause before checking large text again, and names the first
+  problem on narrow screens.
+- Docs search for install, SARIF and GitLab lands on their instructions, and the hook quick start
+  and the code-scanning example run as shown.
 
 ### Security
 
