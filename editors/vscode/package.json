@@ -101,7 +101,9 @@
     "@biomejs/biome": "2.6.4",
     "@types/node": "20.19.43",
     "@types/vscode": "1.91.0",
+    "@vscode/vsce": "4.1.0",
     "esbuild": "0.28.2",
+    "ovsx": "1.4.0",
     "typescript": "7.0.2"
   },
   "packageManager": "pnpm@12.17.0"
