@@ -1,7 +1,7 @@
 # 16. An opt-in SchemaStore catalog over HTTPS
 
-Status: accepted (2026-11-10), amended 2026-11-30: an unusable matched schema is a note, not an
-error
+Status: accepted (2026-11-10), superseded in part by
+[0021](0021-unusable-catalog-schema-is-a-note.md) (2026-11-30)
 
 Supersedes in part [0006](0006-offline-json-schema-in-every-build.md): the catalog it left for
 later is now an option. Default runs stay offline.
@@ -29,15 +29,11 @@ mode.
 
 Downloads use a blocking HTTPS client (ureq, with rustls) with certificate validation. Only the
 three exact SchemaStore origins are supported, including redirects; matched third-party entries
-are unusable. This avoids arbitrary network destinations without adding DNS filtering or a second
+fail clearly. This avoids arbitrary network destinations without adding DNS filtering or a second
 URL library. Catalogs and schemas are cached for seven days. A failed refresh uses a usable stale
-copy with a warning; an uncached catalog failure is a usage error. Cache entries record their
-URL and replace atomically only after validation. Size, time and redirect limits are in
+copy with a warning; an uncached failure is a usage error. Cache entries record their URL and
+replace atomically only after validation. Size, time and redirect limits are in
 [usage.md](../usage.md#schemastore-catalog).
-
-Until 2026-11-30 a matched schema that could not be used stopped the run with exit 2. Now that
-file gets a note and is checked without a schema, and other files carry on. The `package.json`
-schema has an external `$ref`, so one such file stopped the checking of every other file.
 
 ## Consequences
 
