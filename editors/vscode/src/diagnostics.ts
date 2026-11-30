@@ -48,10 +48,11 @@ export function serverCommand(setting: string | undefined, bundled: string | und
 
 /// The error message for a `jsonvet` that cannot be started because the program is missing, or
 /// undefined for any other failure. vscode-languageclient rejects with a string or an Error whose
-/// text holds Node's `spawn <program> ENOENT`.
+/// text holds Node's `spawn <program> ENOENT`. The extension reads `jsonvet.path` only when it
+/// activates, so a new value takes a window reload.
 export function missingProgramMessage(error: unknown, program: string): string | undefined {
   if (!String(error).includes("ENOENT")) {
     return undefined;
   }
-  return `jsonvet was not found (tried "${program}"). Install it with \`uv tool install jsonvet\`, or set jsonvet.path to the program.`;
+  return `jsonvet was not found (tried "${program}"). Install it with \`uv tool install jsonvet\`, or set jsonvet.path to the program, then reload the window.`;
 }
