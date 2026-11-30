@@ -404,8 +404,12 @@ fn resource<T>(
     {
         // The copy was checked before it was saved, so a fresh one that fails now fails on this
         // run's limits, and a download would bring the same body.
-        return parse(body)
-            .map_err(|error| messages::fill("catalog.fetch", &[("url", &url), ("error", &error)]));
+        return parse(body).map_err(|error| {
+            messages::fill(
+                "catalog.cache-unusable",
+                &[("url", &url), ("error", &error)],
+            )
+        });
     }
     let fetched = fetch(url, max)
         .map_err(|failed| failed.message)
@@ -494,7 +498,10 @@ mod tests {
             Err::<(), _>("too many patterns".to_owned())
         })
         .expect_err("unusable cached copy");
-        assert!(error.contains("too many patterns"), "{error}");
+        assert_eq!(
+            error,
+            format!("the cached copy of {url} cannot be used: too many patterns")
+        );
         assert_eq!(calls.load(Ordering::Relaxed), 0);
         let _ = std::fs::remove_dir_all(cache);
     }

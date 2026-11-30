@@ -71,6 +71,10 @@ const ENGLISH: &[(&str, &str)] = &[
     ),
     ("catalog.cache-write", "cannot cache {url}: {error}"),
     (
+        "catalog.cache-unusable",
+        "the cached copy of {url} cannot be used: {error}",
+    ),
+    (
         "catalog.fetch",
         "cannot load {url} and no usable cached copy exists: {error}",
     ),
