@@ -5,5 +5,6 @@ allowBuilds:
   esbuild: false
 # GHSA-g3hv-75wg-m249 is fixed in minimatch 11.0.1; vscode-languageclient 11.0.0 still asks for
 # ^10.2.6 and only calls `new Minimatch(pattern, options)`, which 11 keeps.
+# Drop the override with vscode-languageclient 12, which asks for minimatch ^11 itself.
 overrides:
   minimatch: ^11.0.1

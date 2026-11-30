@@ -5,6 +5,7 @@ name: mutants-diff
 # a deleted test. It fails when a mutant survives that .cargo/mutants.toml does not list.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ["crates/**", ".cargo/mutants.toml", ".github/workflows/mutants-diff.yml"]
 
 permissions:
@@ -19,6 +20,8 @@ env:
 
 jobs:
   mutants:
+    # Eight shards of up to an hour each: wait until the pull request is ready.
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     # A scanner change can bring about 200 mutants, at 30 to 60 s each: too many for one runner
     # within the hour.
