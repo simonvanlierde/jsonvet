@@ -1,8 +1,8 @@
 
 # jsonvet reference
 
-The details behind the [README](../README.md). Why things work this way is in
-[design.md](design.md).
+Look up command options, file types, rules, configuration, and report formats.
+To get started, see [how to install jsonvet](../README.md#quick-start).
 
 ## Options
 
@@ -13,8 +13,8 @@ The details behind the [README](../README.md). Why things work this way is in
   `--max-warnings N` fails when warnings exceed that count.
 - `--fix` applies safe fixes in place and reports what is left. Add `--unsafe-fixes` to allow
   dropping duplicate keys.
-- `--format text|sarif|json|gitlab` writes text lines by default, or a SARIF 2.1.0, JSON, or
-  [GitLab Code Quality](#gitlab-code-quality) report.
+- `--format text|sarif|json|jsonl|gitlab` writes text lines by default, or a SARIF 2.1.0, JSON,
+  [JSON Lines](#json-lines) or [GitLab Code Quality](#gitlab-code-quality) report.
   `--color auto|always|never` controls color in text output. See [Output](#output).
 - `--schema FILE` checks against that JSON Schema in place of schemas from settings or a file's
   local `$schema`. `--schema-catalog` enables HTTPS SchemaStore lookup by file name as a fallback.
@@ -33,7 +33,7 @@ lists the files that would change and writes nothing ([formatting](format.md)).
 `--fix` rewrites each file with the fixes that are safe, then checks the result and reports what
 is left. The exit status comes from those problems, so a run that fixes everything exits 0. When
 it fixed something, it prints a count to standard error, such as `fixed 3 problems in 2 files`.
-With standard input and `--format json`, `sarif` or `gitlab`, the report goes to standard error
+With standard input and `--format json`, `jsonl`, `sarif` or `gitlab`, the report goes to standard error
 and the count is left out.
 
 | Problem                                                           | Fix                          | Safe |
@@ -68,14 +68,16 @@ standard error, so `jsonvet --fix --stdin-filename x.json < x.json > fixed.json`
 cannot fix comes back as it was.
 
 In a pre-commit or prek hook, add `args: [--fix]`. The hook changes the files and fails that
-run, so you review the change and commit again.
+run, so you review the change and commit again. In an existing config, add the repository entry
+under `repos` or update the hook you already use.
 
 ```yaml
-- repo: https://github.com/simonvanlierde/jsonvet
-  rev: v4.0.0
-  hooks:
-    - id: jsonvet
-      args: [--fix]
+repos:
+  - repo: https://github.com/simonvanlierde/jsonvet
+    rev: v4.0.0
+    hooks:
+      - id: jsonvet
+        args: [--fix]
 ```
 
 ## Folders
@@ -113,7 +115,7 @@ color off, even on a terminal. `NO_COLOR` wins over `FORCE_COLOR`, and `--color`
 Text output is in the language `LC_ALL`, `LC_MESSAGES` or `LANG` asks for, the first one set, when
 jsonvet has a translation for it, and in English otherwise. English is the only language so far.
 `LANGUAGE` and the Windows language setting are not read. `LC_ALL=C` gives English, and so do
-`--format json`, `sarif` and `gitlab`, whose documents never change with the locale. Rule ids,
+`--format json`, `jsonl`, `sarif` and `gitlab`, whose documents never change with the locale. Rule ids,
 severities, JSONPaths and exit codes are never translated.
 
 - Lines and columns count from 1, and columns count Unicode code points. A byte order mark is
@@ -142,19 +144,20 @@ JSON and annotations, and exactly in SARIF.
 
 ## Exit status and files
 
-| Exit | When                                                     |
-| ---: | -------------------------------------------------------- |
-|    0 | no file has an error, or there were no files             |
-|    1 | a file has an error, or a file cannot be read            |
-|    2 | a usage error, such as an unknown option or a bad schema |
-|  101 | a bug in jsonvet: it panicked                            |
+| Exit | When |
+| ---: | --- |
+|    0 | all files passed, or there were no files |
+|    1 | a file has an error, a file cannot be read, or warnings exceed `--max-warnings` |
+|    2 | a usage error, such as an unknown option or an unusable `--schema` file |
+|  101 | a bug in jsonvet: it panicked |
 
 On a panic, jsonvet prints the message and where it happened to standard error, with a link to
 the [issue tracker](https://github.com/simonvanlierde/jsonvet/issues), and exits 101. Output not
 yet written is lost, and the verdict for the files checked so far is not given.
 
 On exit 2 or 101 the run may stop part way, so a structured report on standard output may be cut
-off. Do not upload it. `--format json` can print an [`errors` document](#json) instead.
+off. Do not upload it. `--format json` can print an [`errors` document](#json) instead, and
+`--format jsonl` ends with a [summary record](#json-lines).
 
 jsonvet reads regular files, and follows a symlink to one. A device, FIFO or socket prints
 `error: not a regular file`. When the output pipe closes early, as in `jsonvet … | head -1`,
@@ -426,9 +429,9 @@ All inputs are optional:
 | `version` | the jsonvet version to install: `X.Y.Z` (also with a suffix such as `rc1` or `.post1`), `X.*`, `X.Y.*` or `latest` |
 | `verify`  | `true` (the default) checks the wheel's attestation before installing it; `false` skips that |
 
-In `files`, `**` matches folders at any depth on every runner, and a glob matches files only. The
-Action skips symlinks, and by default submodules. With the default `files`, run `actions/checkout`
-first. With no JSON files, the step passes with a warning. Windows limits a command line to 32,767
+In `files`, `**` matches folders at any depth on every runner, and a glob matches files only. A
+glob skips files git ignores, such as `node_modules`; name one in full to check it. The Action
+skips symlinks, and by default submodules. With the default `files`, run `actions/checkout` first. With no JSON files, the step passes with a warning. Windows limits a command line to 32,767
 characters, so with thousands of JSON files on a Windows runner, narrow `files`.
 
 Do not pass `--fix` in `args`. The fixes stay on the runner and are not committed. The step can
@@ -440,9 +443,10 @@ format. The log uses text by default.
 By default the Action installs the release that matches its own tag. `@v4` gets the newest 4.x on
 PyPI, and `@v4.0.0` gets 4.0.0. Pinned to a commit or a branch, it installs the release named in
 that commit's `Cargo.toml`, not the code in it. Before it installs the wheel, it checks that the
-wheel came from jsonvet's `release.yml` ([how](../SECURITY.md#verifying-a-release)). On a runner
-without `gh`, or for a release before 3.1.0, it installs the wheel unchecked, with a notice. Set
-`verify: false` on GitHub Enterprise Server.
+wheel came from jsonvet's `release.yml`, run for a release tag
+([how](../SECURITY.md#verifying-a-release)). On a runner without `gh`, or for a `version` that
+only releases before 3.1.0 match (`3.0.0`, `3.0.*`), it installs the wheel unchecked, with a
+notice. Set `verify: false` on GitHub Enterprise Server.
 
 ## Trunk Code Quality
 
@@ -480,7 +484,7 @@ and the [community jsonvet definition in use at 3ware](https://github.com/3ware/
 `--format sarif` prints one SARIF 2.1.0 document instead of text lines:
 
 ```bash
-jsonvet --format sarif $(git ls-files '*.json') > jsonvet.sarif
+jsonvet --format sarif -- package.json 'settings copy.json' > jsonvet.sarif
 ```
 
 - Each problem is a result with its rule, severity, message and position. The position ends
@@ -498,9 +502,13 @@ or 101 the document may be cut off, so do not upload it.
 
 ### Code scanning
 
-The Action's `sarif` input writes the document for you to upload to GitHub code scanning:
+To upload to GitHub code scanning, run the CLI directly so the workflow can distinguish findings
+from a failed report. This workflow checks JSON files under the checkout.
 
 ```yaml
+name: Check JSON with jsonvet
+on: push
+
 jobs:
   jsonvet:
     runs-on: ubuntu-latest
@@ -511,15 +519,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: simonvanlierde/jsonvet@v4
-        with:
-          sarif: jsonvet.sarif
-      # Upload when jsonvet found problems too: that is when the step fails.
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - name: Run jsonvet and write SARIF
+        id: report
+        env:
+          SARIF: ${{ runner.temp }}/jsonvet.sarif
+        run: |
+          status=0
+          uvx --from 'jsonvet==4.*' jsonvet --format sarif . > "$SARIF" || status=$?
+          if [ "$status" -le 1 ] && [ -s "$SARIF" ]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
       - uses: github/codeql-action/upload-sarif@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.report.outputs.ready == 'true' }}
         with:
-          sarif_file: jsonvet.sarif
+          sarif_file: ${{ runner.temp }}/jsonvet.sarif
 ```
+
+The check still fails when it finds problems. The upload runs only when jsonvet completes
+the report, with exit 0 or 1.
 
 ## GitLab Code Quality
 
@@ -607,7 +626,40 @@ jsonvet --format json config.json5 | jq -r '.diagnostics[] | "\(.file):\(.line) 
   checks real output against it.
 - Strings are escaped as in SARIF, so a JSON reader gets the name and message back unchanged.
 - Each diagnostic is on a line of its own, written as files are checked. The exit status and
-  `--max-warnings` work as with text. No annotations or count are printed.
+  `--max-warnings` work as with text. The report has no annotations or separate count. If
+  `--fix` edits files on disk, it prints the fix count on standard error.
+
+## JSON Lines
+
+`--format jsonl` prints one JSON object per line, for a reader that wants each file's result as
+it comes, or what a run had reported when it was stopped:
+
+```bash
+jsonvet --format jsonl . | jq -c 'select(.type == "file" and .error_count > 0) | .file'
+```
+
+```json
+{"type":"diagnostic","schema_version":2,"file":"dup.json","rule":"duplicate-key","url":"https://simonvanlierde.com/jsonvet/docs/usage.html#duplicate-key","severity":"error","message":"duplicate key $.a (first at 1:2)","line":1,"column":8,"offset":7,"related":[{"message":"first copy","line":1,"column":2,"offset":1}]}
+{"type":"file","schema_version":2,"file":"dup.json","error_count":1,"warning_count":0}
+{"type":"file","schema_version":2,"file":"ok.json","error_count":0,"warning_count":0}
+{"type":"summary","schema_version":2,"files":2,"files_with_problems":1,"error_count":1,"warning_count":0,"exit_code":1}
+```
+
+- Every record has a `type` and the `schema_version` of [JSON](#json), which both formats share.
+- A `diagnostic` record is a JSON diagnostic, with the same fields, plus `type` and
+  `schema_version`. A file jsonvet cannot read gets one under the rule `unreadable`.
+- A `file` record follows each file's diagnostics, clean files included, in the order given,
+  with its `error_count` and `warning_count`.
+- The last line is the one `summary` record: `files` checked, `files_with_problems` (with an
+  error or a warning, or that could not be read), `error_count`, `warning_count`, the
+  `exit_code`, which is always jsonvet's exit status, and optional `notes`, as in JSON.
+- A usage error, a schema that cannot be read or used, or another error that ends the run, also
+  after other records, gives a `summary` record with `exit_code` 2 and `errors`, as in JSON, and
+  no counts. A failed write to standard output can leave the summary out.
+- jsonvet flushes the records after each file. A run that is killed keeps the records of the
+  files it finished, with no summary; a reader drops a last line that does not end in a newline.
+- [json-output.schema.json](json-output.schema.json) describes a record under `$defs/record`. A
+  test checks real output against it.
 
 ## SchemaStore catalog
 
@@ -715,7 +767,8 @@ exists is in [design.md](design.md#--schema).
   SchemaStore takes 715 KB, its schema has 457 patterns, and SchemaStore's 43 schemas with the
   most patterns hold 994 between them.
 - **The schema file.** It may be in any dialect. Its `$schema` picks the draft, from draft 4 to
-  2020-12. A schema jsonvet cannot read or use is a usage error (exit 2). That covers:
+  2020-12. If jsonvet cannot read or use the schema, the [source of the schema](#json-schema-limits)
+  determines how jsonvet reports the error. A schema is unusable in these cases:
   - a `$ref` to another file, or to nothing in the file, even one nothing uses. A `$ref` resolves
     as jsonschema resolves it, against the base the `$id`s above it set;
   - nesting deeper than 128 levels, where each `$ref` followed counts as a level;
@@ -732,8 +785,8 @@ exists is in [design.md](design.md#--schema).
 
 Install and run `jsonvet` in 4.0. Existing `check-json5` releases stay on PyPI.
 
-- In pre-commit or prek, use `repo: https://github.com/simonvanlierde/jsonvet` and
-  `rev: v4.0.0`. Change `id: check-json5` to `id: jsonvet`.
+- In pre-commit or prek, use the repository and revision from the
+  [hook quick start](../README.md#pre-commit-or-prek-hook). Change `id: check-json5` to `id: jsonvet`.
 - Replace `--strict GLOB` with `--dialect json:GLOB`. For example, use
   `args: [--dialect, 'json:package.json']` in a hook.
 - Replace `--strict '!GLOB'` with `--dialect 'auto:GLOB'`. For example, use

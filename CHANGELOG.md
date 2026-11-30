@@ -9,15 +9,37 @@ breaking public contract.
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- A JSON5 `$schema` key with an escaped letter that stands for itself, such as `"$schem\a"`,
-  picks its schema, as `"$schema"` does.
+- `--format jsonl` writes JSON Lines: a record for each problem, in the same shape as a
+  `--format json` diagnostic, a record for each file once it is reported, and a last summary
+  record with the counts and the exit code. Records are flushed after each file, so a run that
+  is stopped keeps what it reported, and an error that ends the run is a summary record too
+  ([JSON Lines](docs/usage.md#json-lines), #290).
 
 ### Changed
 
 - A file whose `\u` escapes spell no letter of `$schema`, such as text with every accent
   escaped, is no longer read twice to look for one: 22% faster on 48 MB of such text.
+
+### Fixed
+
+- Two uses of the Action in one job no longer share a download folder, so the second installs
+  its own wheel, not the first one's.
+- With `sarif` set, a bad `args` input or `jsonvet.toml` (exit 2) now points at those, not at
+  the jsonvet version.
+- A glob in the `files` input skips files git ignores, such as `node_modules`, as jsonvet does for
+  a folder. A file named in full is still checked.
+- A JSON5 `$schema` key with an escaped letter that stands for itself, such as `"$schem\a"`,
+  picks its schema, as `"$schema"` does.
+
+### Security
+
+- The Action decides from the `version` it asked pip for, not the wheel's file name, whether to
+  skip the attestation check. Before, a package index could serve a wheel named
+  `jsonvet-3.0.9-*.whl` for `version: latest` or `@v3`, and it was installed unchecked. Only a
+  `version` that no release from 3.1.0 on matches, such as `3.0.0` or `3.0.*`, skips the check.
+- The Action accepts only an attestation made by `release.yml` for a `v*` tag, not for a branch.
 
 ## [4.0.0] - 2026-11-28
 
