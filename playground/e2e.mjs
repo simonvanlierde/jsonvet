@@ -15,17 +15,7 @@ const root = mkdtempSync(join(tmpdir(), "e2e-"));
 symlinkSync(resolve("site"), join(root, "jsonvet"));
 const port = 20000 + Math.floor(Math.random() * 20000);
 const server = spawn("python3", ["-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", root], { stdio: "ignore" });
-// http.server takes a moment to listen; wait up to 5 s rather than race it.
-for (let i = 0; ; i++) {
-  try {
-    await fetch(`http://127.0.0.1:${port}/jsonvet/`);
-    break;
-  } catch (e) {
-    if (i === 50) throw e;
-    await new Promise((done) => setTimeout(done, 100));
-  }
-}
-const browser = await chromium.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox"] });
+let browser;
 let failed = false;
 
 async function open(width = 1280) {
@@ -40,7 +30,13 @@ const drop = (page, bytes, delay = 0) =>
   page.evaluate(
     ([bytes, delay]) => {
       const file = new File([new Uint8Array(bytes)], "dropped.json");
-      file.arrayBuffer = () => new Promise((done) => setTimeout(() => done(new Uint8Array(bytes).buffer), delay));
+      file.arrayBuffer = () =>
+        new Promise((done) =>
+          setTimeout(() => {
+            done(new Uint8Array(bytes).buffer);
+            window.dropRead = true;
+          }, delay),
+        );
       const data = new DataTransfer();
       data.items.add(file);
       // Chrome's dataTransfer.files hands out copies, so hand the page this very file.
@@ -80,7 +76,9 @@ const tests = {
     await page.focus("#input");
     await drop(page, [...new TextEncoder().encode('{"dropped": true}')], 600);
     await page.keyboard.type("typed");
-    await page.waitForTimeout(1000);
+    // Check only once the read has finished, so a slow runner cannot pass this before the guard runs.
+    await page.waitForFunction(() => window.dropRead);
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     const value = await page.inputValue("#input");
     assert.ok(value.includes("typed") && !value.includes('"dropped"'), value);
   },
@@ -101,6 +99,17 @@ const tests = {
 };
 
 try {
+  // http.server takes a moment to listen; wait up to 5 s rather than race it.
+  for (let i = 0; ; i++) {
+    try {
+      await fetch(`http://127.0.0.1:${port}/jsonvet/`);
+      break;
+    } catch (e) {
+      if (i === 50) throw e;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+  browser = await chromium.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox"] });
   for (const [name, test] of Object.entries(tests)) {
     const page = test.length ? await open() : undefined;
     try {
@@ -113,7 +122,7 @@ try {
     await page?.close();
   }
 } finally {
-  await browser.close();
+  await browser?.close();
   server.kill();
   rmSync(root, { recursive: true });
 }
