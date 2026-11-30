@@ -1261,6 +1261,25 @@ fn json_lines_stream_records_and_end_with_a_summary() {
     }
 }
 
+/// A runtime note, here a local `$schema` that is missing, is in the JSON Lines summary's `notes`.
+#[test]
+fn a_json_lines_summary_carries_the_notes() {
+    let dir = workdir(&[("noted.json", "{\"$schema\":\"missing.json\"}")]);
+    let (code, out, _) = jsonvet_stderr(&dir, &["--format=jsonl", "noted.json"]);
+    assert_eq!(code, 0, "{out}");
+    let summary: serde_json::Value =
+        serde_json::from_str(out.lines().last().expect("a summary")).expect("JSON");
+    assert_eq!(summary["type"], "summary", "{out}");
+    let notes = summary["notes"].as_array().expect("notes");
+    assert_eq!(notes.len(), 1, "{out}");
+    assert!(
+        notes[0]
+            .as_str()
+            .is_some_and(|n| n.contains("missing.json")),
+        "{out}"
+    );
+}
+
 /// A file name or message in JSON is a valid JSON string whatever it holds, escaped as SARIF
 /// escapes it: control characters, bidi controls and the `[` of `##[` as `\uXXXX`.
 #[test]

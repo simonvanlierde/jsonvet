@@ -1442,6 +1442,45 @@ mod tests {
         }
     }
 
+    /// A JSON Lines summary that cannot be written fails the run, unless the reader has gone:
+    /// a closed pipe keeps the verdict.
+    #[test]
+    fn a_json_lines_summary_that_cannot_be_written() {
+        struct NoSummary(std::io::ErrorKind);
+        impl std::io::Write for NoSummary {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if buf.windows(16).any(|w| w == br#""type":"summary""#) {
+                    return Err(self.0.into());
+                }
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("jsonvet-no-summary-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let dup = dir.join("dup.json");
+        std::fs::write(&dup, "{\"a\": 1, \"a\": 2}").expect("write");
+        let run = |kind| {
+            let args = ["--no-config", "--format", "jsonl"]
+                .map(std::ffi::OsString::from)
+                .into_iter()
+                .chain([dup.clone().into_os_string()]);
+            super::run_with(args, false, super::Terminal::default(), NoSummary(kind))
+        };
+        let broken = run(std::io::ErrorKind::BrokenPipe);
+        let full = run(std::io::ErrorKind::StorageFull);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(broken, Ok(1));
+        assert!(
+            full.as_ref()
+                .is_err_and(|e| e.starts_with("cannot write output")),
+            "{full:?}"
+        );
+    }
+
     #[test]
     fn the_last_format_before_a_double_dash_decides() {
         let json = |args: &[&str]| {
