@@ -367,8 +367,11 @@ jobs:
       - working-directory: editors/vscode
         run: pnpm install --frozen-lockfile --ignore-scripts
       # The Marketplace's trusted publishing policy names this repository and release.yml.
+      # Platform packages only: with the universal one next to them, the Marketplace listed and
+      # served only the universal one (4.1.0), which has no jsonvet of its own.
+      # jsonvet-*-*.vsix leaves out jsonvet-<version>.vsix, whose name has no dash after "jsonvet-".
       - working-directory: editors/vscode
-        run: pnpm exec vsce publish --oidc --skip-duplicate --packagePath ../../vsix/jsonvet-*.vsix
+        run: pnpm exec vsce publish --oidc --skip-duplicate --packagePath ../../vsix/jsonvet-*-*.vsix
 
   # Open VSX takes its first version of an extension only with a token, so the first release
   # sets OVSX_PAT in the `open-vsx` environment. Once a trusted publisher is registered, the secret

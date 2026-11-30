@@ -15,6 +15,10 @@ breaking public contract.
   says how to upgrade it, instead of restarting it five times with a connection error. This
   happens with the package that has no jsonvet of its own, or with `jsonvet.path`
   ([VS Code](docs/editors.md#vs-code)).
+- The VS Code Marketplace serves each platform the extension package with its own jsonvet. For
+  4.1.0 it served only the package that runs jsonvet from `PATH`, so the extension said jsonvet
+  was not found unless it was installed. The Marketplace no longer gets that package; Open VSX
+  and the GitHub release still do.
 
 ## [4.1.0] - 2026-11-30
 
