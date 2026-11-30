@@ -206,6 +206,8 @@ name with `--stdin-filename` to enable detection.
 
 A severity is `error`, `warning` (or `warn`), or `ignore` (or `off`). An ignored rule is not
 checked at all. Warnings fail a run only when there are more than `--max-warnings N`.
+pre-commit and prek split the files into batches and run each in its own process, so with a hook
+`--max-warnings N` above 0 limits each batch, not all files.
 `syntax`, `unreadable` and `schema` stay errors whatever a setting says.
 
 `jsonvet --list-rules` lists the rules and `jsonvet --explain RULE` prints one of the sections
