@@ -3,7 +3,8 @@ name: wheels-check
 # Builds the release wheels and smoke-tests them (smoke.yml), publishing nothing, when a change
 # could break one: a new dependency in Cargo.lock (a C dependency can need a newer compiler than the Linux build images have), a
 # Cargo.toml (a feature or the release profile), the maturin or cargo config, or an edit to the
-# matrix. Otherwise they build only at the tag.
+# matrix. Otherwise they build only at the tag. The release archives are packed from them and
+# checked as release.yml does, so an edit to either archive script shows before a tag.
 on:
   pull_request:
     paths:
@@ -17,6 +18,8 @@ on:
       - .github/workflows/wheels-check.yml
       - .github/workflows/smoke.yml
       - scripts/smoke.py
+      - scripts/release-archives.py
+      - scripts/smoke-archive.sh
       - scripts/cargo-auditable
       - scripts/check-auditable.py
 
@@ -27,6 +30,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # The uv release.yml pins; Renovate bumps all of them together.
+  PINNED_UV: "0.13.5"
+
 jobs:
   wheels:
     uses: $/.github/workflows/wheels.yml
@@ -36,3 +43,26 @@ jobs:
   smoke:
     needs: wheels
     uses: $/.github/workflows/smoke.yml
+
+  # release.yml's `release-files` steps up to the SBOM.
+  archives:
+    needs: wheels
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wheels-*
+          path: wheels/
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: ${{ env.PINNED_UV }}
+          enable-cache: false
+      - run: uv run scripts/release-archives.py wheels release
+      - run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "jsonvet-cli") | .version')
+          scripts/smoke-archive.sh release "$version"
