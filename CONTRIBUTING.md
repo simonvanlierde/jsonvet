@@ -278,9 +278,9 @@ two publish the extension:
   marketplace.visualstudio.com/manage, add a trusted publishing policy for this repository and
   the workflow `release.yml`.
 - Open VSX takes the first release only with a token. Make an access token in your open-vsx.org
-  user settings and add it as the `OVSX_PAT` secret of the `open-vsx` environment. Create the
-  namespace once with `pnpm exec ovsx create-namespace simonvanlierde -p <token>` in
-  `editors/vscode`.
+  user settings and add it as the `OVSX_PAT` secret of the `open-vsx` environment. The
+  `simonvanlierde` namespace exists; trusted publishing needs you to own it, which you claim once
+  with a "Claim namespace ownership" issue at github.com/EclipseFdn/open-vsx.org.
 - After that release, on open-vsx.org Settings > Trusted Publishers, add owner `simonvanlierde`,
   repository `jsonvet`, workflow `release.yml` and environment `open-vsx`. Then delete the
   `OVSX_PAT` secret: a token always wins over trusted publishing.
