@@ -79,6 +79,8 @@ pub(super) fn registry(schema: &Value) -> Result<Registry<'_>, ReferencingError>
         Err(error @ ReferencingError::Unretrievable { .. }) => error,
         other => return other,
     };
+    // NOTE: works around jsonschema's unordered unretrievable-ref error; delete the second pass
+    // when it reports a stable one.
     // jsonschema reports whichever missing reference its hash map yields first, which differs
     // between runs. Build again with a retriever that records each one and goes on, and name the
     // first in sorted order.
@@ -509,6 +511,18 @@ mod tests {
         }});
         for _ in 0..20 {
             assert_eq!(missing(&schema), "https://x.test/a.json");
+        }
+    }
+
+    #[test]
+    fn the_first_of_several_relative_missing_refs_is_named_by_its_path() {
+        let schema = json!({"properties": {
+            "b": {"$ref": "./b.json"},
+            "a": {"$ref": "./a.json"},
+            "c": {"$ref": "./c.json"},
+        }});
+        for _ in 0..20 {
+            assert_eq!(missing(&schema), "a.json");
         }
     }
 
