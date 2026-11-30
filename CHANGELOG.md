@@ -9,6 +9,8 @@ breaking public contract.
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-11-30
+
 ### Added
 
 - `--format jsonl` writes JSON Lines: a record for each problem, in the same shape as a
@@ -974,7 +976,8 @@ hook's output, or imports `pre_commit_hooks.check_json5`, needs a change (see Ch
 
 - Renamed from `pre-commit-check-json5` to `check-json5`.
 
-[Unreleased]: https://github.com/simonvanlierde/jsonvet/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/simonvanlierde/jsonvet/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/simonvanlierde/jsonvet/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/simonvanlierde/jsonvet/compare/v3.5.1...v4.0.0
 [3.5.1]: https://github.com/simonvanlierde/jsonvet/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/simonvanlierde/jsonvet/compare/v3.4.0...v3.5.0
