@@ -3,7 +3,7 @@
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use jsonvet::{Location, Severity};
 
@@ -141,7 +141,11 @@ fn physical(file: &OsStr, at: Location, end: Option<Location>) -> String {
 fn uri(file: &OsStr) -> (String, bool) {
     // A name that climbs out of the working directory is no `%SRCROOT%` path: code scanning
     // drops it. Name it by its absolute path, as for a file given with one.
-    let outside = lexical(Path::new(file)).starts_with("..");
+    // `lexical` keeps a leading `.`, so `./../x.json` folds to itself.
+    let outside = lexical(Path::new(file))
+        .components()
+        .find(|part| *part != Component::CurDir)
+        == Some(Component::ParentDir);
     let file = std::env::current_dir()
         .ok()
         .filter(|_| outside)
@@ -187,13 +191,15 @@ mod tests {
 
     #[test]
     fn a_name_outside_the_working_directory_gets_an_absolute_uri() {
-        let (uri, relative) = uri(OsStr::new("../x.json"));
-        assert!(!relative);
-        assert!(
-            uri.starts_with("file:///") && uri.ends_with("/x.json"),
-            "{uri}"
-        );
-        assert!(!uri.contains(".."), "{uri}");
+        for name in ["../x.json", "./../x.json"] {
+            let (uri, relative) = uri(OsStr::new(name));
+            assert!(!relative, "{name}");
+            assert!(
+                uri.starts_with("file:///") && uri.ends_with("/x.json"),
+                "{uri}"
+            );
+            assert!(!uri.contains(".."), "{uri}");
+        }
     }
 
     #[test]
