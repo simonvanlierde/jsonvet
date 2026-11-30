@@ -271,6 +271,10 @@ const ENGLISH: &[(&str, &str)] = &[
          it are checked without it",
     ),
     (
+        "schema.missing-required",
+        "the schema {path} that `$schema` names does not exist",
+    ),
+    (
         "schema.unreadable",
         "cannot read the schema {path}: {error}",
     ),

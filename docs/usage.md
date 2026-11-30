@@ -18,6 +18,7 @@ To get started, see [how to install jsonvet](../README.md#quick-start).
   `--color auto|always|never` controls color in text output. See [Output](#output).
 - `--schema FILE` checks against that JSON Schema in place of schemas from settings or a file's
   local `$schema`. `--schema-catalog` enables HTTPS SchemaStore lookup by file name as a fallback.
+  `--require-schema-files` makes a local `$schema` that names no file a schema error.
 - `--stdin-filename PATH` supplies the name for [standard input](#standard-input).
 - `--config FILE` selects a [configuration file](#configuration-file). `--no-config` skips it.
 - `--list-rules` lists the rules and their default severities. `--explain RULE` explains a rule
@@ -709,8 +710,9 @@ exists is in [design.md](design.md#--schema).
   fragment, as in `s.json#`, is dropped. A `$schema` URL, a `$schema` in JSON Lines, and a
   `$schema` path to a missing file are skipped. For a missing file, a note on stderr names the
   path once, however many files name it, and the exit code is unchanged: a schema under
-  `node_modules` may not be installed in CI. A `$schema` file that exists but cannot be read or
-  used is a schema error at the `$schema` value. A schema named by `--schema` or a config file
+  `node_modules` may not be installed in CI. With `--require-schema-files`, each such file has a
+  schema error at the `$schema` value instead of the note, so a typo fails the run (exit 1). A
+  `$schema` file that exists but cannot be read or used is a schema error at the `$schema` value. A schema named by `--schema` or a config file
   that is missing or cannot be used is a usage error (exit 2).
 - **Inside the project.** A schema named by a `$schema`, or by a config file the search finds, must
   be inside the checked file's own project: the folder where the [config

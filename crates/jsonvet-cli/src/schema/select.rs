@@ -88,6 +88,8 @@ pub(crate) struct Schemas {
     /// The `$schema` paths that lead to no file, each joined to the folder of a file naming it
     /// and folded by name, so `a/../s.json` and `b/../s.json` are one.
     missing: Mutex<BTreeSet<PathBuf>>,
+    /// `--require-schema-files`: a missing `$schema` file is an error, not a note.
+    require_files: bool,
 }
 
 /// The schema a file's own `$schema` names: none if it is not there, or why it cannot be used.
@@ -100,6 +102,14 @@ enum SchemaKey {
 }
 
 impl Schemas {
+    /// No schema read yet; with `require_files`, a missing `$schema` file is an error.
+    pub(crate) fn requiring_files(require_files: bool) -> Self {
+        Self {
+            require_files,
+            ..Self::default()
+        }
+    }
+
     /// The schema at `path`, from `load` the first time it is asked for with `quiet`. Every
     /// spelling of a path, such as `x/../s.json` for `s.json`, reads it once: else a file
     /// could name one large schema many ways and have it read for each. `load` hands the number
@@ -215,8 +225,12 @@ impl Schemas {
         }
     }
 
-    /// One runtime note for each missing `$schema` path, sorted by path. These do not fail a run.
+    /// One runtime note for each missing `$schema` path, sorted by path. These do not fail a run,
+    /// and there are none when `require_files` reports each file instead.
     pub(crate) fn missing_notes(&self) -> Vec<String> {
+        if self.require_files {
+            return Vec::new();
+        }
         let missing = self
             .missing
             .lock()
@@ -305,9 +319,11 @@ fn may_name_a_path(text: &str) -> bool {
     let bytes = text.as_bytes();
     memmem::find_iter(bytes, b"$schema").any(|at| {
         let rest = text[at + "$schema".len()..].trim_start_matches(['"', '\'']);
-        rest.trim_start()
-            .strip_prefix(':')
-            .is_none_or(|value| !is_url(value.trim_start().trim_start_matches(['"', '\''])))
+        rest.trim_start().strip_prefix(':').is_none_or(|value| {
+            // Only the opening quote: a quote after it is part of the value.
+            let value = value.trim_start();
+            !is_url(value.strip_prefix(['"', '\'']).unwrap_or(value))
+        })
     }) || {
         let mut from = 0;
         while let Some(found) = memchr::memchr(b'\\', &bytes[from..]) {
@@ -358,8 +374,8 @@ fn is_url(text: &str) -> bool {
 /// Check a file's text with no schema given for it, which [`with_schema`] says may name one in its
 /// own `$schema`, against that schema if any, relative to the file's folder, through `load`. The schema must be inside the file's own
 /// project, as `root` gives it, and its errors quote nothing from it (ADR 0012). One that does not
-/// exist is skipped, and noted by [`Schemas::missing_notes`]; one outside the project or that
-/// cannot be used is an error at the `$schema` value. JSON Lines holds many documents, so no one
+/// exist is skipped and noted by [`Schemas::missing_notes`]. One outside the project or that cannot
+/// be used is an error at the `$schema` value, and so is a missing one with `require_files`. JSON Lines holds many documents, so no one
 /// `$schema` applies.
 pub(crate) fn check_own_schema<'t>(
     name: &str,
@@ -394,6 +410,19 @@ pub(crate) fn check_own_schema<'t>(
         load(&folder.join(&path), true).map(Some)
     });
     match own {
+        // With `require_files`, a schema that is not there is an error at the `$schema` value.
+        Ok(None) if schemas.require_files => (
+            report,
+            vec![Diagnostic {
+                offset,
+                message: output::printable(&messages::fill(
+                    "schema.missing-required",
+                    &[("path", &path)],
+                )),
+                summary: false,
+                path: None,
+            }],
+        ),
         Ok(None) => (report, Vec::new()),
         // As with `--schema`.
         Ok(Some(schema)) => check(name, text, settings, Some(&schema), parts, None),
@@ -504,6 +533,9 @@ mod tests {
             ),
             ("{\"a\": \"\\\\u0024schema\"}", false),
             ("{\"a\": \"\\\\\\u0024schema\"}", true),
+            // A quote inside the value is part of it, so this names no URL.
+            (r#"{"$schema": "'https://x"}"#, true),
+            (r#"{$schema: '"https://x'}"#, true),
         ] {
             assert_eq!(super::may_name_a_path(text), path, "{text}");
         }

@@ -56,6 +56,8 @@ Options:
                                 docs/usage.md in the repository.
       --schema-catalog          Enable HTTPS SchemaStore lookup by file name as a fallback.
                                 Cache downloads for seven days; default runs stay offline.
+      --require-schema-files    Report a local $schema that names no file as a schema error
+                                at its value. Without it, the run prints a note.
       --stdin-filename PATH     Name standard input PATH in the output, and pick its dialect
                                 and settings by PATH. With no FILE, check standard input.
       --config FILE             Read settings from FILE instead of searching for one.
@@ -105,6 +107,7 @@ pub(crate) enum ConfigSource {
 }
 
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "one field for each flag")]
 pub(crate) struct Args {
     /// Set for `jsonvet fmt`: whether `--check` was given.
     pub(crate) fmt: Option<bool>,
@@ -121,6 +124,8 @@ pub(crate) struct Args {
     pub(crate) color: Option<bool>,
     pub(crate) schema: Option<PathBuf>,
     pub(crate) schema_catalog: bool,
+    /// `--require-schema-files`: a local `$schema` that names no file is an error.
+    pub(crate) require_schema_files: bool,
     /// The name standard input goes by, from `--stdin-filename`.
     pub(crate) stdin_filename: Option<OsString>,
 }
@@ -215,7 +220,13 @@ pub(crate) fn error_output(args: &[OsString]) -> ErrorOutput {
                 }
             }
             Ok(Some(Long("fix"))) => fix |= parser.optional_value().is_none(),
-            Ok(Some(Long("unsafe-fixes" | "no-config" | "list-rules" | "schema-catalog"))) => {
+            Ok(Some(Long(
+                "unsafe-fixes"
+                | "no-config"
+                | "list-rules"
+                | "schema-catalog"
+                | "require-schema-files",
+            ))) => {
                 let _ = parser.optional_value();
             }
             Ok(Some(Long("stdin-filename"))) => named_stdin |= parser.value().is_ok(),
@@ -262,6 +273,7 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
     let mut format = Format::Text;
     let (mut color, mut schema) = (None, None);
     let (mut schema_catalog, mut stdin_filename) = (false, None);
+    let mut require_schema_files = false;
     loop {
         // lexopt reads a non-UTF-8 argument that starts with `-` lossily. No option has such a
         // name, so it is a file, kept as given. An existing file named like `--dialect=json`
@@ -303,6 +315,7 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
             }
             Long("schema") => schema = Some(PathBuf::from(value(&mut parser)?)),
             Long("schema-catalog") => schema_catalog = true,
+            Long("require-schema-files") => require_schema_files = true,
             Long("stdin-filename") => {
                 stdin_filename = Some(parser.value().map_err(|e| e.to_string())?);
             }
@@ -334,6 +347,7 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
         color,
         schema,
         schema_catalog,
+        require_schema_files,
         stdin_filename,
     })))
 }
@@ -358,6 +372,7 @@ const CHECK_ONLY: &[&str] = &[
     "color",
     "schema",
     "schema-catalog",
+    "require-schema-files",
     "max-warnings",
     "error",
     "warn",
