@@ -1,11 +1,14 @@
 // A thin client for `jsonvet lsp`: the server does the checking, fixing and formatting.
 
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { ConfigurationTarget, commands, type ExtensionContext, window, workspace } from "vscode";
 import { LanguageClient, type ServerOptions } from "vscode-languageclient/node";
 import {
   afterAnswer,
   languageIdOf,
   missingProgramMessage,
+  serverCommand,
   shouldAskAboutBuiltIn,
   withoutBuiltIn,
 } from "./diagnostics.ts";
@@ -14,7 +17,11 @@ let client: LanguageClient | undefined;
 let restarting: Promise<void> | undefined;
 
 export async function activate(context: ExtensionContext): Promise<void> {
-  const command = workspace.getConfiguration("jsonvet").get<string>("path") || "jsonvet";
+  const bundled = join(context.extensionPath, "bin", process.platform === "win32" ? "jsonvet.exe" : "jsonvet");
+  const command = serverCommand(
+    workspace.getConfiguration("jsonvet").get<string>("path"),
+    existsSync(bundled) ? bundled : undefined,
+  );
   // The server takes its config search's stop folders from the workspace folders, not from its
   // working directory.
   const server: ServerOptions = { command, args: ["lsp"] };

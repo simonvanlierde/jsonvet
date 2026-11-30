@@ -2,15 +2,16 @@
 
 Shows jsonvet's problems in JSON, JSONC, JWCC, JSON5 and JSON Lines files as you type, offers the
 safe fixes as quick fixes, and formats a file or a selection as `jsonvet fmt` does. It is a thin
-client for `jsonvet lsp`, the language server in the jsonvet command, so it needs jsonvet 3.4 or
-later installed:
+client for `jsonvet lsp`, the language server in the jsonvet command. The extension comes with
+the jsonvet of its own release for Windows, macOS and Linux (x64 and arm64, Alpine included), so
+there is nothing else to install. On other platforms it runs `jsonvet` from your `PATH`, which
+needs jsonvet 3.4 or later:
 
 ```bash
 uv tool install jsonvet     # or: pipx install jsonvet, cargo binstall jsonvet-cli
 ```
 
-The extension runs `jsonvet` from your `PATH`, or the program the `jsonvet.path` setting names. It
-checks each file with the dialect, rules and schema a `jsonvet` run would use for that path, from
+The `jsonvet.path` setting names another program to run instead. The extension checks each file with the dialect, rules and schema a `jsonvet` run would use for that path, from
 the nearest `jsonvet.toml` ([configuration](https://github.com/simonvanlierde/jsonvet#configuration)).
 The extension checks documents with a file path, including unsaved edits. An untitled buffer
 needs a path before jsonvet can check it. VS Code knows no JSON5 or JWCC language, so the extension
@@ -68,17 +69,18 @@ To apply every safe fix when you save:
 
 ## Settings
 
-- `jsonvet.path`: the `jsonvet` program to run. Empty runs `jsonvet` from `PATH`. A user setting
+- `jsonvet.path`: the `jsonvet` program to run. Empty runs the jsonvet that comes with the
+  extension, or `jsonvet` from `PATH` on a platform without one. A user setting
   only, so a folder you open cannot point it at a program of its own. Reload the window after you
   change it.
 - `jsonvet.maxProblems`: the most diagnostics jsonvet sends per file, before the extension filters
   them. Use a positive whole number, such as `1000`, if a file with many findings slows the
   editor. The default `0` sends all diagnostics. Changing this setting restarts the server.
-  This setting requires a server with diagnostic-limit support. Use a `jsonvet` binary from the
-  same release as the extension.
+  This setting requires a server with diagnostic-limit support, which the jsonvet that comes with
+  the extension has. With `jsonvet.path` set, use a `jsonvet` from the same release.
 
-The extension does not run in Restricted Mode: a `jsonvet` found on `PATH` could be one that the
-folder you opened holds.
+The extension does not run in Restricted Mode: where it runs `jsonvet` from `PATH`, that could be
+one that the folder you opened holds.
 
 ## Installing
 
@@ -97,6 +99,6 @@ codium --install-extension simonvanlierde.jsonvet
 To build it from the repository root instead:
 
 ```bash
-just vsix    # writes editors/vscode/jsonvet-<version>.vsix
+just vsix    # writes editors/vscode/jsonvet-<version>.vsix, which runs jsonvet from PATH
 code --install-extension editors/vscode/jsonvet-<version>.vsix
 ```

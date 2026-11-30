@@ -40,6 +40,12 @@ export function afterAnswer<T extends string>(
   return { remember: choice !== undefined, disable: choice === turnOff };
 }
 
+/// The program to run as the server: the `jsonvet.path` setting when set, else the jsonvet bundled
+/// with a platform package, else `jsonvet` from PATH, as in the universal package.
+export function serverCommand(setting: string | undefined, bundled: string | undefined): string {
+  return setting || bundled || "jsonvet";
+}
+
 /// The error message for a `jsonvet` that cannot be started because the program is missing, or
 /// undefined for any other failure. vscode-languageclient rejects with a string or an Error whose
 /// text holds Node's `spawn <program> ENOENT`.

@@ -84,10 +84,11 @@ jobs:
           name: wheels-sdist
           path: dist/
 
-  # The VS Code extension as `just vsix` packages it, built before the jobs that can publish it
-  # run. It goes on the GitHub release too.
+  # The VS Code extension, built before the jobs that can publish it run: the universal package
+  # `just vsix` makes, which runs jsonvet from PATH, and one per platform with that platform's
+  # jsonvet from the release archives. They go on the GitHub release too.
   build-vsix:
-    needs: versions
+    needs: release-files
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -104,7 +105,12 @@ jobs:
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
         with:
           tool: just@1.45.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: archives/
       - run: just vsix
+      - run: scripts/vsix-platforms.sh archives
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vsix
@@ -323,8 +329,9 @@ jobs:
             fi
           done
 
-  # Each registry has its own job, so "Re-run failed jobs" repeats only the one that failed: both
-  # refuse a version they already have. A pre-release tag (vX.Y.Z-rc.N) skips both jobs: the
+  # Each registry has its own job, so "Re-run failed jobs" repeats only the one that failed. Both
+  # refuse a version they already have for a platform; --skip-duplicate skips those packages, so a
+  # rerun after a partial publish uploads only the rest. A pre-release tag (vX.Y.Z-rc.N) skips both jobs: the
   # Marketplace refuses a pre-release version, and Open VSX would list it as a normal release.
   # Each job's environment only accepts v* tags, like pypi and crates-io.
   publish-vscode-marketplace:
@@ -356,7 +363,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       # The Marketplace's trusted publishing policy names this repository and release.yml.
       - working-directory: editors/vscode
-        run: pnpm exec vsce publish --oidc --packagePath ../../vsix/jsonvet-*.vsix
+        run: pnpm exec vsce publish --oidc --skip-duplicate --packagePath ../../vsix/jsonvet-*.vsix
 
   # Open VSX takes its first version of an extension only with a token, so the first release
   # sets OVSX_PAT in the `open-vsx` environment. Once a trusted publisher is registered, the secret
@@ -393,7 +400,7 @@ jobs:
       - working-directory: editors/vscode
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: pnpm exec ovsx publish ../../vsix/jsonvet-*.vsix
+        run: pnpm exec ovsx publish --skip-duplicate --packagePath ../../vsix/jsonvet-*.vsix
 
   # Publishes the draft once every package is up. Only the newest vX.Y.Z becomes the latest
   # release, so a patch to an older minor or a pre-release does not take over the release page.

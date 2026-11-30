@@ -22,7 +22,9 @@ breaking public contract.
   schema error at the `$schema` value, so a typo fails the run. By default it is still a note
   ([JSON Schema limits](docs/usage.md#json-schema-limits)).
 - The VS Code extension is published to the VS Code Marketplace and Open VSX with each release,
-  as `simonvanlierde.jsonvet`, and has an icon. When `jsonvet` is not found, the language client
+  as `simonvanlierde.jsonvet`, and has an icon. On Windows, macOS and Linux (x64 and arm64, Alpine
+  included) it comes with its own jsonvet, so it works without installing anything; the
+  `jsonvet.path` setting still wins. When `jsonvet` is not found, the language client
   still reports that it couldn't create a connection, and the extension then says that jsonvet was
   not found, how to install it, and offers to open the `jsonvet.path` setting.
 

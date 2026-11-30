@@ -70,7 +70,7 @@ test("replays settings changed during startup or a restart without overlapping r
   }
 
   await withExtension({ workspace, LanguageClient }, async (extension) => {
-    const context = { subscriptions: [], workspaceState: { get: () => undefined } };
+    const context = { extensionPath: "/missing", subscriptions: [], workspaceState: { get: () => undefined } };
     const activated = extension.activate(context);
     assert.deepEqual(limits, [0]);
 
@@ -136,7 +136,7 @@ test("a missing program gets the install message, which opens jsonvet.path; othe
     }
   }
   await withExtension({ workspace, window, commands, LanguageClient }, async (extension) => {
-    const context = { subscriptions: [], workspaceState: { get: () => undefined } };
+    const context = { extensionPath: "/missing", subscriptions: [], workspaceState: { get: () => undefined } };
     await extension.activate(context);
     await setImmediate();
     assert.equal(messages.length, 1);

@@ -35,6 +35,8 @@
   "main": "./out/extension.js",
   "files": [
     "out/extension.js",
+    "bin/jsonvet",
+    "bin/jsonvet.exe",
     "icon.png",
     "README.md",
     "LICENSE-MIT",
@@ -43,7 +45,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "jsonvet runs a program found on PATH, which in an untrusted folder could be one the folder holds."
+      "description": "Where no jsonvet comes with the extension, it runs one found on PATH, which in an untrusted folder could be one the folder holds."
     }
   },
   "contributes": {
@@ -76,7 +78,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "The `jsonvet` program to run, such as `/usr/local/bin/jsonvet`. Empty: `jsonvet` on `PATH`. Takes effect after a reload."
+          "markdownDescription": "The `jsonvet` program to run, such as `/usr/local/bin/jsonvet`. Empty: the jsonvet that comes with the extension, or `jsonvet` on `PATH` on a platform without one. Takes effect after a reload."
         },
         "jsonvet.maxProblems": {
           "type": "integer",
