@@ -100,7 +100,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
       - run: pnpm test
-      - run: pnpm run build
+      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
+        with:
+          tool: just@1.45.0
+      # Builds and packages the .vsix as release.yml does, so a packaging error shows before a tag.
+      - run: just vsix
       - run: pnpm --dir ../../scripts/docs-site install --frozen-lockfile
       - run: pnpm --dir ../../scripts/docs-site test
 
