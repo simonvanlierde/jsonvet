@@ -33,7 +33,8 @@ for pair in "${platforms[@]}"; do
   if [[ $target == *windows* ]]; then
     unzip -q "$dir/jsonvet-$target.zip" jsonvet.exe -d bin
   else
-    tar -xzf "$dir/jsonvet-$target.tar.gz" -C bin jsonvet
+    # -m: the archive's mtime is 0, which the .vsix's zip format cannot hold, so it lands as 2098.
+    tar -xmzf "$dir/jsonvet-$target.tar.gz" -C bin jsonvet
   fi
   pnpm exec vsce package --no-dependencies --skip-license --allow-unused-files-pattern --target "$platform"
 done
