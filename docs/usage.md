@@ -356,6 +356,7 @@ Text output shows no rule for it; SARIF and JSON output file it under `unreadabl
 A value the file's JSON Schema rejects, such as a missing required key or a string where the
 schema wants a number. The schema comes from `--schema`, the config file's `schemas` or a local
 `$schema` in the file, then falls back to SchemaStore when `--schema-catalog` is on.
+A SchemaStore schema that cannot be used skips this check for that file, with a note.
 Always an error: `--error`, `--warn`, `--ignore` and settings files do not take this rule.
 
 ## Globs
@@ -680,8 +681,13 @@ The first matching entry wins. Downloads and redirects support only `https://sch
 `https://www.schemastore.org` and `https://json.schemastore.org`. A matched entry on another
 origin cannot be used. External `$ref` files and URLs remain unsupported, including in
 downloaded schemas. A matched schema that cannot be used does not stop the run. That file is
-checked without a schema, and a note names the file and the reason: on stderr in text output,
-and in `notes` in JSON output. Each such schema gets one note. Other files are checked as usual.
+checked without a schema, and a note names the reason: on stderr in text output, and in
+`notes` in JSON output. Each such schema gets one note, which names the first file it matched.
+Other files are checked as usual. The note leaves the exit code alone: 0, or 1 if other files
+have errors. A schema from `--schema` or the configuration that cannot be used stops the run
+(exit 2), and so does a catalog schema that takes the run past its 1,000 patterns (see
+[JSON Schema limits](#json-schema-limits)). A local `$schema` file that cannot be used is a
+schema error (exit 1).
 For example, the current `package.json` schema references `prettierrc.json` and cannot be used
 through the catalog. Supply a self-contained schema with `--schema` for such files.
 No document text or local paths are sent to SchemaStore.
