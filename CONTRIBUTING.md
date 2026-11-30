@@ -272,8 +272,15 @@ provenance and SBOM attestations against the release tag
 ([verification commands](SECURITY.md#verifying-a-release)).
 
 Then approve the `pypi` and `crates-io` environments. The `vscode-marketplace` and `open-vsx`
-environments hold the `VSCE_PAT` and `OVSX_PAT` secrets, and the extension's publish job skips
-quietly while its secret is empty.
+environments hold the `VSCE_PAT` and `OVSX_PAT` secrets:
+
+- `VSCE_PAT` is an Azure DevOps personal access token with the Marketplace > Manage scope, made
+  for "All accessible organizations".
+- `OVSX_PAT` is an access token from your open-vsx.org user settings. Before the first publish,
+  create the namespace once with `pnpm exec ovsx create-namespace simonvanlierde -p <token>` in
+  `editors/vscode`.
+- A publish job whose secret is empty skips the publish and leaves the run green.
+
 If a publish job fails, use "Re-run failed jobs", never "Re-run all jobs". A full re-run builds the
 wheels again, so PyPI and the GitHub release could hold different builds.
 
@@ -291,7 +298,8 @@ wheels on it. Look at its `wheels / wheels (...)` checks before you tag. They ca
 checks, because the workflow only runs for some paths.
 
 A pre-release has a `-` in its tag (`v3.1.0-rc.1`). cargo-release bumps only the crates and the bindings lockfile for one.
-Edit the other places by hand. Use the PEP 440 form (`4.1.0rc1`) in `setup.py`.
+Edit the other places by hand. Use the PEP 440 form (`4.1.0rc1`) in `setup.py`. The extension
+is not published for a pre-release.
 
 Once the release is published, run `just major`. It creates or updates the alias that
 `uses: simonvanlierde/jsonvet@v4` follows. After 4.0.0, it creates `v4` at that release.

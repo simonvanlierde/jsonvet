@@ -57,6 +57,12 @@ Install it from the VS Code Marketplace or Open VSX:
 code --install-extension simonvanlierde.jsonvet
 ```
 
+In VSCodium and other editors that use Open VSX:
+
+```bash
+codium --install-extension simonvanlierde.jsonvet
+```
+
 To build it yourself, run `just vsix` from the repository root, then install the file:
 
 ```bash
