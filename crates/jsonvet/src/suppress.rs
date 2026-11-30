@@ -853,9 +853,13 @@ mod tests {
         // line of `/* x */ a`, so it would then hide the line after.
         let text = "{\n/* jsonvet-ignore duplicate-key */\"b\":1,\n/* x */a:{\"a\":1,\"a\":2}, \n\"b\":1,}";
         let config = Config::new(Dialect::Json5);
-        let once = try_fix(text, &config, true, None).map_or_else(|_| text.to_owned(), |f| f.text);
-        let twice = try_fix(&once, &config, true, None).map_or_else(|_| once.clone(), |f| f.text);
-        assert_eq!(once, twice);
+        // So the first "b" stays, and with it the duplicate: nothing is fixed.
+        let problems = try_fix(text, &config, true, None)
+            .expect_err("no fix")
+            .expect("the problems");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].rule(), Rule::DuplicateKey);
+        assert_eq!(&text[problems[0].offset()..problems[0].end()], "\"b\"");
     }
 
     #[test]
