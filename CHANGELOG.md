@@ -9,6 +9,13 @@ breaking public contract.
 
 ## [Unreleased]
 
+### Fixed
+
+- `--format gitlab` refuses standard input without `--stdin-filename`, as it refuses other paths
+  outside the checkout, instead of reporting a file called `-`.
+- `--format sarif` names a file outside the working directory by its absolute `file://` URI
+  instead of a `../` path under `%SRCROOT%`.
+
 ## [4.0.0] - 2026-11-28
 
 Update scripts that read `--format json` to check `schema_version == 2`. See the

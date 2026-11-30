@@ -1504,6 +1504,32 @@ fn gitlab_refuses_a_path_outside_the_checkout_before_changing_files() {
 }
 
 #[test]
+fn gitlab_refuses_unnamed_standard_input() {
+    let dir = workdir(&[]);
+    let (code, out, err) = jsonvet_stdin(&dir, &["--format=gitlab", "-"], "{a:1,a:2}\n");
+    assert_eq!(code, 2);
+    assert!(out.is_empty(), "{out}");
+    assert!(err.contains("inside the checkout: `-`"), "{err}");
+}
+
+#[test]
+fn sarif_names_a_stdin_file_outside_the_working_directory_by_absolute_uri() {
+    let dir = workdir(&[]);
+    let args = ["--format=sarif", "--stdin-filename", "../x.json", "-"];
+    let (code, out, _) = jsonvet_stdin(&dir, &args, "{a:1,a:2}\n");
+    assert_eq!(code, 1);
+    let sarif: serde_json::Value = serde_json::from_str(&out).expect("SARIF");
+    let location =
+        &sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"];
+    let uri = location["uri"].as_str().expect("uri");
+    assert!(
+        uri.starts_with("file:///") && uri.ends_with("/x.json"),
+        "{uri}"
+    );
+    assert!(location.get("uriBaseId").is_none(), "{location}");
+}
+
+#[test]
 fn gitlab_gives_the_same_finding_on_disk_and_standard_input_the_same_fingerprint() {
     let text = "{a:1,a:2}\n";
     let dir = workdir(&[("data.json", text)]);

@@ -25,7 +25,8 @@ pub(crate) fn paths(
             let relative = relative
                 .as_deref()
                 .and_then(Path::to_str)
-                .filter(|path| !path.is_empty())
+                // Unnamed standard input would report a file called `-`.
+                .filter(|path| !(path.is_empty() || file == STDIN && name == STDIN))
                 .ok_or_else(|| {
                     messages::fill(
                         "error.gitlab-path",
