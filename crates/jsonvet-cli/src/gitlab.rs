@@ -65,7 +65,7 @@ impl Report {
         line: usize,
     ) -> io::Result<()> {
         let file = file.to_string_lossy();
-        let mut digest = fnv(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d, b"jsonvet");
+        let mut digest = fnv(FNV_OFFSET, b"jsonvet");
         for field in [file.as_ref(), rule, title] {
             digest = fnv(
                 fnv(digest, &(field.len() as u64).to_le_bytes()),
@@ -102,6 +102,9 @@ impl Report {
         out.write_all(if self.started { b"\n]\n" } else { b"[]\n" })
     }
 }
+
+/// The FNV-1a offset basis, the `state` that starts a 128-bit hash.
+pub(crate) const FNV_OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
 
 /// FNV-1a gives the same 128-bit hash on every toolchain, unlike `DefaultHasher`.
 pub(crate) fn fnv(state: u128, bytes: &[u8]) -> u128 {

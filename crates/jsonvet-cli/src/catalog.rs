@@ -329,7 +329,7 @@ fn fetch(url: &str, max: u64) -> Result<String, Failed> {
 }
 
 fn cache_path(cache: &Path, url: &str) -> PathBuf {
-    let hash = crate::gitlab::fnv(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d, url.as_bytes());
+    let hash = crate::gitlab::fnv(crate::gitlab::FNV_OFFSET, url.as_bytes());
     cache.join(format!("{hash:032x}.json"))
 }
 
@@ -469,6 +469,14 @@ mod tests {
         ));
         std::fs::create_dir_all(&path).expect("temporary cache");
         path
+    }
+
+    #[test]
+    fn a_cache_file_name_stays_the_same_across_releases() {
+        assert_eq!(
+            cache_path(Path::new("c"), CATALOG),
+            Path::new("c").join("109678978935f5e1df8afed88f1d2f75.json")
+        );
     }
 
     fn expire(cache: &Path, url: &str) {
