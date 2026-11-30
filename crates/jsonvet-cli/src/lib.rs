@@ -212,8 +212,9 @@ pub fn run_with(
         return run_checked(args, annotate, terminal, out, &mut false, &wrote);
     }
     let error_output = args::error_output(&args);
-    // A JSON reader gets English, and a document it can parse, from the first byte.
-    messages::english_only(true);
+    // A JSON reader gets English, and a document it can parse, from the first byte. Text keeps
+    // the translation for help and usage errors.
+    messages::english_only(matches!(error_output, args::ErrorOutput::Json { .. }));
     let args::ErrorOutput::Json { stderr, lines } = error_output else {
         return run_checked(args, annotate, terminal, out, &mut false, &wrote);
     };
@@ -1881,6 +1882,25 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A usage error under text output is translated, also after a JSON run on the same thread;
+    /// under JSON it stays English.
+    #[test]
+    fn a_text_usage_error_takes_a_translation() {
+        crate::messages::use_translation("\"error.usage\" = \"XX {error}\"\n");
+        let mut out = Vec::new();
+        let json = ["--format", "json", "--bogus"].map(std::ffi::OsString::from);
+        assert_eq!(
+            super::run_with(json, false, super::Terminal::default(), &mut out),
+            Ok(2)
+        );
+        let out = String::from_utf8(out).expect("UTF-8");
+        assert!(!out.contains("XX"), "{out}");
+        let text = [std::ffi::OsString::from("--bogus")];
+        let error = super::run_with(text, false, super::Terminal::default(), Vec::new())
+            .expect_err("a usage error");
+        assert!(error.starts_with("XX "), "{error}");
     }
 
     /// Text output takes a translation; SARIF, JSON and JSON Lines stay English with one in place.
