@@ -21,9 +21,6 @@ breaking public contract.
 
 - A file whose `\u` escapes spell no letter of `$schema`, such as text with every accent
   escaped, is no longer read twice to look for one: 22% faster on 48 MB of such text.
-
-### Changed
-
 - `--warn syntax`, `--ignore syntax` and `syntax = "off"` in a settings file now exit 2 like the
   other always-an-error rules, instead of being accepted and ignored. Remove such a setting: it
   never had an effect.
