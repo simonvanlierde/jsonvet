@@ -15,6 +15,8 @@ breaking public contract.
   outside the checkout, instead of reporting a file called `-`.
 - `--format sarif` names a file outside the working directory by its absolute `file://` URI
   instead of a `../` path under `%SRCROOT%`.
+- `--fix` and `jsonvet fmt` keep the file's owner and group when run as root over another user's
+  file.
 
 ## [4.0.0] - 2026-11-28
 

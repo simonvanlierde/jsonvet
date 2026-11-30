@@ -8,19 +8,29 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::messages;
 
 /// Replace the file `path` leads to with `text`: write a temporary file beside it, give it the
-/// file's permissions, then rename it over the file, so a crash leaves the old text or the new
-/// one and never half of either. A symlink is followed and stays a symlink. A read-only file is
-/// refused, as the rename would replace it anyway. The error is a message ready to show.
+/// file's owner (where the process may) and permissions, then rename it over the file, so a crash leaves the old text or the new
+/// one and never half of either. A symlink is followed and stays a symlink. A hard link to
+/// the file is not followed: the other names keep the old text. A read-only file is refused, as the
+/// rename would replace it anyway. The error is a message ready to show.
 pub(crate) fn write_atomically(path: &Path, text: &str) -> Result<(), String> {
     let failed = |e: io::Error| messages::fill("write.failed", &[("error", &e.to_string())]);
     let target = std::fs::canonicalize(path).map_err(failed)?;
-    let permissions = std::fs::metadata(&target).map_err(failed)?.permissions();
+    let metadata = std::fs::metadata(&target).map_err(failed)?;
+    let permissions = metadata.permissions();
     if permissions.readonly() {
         return Err(messages::text("write.read-only").to_owned());
     }
     let (mut file, temp) = temp_beside(&target, &permissions).map_err(failed)?;
     let write = || -> io::Result<()> {
         file.write_all(text.as_bytes())?;
+        // Root fixing another user's file would otherwise own the new one. Others may not chown
+        // to the owner or group, so a refusal is no failure; this goes before the mode, which
+        // chown clears setuid and setgid bits from.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt as _, fchown};
+            let _ = fchown(&file, Some(metadata.uid()), Some(metadata.gid()));
+        }
         file.set_permissions(permissions)?;
         file.sync_all()?;
         std::fs::rename(&temp, &target)
@@ -66,7 +76,35 @@ fn temp_beside(target: &Path, permissions: &Permissions) -> io::Result<(File, Pa
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
-    use super::temp_beside;
+    use super::{temp_beside, write_atomically};
+
+    /// The new file keeps the old file's group, which any member of that group may set. The
+    /// owner needs root, so it is checked by hand.
+    #[test]
+    fn the_replacement_keeps_the_files_group() {
+        use std::os::unix::fs::{MetadataExt, chown};
+        let id = std::process::Command::new("id").arg("-G").output();
+        let own = std::fs::metadata(".").expect("metadata").gid();
+        let other = id.ok().and_then(|out| {
+            String::from_utf8(out.stdout)
+                .ok()?
+                .split_whitespace()
+                .filter_map(|gid| gid.parse::<u32>().ok())
+                .find(|&gid| gid != own)
+        });
+        let Some(other) = other else {
+            return; // a user in one group cannot tell the groups apart
+        };
+        let dir = std::env::temp_dir().join(format!("jsonvet-group-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temporary directory");
+        let target = dir.join("a.json");
+        std::fs::write(&target, "{}").expect("written");
+        chown(&target, None, Some(other)).expect("a group the user is in");
+        write_atomically(&target, "[]").expect("replaced");
+        let gid = std::fs::metadata(&target).expect("metadata").gid();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(gid, other);
+    }
 
     /// A file only its owner may read gets a temporary file only its owner may read, from the
     /// start, so its new text is never readable by others.
