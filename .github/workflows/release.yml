@@ -15,14 +15,14 @@ name: release
 # which makes them by default.
 #
 # `id-token: write` exposes an OpenID Connect (OIDC) request token to every step in its job, so
-# the publish jobs run no project code.
+# the publish jobs run no project code, and their `pnpm install` runs no install scripts.
 
 # A pushed vX.Y.Z tag, not a published release: an immutable release takes no new assets once it
-# is published, so this workflow drafts the release, attaches the files, publishes to PyPI,
-# crates.io and the extension registries, and publishes the release last. Do not create the
-# release by hand. No workflow_dispatch: a manual run can target any branch, and neither trusted
-# publishing, a token nor the environment checks which ref it publishes. The pattern leaves out
-# the major tag (v3).
+# is published, so this workflow drafts the release, attaches the files, publishes to PyPI and
+# crates.io, then the extension registries, and publishes the release once PyPI and crates.io have
+# the version. Do not create the release by hand. No workflow_dispatch: a manual run can target
+# any branch, and neither trusted publishing, a token nor the environment checks which ref it
+# publishes. The pattern leaves out the major tag (v3).
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
@@ -329,13 +329,16 @@ jobs:
             fi
           done
 
+  # The universal package runs the jsonvet users install from PyPI or crates.io, so both of those
+  # publish first: a failed CLI release ships no extension.
+  #
   # Each registry has its own job, so "Re-run failed jobs" repeats only the one that failed. Both
   # refuse a version they already have for a platform; --skip-duplicate skips those packages, so a
   # rerun after a partial publish uploads only the rest. A pre-release tag (vX.Y.Z-rc.N) skips both jobs: the
   # Marketplace refuses a pre-release version, and Open VSX would list it as a normal release.
   # Each job's environment only accepts v* tags, like pypi and crates-io.
   publish-vscode-marketplace:
-    needs: [build-vsix, github-release]
+    needs: [build-vsix, github-release, publish-jsonvet, publish-crates]
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -360,7 +363,7 @@ jobs:
           name: vsix
           path: vsix/
       - working-directory: editors/vscode
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
       # The Marketplace's trusted publishing policy names this repository and release.yml.
       - working-directory: editors/vscode
         run: pnpm exec vsce publish --oidc --skip-duplicate --packagePath ../../vsix/jsonvet-*.vsix
@@ -371,7 +374,7 @@ jobs:
   # wins over that. The registration does not check the ref, so the environment's v* tag rule and
   # approval do. With neither a token nor a registration the job fails.
   publish-open-vsx:
-    needs: [build-vsix, github-release]
+    needs: [build-vsix, github-release, publish-jsonvet, publish-crates]
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -396,7 +399,7 @@ jobs:
           name: vsix
           path: vsix/
       - working-directory: editors/vscode
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - working-directory: editors/vscode
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
