@@ -357,7 +357,7 @@ jobs:
           name: vsix
           path: vsix/
       - if: env.VSCE_PAT != ''
-        run: pnpm dlx @vscode/vsce@4.1.0 publish --packagePath vsix/jsonvet-*.vsix # zizmor: ignore[use-trusted-publishing] neither registry supports it
+        run: pnpm dlx @vscode/vsce@4.1.0 publish --packagePath vsix/jsonvet-*.vsix # zizmor: ignore[use-trusted-publishing] the Marketplace has none; Open VSX needs a token-published version first
 
   publish-open-vsx:
     needs: [build-vsix, github-release]
@@ -391,7 +391,7 @@ jobs:
           name: vsix
           path: vsix/
       - if: env.OVSX_PAT != ''
-        run: pnpm dlx ovsx@1.4.0 publish vsix/jsonvet-*.vsix # zizmor: ignore[use-trusted-publishing] neither registry supports it
+        run: pnpm dlx ovsx@1.4.0 publish vsix/jsonvet-*.vsix # zizmor: ignore[use-trusted-publishing] the Marketplace has none; Open VSX needs a token-published version first
 
   # Publishes the draft once every package is up. Only the newest vX.Y.Z becomes the latest
   # release, so a patch to an older minor or a pre-release does not take over the release page.
