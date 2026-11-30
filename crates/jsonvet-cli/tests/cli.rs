@@ -2219,9 +2219,12 @@ l.jsonl:2:34: error[schema] Additional properties are not allowed ('x' was unexp
         let mut files = keyed_schemas();
         files.push(("f.json", r#"{"\u0024schema": "sc.json"}"#));
         files.push(("g.json", r#"{"$sch\u0065ma": "sc.json"}"#));
+        // JSON5 reads an escaped character that has no escape of its own as itself.
+        files.push(("h.json5", r#"{"$schem\a": "sc.json"}"#));
         let dir = workdir(&files);
         assert_eq!(picked_by(&dir, &["f.json"]), "kc");
         assert_eq!(picked_by(&dir, &["g.json"]), "kc");
+        assert_eq!(picked_by(&dir, &["h.json5"]), "kc");
     }
 
     #[test]

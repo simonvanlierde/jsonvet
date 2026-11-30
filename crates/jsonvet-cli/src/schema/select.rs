@@ -287,8 +287,9 @@ impl OwnSchema {
 /// Whether some `$schema` in `text` may hold a path rather than a URL, so the text is worth
 /// parsing into events: they take 10 times its memory and 2.5 times as long as a plain check,
 /// and most `$schema` values are URLs. Anything but `$schema`, a quote, `:` and a URL is a maybe,
-/// and so is any escape that can spell the key: `\u`, JSON5's `\x`, and a backslash that
-/// continues a JSON5 string over a line break.
+/// and so is any escape that can spell the key: `\u`, JSON5's `\x`, a backslash that continues a
+/// JSON5 string over a line break, and one before a letter of the key, which JSON5 reads as the
+/// letter itself.
 fn may_name_a_path(text: &str) -> bool {
     let bytes = text.as_bytes();
     memmem::find_iter(bytes, b"$schema").any(|at| {
@@ -304,6 +305,10 @@ fn may_name_a_path(text: &str) -> bool {
             || next.starts_with(b"\r")
             || next.starts_with("\u{2028}".as_bytes())
             || next.starts_with("\u{2029}".as_bytes())
+            || matches!(
+                next.first(),
+                Some(b'$' | b's' | b'c' | b'h' | b'e' | b'm' | b'a')
+            )
     })
 }
 
@@ -456,6 +461,8 @@ mod tests {
             ("{\"$sch\\\nema\": \"https://x\"}", true),
             ("{\"$sch\\\u{2028}ema\": \"https://x\"}", true),
             (r#"{"a\tb": "c:\\d", "$schema": "https://x"}"#, false),
+            // JSON5 reads `\a` as `a`.
+            (r#"{"$schem\a": "https://x"}"#, true),
         ] {
             assert_eq!(super::may_name_a_path(text), path, "{text}");
         }
