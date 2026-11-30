@@ -242,6 +242,8 @@ jobs:
           awk -v head="## [${TAG#v}]" '/^## \[/ { if (on) exit; on = index($0, head) == 1; next } on' \
             CHANGELOG.md > notes.md
           test -s notes.md || { echo "CHANGELOG.md has no section for $TAG"; exit 1; }
+          printf '\n---\n\nTo install the VS Code extension from this page, pick `jsonvet-<platform>-%s.vsix`, which comes with its own jsonvet. `jsonvet-%s.vsix` runs the jsonvet on your `PATH`.\n' \
+            "${TAG#v}" "${TAG#v}" >> notes.md
           prerelease=()
           [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
           # A draft can share its tag with another, so a rerun would add a second one, and a failed
