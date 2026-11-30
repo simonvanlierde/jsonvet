@@ -150,3 +150,36 @@ test("a missing program gets the install message, which opens jsonvet.path; othe
     assert.equal(messages.length, 1);
   });
 });
+
+test("runs the jsonvet bundled with the extension when jsonvet.path is empty", async () => {
+  const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const extensionPath = await mkdtemp(join(tmpdir(), "jsonvet-extension-"));
+  const bundled = join(extensionPath, "bin", process.platform === "win32" ? "jsonvet.exe" : "jsonvet");
+  await mkdir(join(extensionPath, "bin"));
+  await writeFile(bundled, "");
+  const commands = [];
+  const failure = new Error("stop after the command is chosen");
+  const workspace = {
+    getConfiguration: () => ({ get: (_key, fallback) => fallback }),
+    onDidChangeConfiguration: () => ({ dispose() {} }),
+  };
+  class LanguageClient {
+    constructor(_id, _name, server) {
+      commands.push(server.command);
+    }
+    start() {
+      return Promise.reject(failure);
+    }
+  }
+  try {
+    await withExtension({ workspace, LanguageClient }, async (extension) => {
+      const context = { extensionPath, subscriptions: [], workspaceState: { get: () => undefined } };
+      await assert.rejects(extension.activate(context), failure);
+    });
+  } finally {
+    await rm(extensionPath, { recursive: true });
+  }
+  assert.deepEqual(commands, [bundled]);
+});
