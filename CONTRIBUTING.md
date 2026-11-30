@@ -271,15 +271,16 @@ finishes, download the assets from the draft. Check the archive checksums and ve
 provenance and SBOM attestations against the release tag
 ([verification commands](SECURITY.md#verifying-a-release)).
 
-Then approve the `pypi` and `crates-io` environments. The `vscode-marketplace` and `open-vsx`
-environments hold the `VSCE_PAT` and `OVSX_PAT` secrets:
+Then approve the `pypi`, `crates-io`, `vscode-marketplace` and `open-vsx` environments. The last
+two publish the extension:
 
-- `VSCE_PAT` is an Azure DevOps personal access token with the Marketplace > Manage scope, made
-  for "All accessible organizations".
+- The Marketplace uses trusted publishing. On the publisher's page at
+  marketplace.visualstudio.com/manage, add a trusted publishing policy for this repository and
+  the workflow `release.yml`.
 - `OVSX_PAT` is an access token from your open-vsx.org user settings. Before the first publish,
   create the namespace once with `pnpm exec ovsx create-namespace simonvanlierde -p <token>` in
   `editors/vscode`.
-- A publish job whose secret is empty skips the publish and leaves the run green.
+- The Open VSX job skips the publish while `OVSX_PAT` is empty and leaves the run green.
 
 If a publish job fails, use "Re-run failed jobs", never "Re-run all jobs". A full re-run builds the
 wheels again, so PyPI and the GitHub release could hold different builds.

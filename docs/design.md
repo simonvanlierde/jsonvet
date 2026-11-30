@@ -263,9 +263,8 @@ and Windows, and on the oldest supported Rust (1.88). What each layer is for:
 ## Publishing
 
 A pushed `vX.Y.Z` tag starts `release.yml`, not a published GitHub release, so the release can be
-immutable. The workflow publishes to PyPI and crates.io by trusted publishing, and the VS Code
-extension to the Marketplace and Open VSX with the tokens in the `vscode-marketplace` and
-`open-vsx` environments. Then it publishes the GitHub release it drafted, with the binary archives, the SBOM and `SHA256SUMS`. The archives hold
+immutable. The workflow publishes to PyPI, crates.io and the VS Code Marketplace by trusted
+publishing, and the extension to Open VSX with the token in the `open-vsx` environment. Then it publishes the GitHub release it drafted, with the binary archives, the SBOM and `SHA256SUMS`. The archives hold
 the binaries from the wheels, so PyPI and the GitHub release ship the same bytes. Every file gets
 a build provenance attestation, the binaries an attestation of the SBOM, and the release carries
 both bundles ([SECURITY.md](../SECURITY.md#verifying-a-release)). The release fails when the SBOM

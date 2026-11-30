@@ -27,9 +27,10 @@ can change the repository and the packages.
   @simonvanlierde is the only owner of each. They are published only by `release.yml`,
   through trusted publishing with no stored token. Its `pypi` and `crates-io` environments accept
   only `v*` tags and wait for an approval from @simonvanlierde.
-- The VS Code extension `simonvanlierde.jsonvet` is published by `release.yml` too, with tokens:
-  `VSCE_PAT` and `OVSX_PAT` are secrets of the `vscode-marketplace` and `open-vsx` environments,
-  which also accept only `v*` tags and wait for an approval from @simonvanlierde.
+- The VS Code extension `simonvanlierde.jsonvet` is published by `release.yml` too: to the
+  Marketplace through trusted publishing with no stored token, and to Open VSX with `OVSX_PAT`, a
+  secret of the `open-vsx` environment. The `vscode-marketplace` and `open-vsx` environments also
+  accept only `v*` tags and wait for an approval from @simonvanlierde.
 - Release tags are signed with the maintainer's key ([CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
 - Renovate opens the dependency pull requests.
 
