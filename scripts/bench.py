@@ -17,7 +17,8 @@ it also updates the README's summary. check-versions.py checks both against Carg
 Needs hyperfine and a release build (`cargo build --release -p jsonvet-cli`). Each check-json5 is
 installed into its own virtual environment and run from there, so uvx's start-up is not timed.
 1.0.1 was never on PyPI, so it comes from the commit its v1.0.1 tag names.
-Every case passes in both tools, apart from the `dup` files, which hold a duplicate key.
+Every case passes in both tools, apart from the `dup` files, which hold a duplicate key. The last
+row times jsonvet alone with `--format jsonl` on the config files, which check-json5 does not have.
 
 `--files DIR` only writes the files, plus 13 large ones for `just profile` and `just counters`
 (three downloaded from serde-rs/json-benchmark), and times nothing.
@@ -240,7 +241,8 @@ def main() -> int:
 
         header = ["Case", "check-json5 1.0.1", "check-json5 1.4.1", f"jsonvet {release}", "Speed-up over 1.4.1"]
         rows = [[*header, "over 1.0.1"]]
-        for name, case in fixtures(files):
+        cases = fixtures(files)
+        for name, case in cases:
             exits = {verdict(tool, case, files) for tool in tools.values()}
             if len(exits) != 1:
                 print(f"{name}: the tools disagree", file=sys.stderr)
@@ -262,6 +264,11 @@ def main() -> int:
                     f"{old / new:,.0f}x",
                 ]
             )
+        # jsonvet alone: JSON Lines writes and flushes a record per file, which decision 0020 left
+        # unmeasured on a large walk.
+        configs = dict(cases)["1,100 config files"]
+        new = median(["jsonvet"], " ".join(["--format", "jsonl", *configs]), args.runs, 2)["jsonvet"]
+        rows.append(["1,100 config files, `--format jsonl`", "-", "-", f"{new * 1e3:,.1f} ms", "-", "-"])
     table = aligned(rows)
     print("\n".join(table))
     if args.write:
