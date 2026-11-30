@@ -1,13 +1,13 @@
 name: fuzz
 
 # Every cargo-fuzz target runs for 20 minutes once a week (see docs/design.md), and for 30 seconds
-# on a pull request that touches the library or the targets. The check target includes
+# on a pull request that touches the library, the CLI or the targets. The check target includes
 # crates/jsonvet/tests/common/mod.rs; the pull_request filter covers it through crates/jsonvet/**.
 # The corpus is cached between runs, so each run goes on where the last one stopped. A crashing
 # input is kept as an artifact.
 on:
   pull_request:
-    paths: ["crates/jsonvet/**", "fuzz/**", ".github/workflows/fuzz.yml"]
+    paths: ["crates/jsonvet/**", "crates/jsonvet-cli/**", "fuzz/**", ".github/workflows/fuzz.yml"]
   schedule:
     - cron: "17 3 * * 0"
   workflow_dispatch:
@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [check, diff_serde_json, diff_json5, parse, fix, format, config, config_file]
+        target: [check, diff_serde_json, diff_json5, parse, fix, format, config, config_file, schema, prescan]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -63,6 +63,24 @@ jobs:
             find tests/corpus conformance/extra -type f -print0
           } | while IFS= read -r -d '' file; do
             cp "$file" "fuzz/corpus/$TARGET/$(sha1sum < "$file" | cut -c1-40)"
+          done
+        env:
+          TARGET: ${{ matrix.target }}
+      # The schema target reads a selector byte, a schema, a NUL and an instance; the prescan
+      # target reads a selector byte and a document.
+      - name: Seed schema and prescan from the SchemaStore fixtures
+        if: matrix.target == 'schema' || matrix.target == 'prescan'
+        run: |
+          for dir in tests/schemastore/*/; do
+            for file in "$dir"valid/* "$dir"invalid/*; do
+              [ -f "$file" ] || continue
+              if [ "$TARGET" = schema ]; then
+                { printf '\0'; cat "${dir}schema.json"; printf '\0'; cat "$file"; } > "$RUNNER_TEMP/seed"
+              else
+                { printf '\0'; cat "$file"; } > "$RUNNER_TEMP/seed"
+              fi
+              mv "$RUNNER_TEMP/seed" "fuzz/corpus/$TARGET/$(sha1sum < "$RUNNER_TEMP/seed" | cut -c1-40)"
+            done
           done
         env:
           TARGET: ${{ matrix.target }}
