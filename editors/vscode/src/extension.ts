@@ -1,5 +1,6 @@
 // A thin client for `jsonvet lsp`: the server does the checking, fixing and formatting.
 
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigurationTarget, commands, type ExtensionContext, window, workspace } from "vscode";
@@ -8,6 +9,7 @@ import {
   afterAnswer,
   languageIdOf,
   missingProgramMessage,
+  oldProgramMessage,
   serverCommand,
   shouldAskAboutBuiltIn,
   withoutBuiltIn,
@@ -76,13 +78,13 @@ export async function activate(context: ExtensionContext): Promise<void> {
   try {
     await active.start();
   } catch (error) {
-    const message = missingProgramMessage(error, command);
+    const message = missingProgramMessage(error, command) ?? oldProgramMessage(await versionOf(command), command);
     if (!message) {
       throw error;
     }
     client = undefined;
-    // Marks the client disposed. Its stop rejects, as the server never ran, and there is nothing
-    // else to clean up.
+    // Marks the client disposed, which also stops its restarts. Its stop rejects, as the server
+    // never ran, and there is nothing else to clean up.
     active.dispose().catch(() => undefined);
     // Not awaited: activation should not wait for an answer.
     void window.showErrorMessage(message, "Open setting").then((choice) => {
@@ -96,6 +98,13 @@ export async function activate(context: ExtensionContext): Promise<void> {
   refreshSettings();
   // Not awaited: the question waits for an answer, and activation should not.
   void askAboutBuiltInValidation(context);
+}
+
+/// What `program --version` prints, or "" when it cannot be run within 5 s.
+function versionOf(program: string): Promise<string> {
+  return new Promise((resolve) => {
+    execFile(program, ["--version"], { timeout: 5000 }, (error, stdout) => resolve(error ? "" : stdout));
+  });
 }
 
 export async function deactivate(): Promise<void> {

@@ -9,6 +9,13 @@ breaking public contract.
 
 ## [Unreleased]
 
+### Fixed
+
+- The VS Code extension names a `jsonvet` older than 3.4.0, which has no language server, and
+  says how to upgrade it, instead of restarting it five times with a connection error. This
+  happens with the package that has no jsonvet of its own, or with `jsonvet.path`
+  ([VS Code](docs/editors.md#vs-code)).
+
 ## [4.1.0] - 2026-11-30
 
 ### Added

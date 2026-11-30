@@ -108,13 +108,23 @@ test("replays settings changed during startup or a restart without overlapping r
   });
 });
 
-test("a missing program gets the install message, which opens jsonvet.path; other start failures reject", async () => {
+test("a missing or pre-3.4 program gets a message, which opens jsonvet.path; other start failures reject", async () => {
   let failure = new Error("spawn jsonvet ENOENT");
   const messages = [];
   const executed = [];
   let disposed = 0;
+  let path;
+  // Stand-ins for jsonvet that only answer --version, so the host's own jsonvet plays no part.
+  const bin = mkdtempSync(join(tmpdir(), "jsonvet-version-"));
+  const fake = (name, version) => {
+    const file = join(bin, name);
+    writeFileSync(file, `#!/bin/sh\necho "jsonvet ${version}"\n`, { mode: 0o755 });
+    return file;
+  };
+  const current = fake("current", "4.1.0");
+  const old = fake("old", "3.2.0");
   const workspace = {
-    getConfiguration: () => ({ get: (_key, fallback) => fallback }),
+    getConfiguration: () => ({ get: (key, fallback) => (key === "path" ? path : fallback) }),
     onDidChangeConfiguration: () => ({ dispose: () => undefined }),
   };
   const window = {
@@ -148,10 +158,20 @@ test("a missing program gets the install message, which opens jsonvet.path; othe
     assert.deepEqual(executed, [["workbench.action.openSettings", "jsonvet.path"]]);
     assert.equal(disposed, 1);
 
+    failure = new Error("Pending response rejected since connection got disposed");
+    path = old;
+    await extension.activate(context);
+    await setImmediate();
+    assert.equal(messages.length, 2);
+    assert.equal(messages[1][0].startsWith(`jsonvet 3.2.0 (tried "${old}") has no language server`), true);
+    assert.equal(disposed, 2);
+
     failure = new Error("Server process exited with code 2");
+    path = current;
     await assert.rejects(extension.activate(context), failure);
-    assert.equal(messages.length, 1);
+    assert.equal(messages.length, 2);
   });
+  rmSync(bin, { recursive: true });
 });
 
 test("runs the jsonvet bundled with the extension when jsonvet.path is empty", async () => {

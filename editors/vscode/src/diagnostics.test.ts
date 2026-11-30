@@ -4,6 +4,7 @@ import {
   afterAnswer,
   languageIdOf,
   missingProgramMessage,
+  oldProgramMessage,
   serverCommand,
   shouldAskAboutBuiltIn,
   withoutBuiltIn,
@@ -73,6 +74,17 @@ test("a program that is not found gets the install hint, any other failure none"
     'jsonvet was not found (tried "/x/jsonvet"). Install it with `uv tool install jsonvet`, or set jsonvet.path to the program, then reload the window.',
   );
   assert.equal(missingProgramMessage(new Error("Server process exited with code 2"), "jsonvet"), undefined);
+});
+
+test("a jsonvet older than 3.4.0 gets the upgrade hint, a newer or unreadable one none", () => {
+  assert.equal(
+    oldProgramMessage("jsonvet 3.2.0\n", "jsonvet"),
+    'jsonvet 3.2.0 (tried "jsonvet") has no language server, which came in 3.4.0. Upgrade it with `uv tool upgrade jsonvet`, or set jsonvet.path to a newer one, then reload the window.',
+  );
+  assert.match(oldProgramMessage("jsonvet 2.9.1", "/x/jsonvet") ?? "", /^jsonvet 2\.9\.1 \(tried "\/x\/jsonvet"\)/);
+  for (const output of ["jsonvet 3.4.0\n", "jsonvet 3.10.0", "jsonvet 4.1.0", "", "usage: jsonvet"]) {
+    assert.equal(oldProgramMessage(output, "jsonvet"), undefined, output);
+  }
 });
 
 test("the jsonvet.path setting wins, then the bundled jsonvet, then jsonvet from PATH", () => {

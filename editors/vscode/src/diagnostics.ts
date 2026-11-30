@@ -56,3 +56,20 @@ export function missingProgramMessage(error: unknown, program: string): string |
   }
   return `jsonvet was not found (tried "${program}"). Install it with \`uv tool install jsonvet\`, or set jsonvet.path to the program, then reload the window.`;
 }
+
+/// The error message for a `jsonvet` that runs but is older than 3.4.0, the first release with
+/// `jsonvet lsp`, from its `--version` output; undefined for a newer or unreadable version. An
+/// older jsonvet reads `lsp` as a file name and exits 1, which the client only reports as a
+/// connection that got disposed.
+export function oldProgramMessage(versionOutput: string, program: string): string | undefined {
+  const match = /^jsonvet (\d+)\.(\d+)\.\d+/m.exec(versionOutput);
+  if (!match) {
+    return undefined;
+  }
+  const [major, minor] = [Number(match[1]), Number(match[2])];
+  if (major > 3 || (major === 3 && minor >= 4)) {
+    return undefined;
+  }
+  const version = match[0].slice("jsonvet ".length);
+  return `jsonvet ${version} (tried "${program}") has no language server, which came in 3.4.0. Upgrade it with \`uv tool upgrade jsonvet\`, or set jsonvet.path to a newer one, then reload the window.`;
+}
