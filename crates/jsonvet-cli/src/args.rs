@@ -57,7 +57,7 @@ Options:
       --schema-catalog          Enable HTTPS SchemaStore lookup by file name as a fallback.
                                 Cache downloads for seven days; default runs stay offline.
       --require-schema-files    Report a local $schema that names no file as a schema error
-                                at its value, instead of a note. Default runs skip it.
+                                at its value. Without it, the run prints a note.
       --stdin-filename PATH     Name standard input PATH in the output, and pick its dialect
                                 and settings by PATH. With no FILE, check standard input.
       --config FILE             Read settings from FILE instead of searching for one.

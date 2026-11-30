@@ -372,9 +372,8 @@ fn is_url(text: &str) -> bool {
 /// Check a file's text with no schema given for it, which [`with_schema`] says may name one in its
 /// own `$schema`, against that schema if any, relative to the file's folder, through `load`. The schema must be inside the file's own
 /// project, as `root` gives it, and its errors quote nothing from it (ADR 0012). One that does not
-/// exist is skipped, and noted by [`Schemas::missing_notes`], unless `require_files` makes it an error
-/// at the `$schema` value like the next; one outside the project or that
-/// cannot be used is an error at the `$schema` value. JSON Lines holds many documents, so no one
+/// exist is skipped and noted by [`Schemas::missing_notes`]. One outside the project or that cannot
+/// be used is an error at the `$schema` value, and so is a missing one with `require_files`. JSON Lines holds many documents, so no one
 /// `$schema` applies.
 pub(crate) fn check_own_schema<'t>(
     name: &str,
