@@ -33,15 +33,18 @@ breaking public contract.
 - With `--schema-catalog`, a matched schema that cannot be used no longer stops the run with exit 2:
   that file gets a note and is checked without a schema, and other files carry on. A catalog that
   cannot be loaded still exits 2, and so does a catalog schema that takes the run past 1,000
-  patterns. A cached schema less than a week old that cannot be used is no longer downloaded
-  again on every run, and the note says why it cannot be used instead of giving a download error.
+  patterns. A cached schema less than a week old that loaded before but fails this run's limits is
+  not downloaded again, and the note says why its cached copy cannot be used instead of giving a
+  download error. A schema that never loads, such as one with an external `$ref`, is not cached,
+  so it is still downloaded on every run.
 - A file whose `\u` escapes spell no letter of `$schema`, such as text with every accent
   escaped, is no longer read twice to look for one: 22% faster than 4.0 on 48 MB of such text.
 - Cached SchemaStore schemas have new file names that stay the same across Rust versions, so
-  `--schema-catalog` downloads each one once more after the upgrade.
-- `--warn syntax`, `--ignore syntax` and `syntax = "off"` in a settings file now exit 2 like the
-  other always-an-error rules, instead of being accepted and ignored. Remove such a setting: it
-  never had an effect.
+  `--schema-catalog` downloads each one once more after the upgrade, and the first run after it
+  needs the network. The old cache files are left behind; delete them to free the space.
+- `--error syntax`, `--warn syntax`, `--ignore syntax`, and `syntax = "error"`, `"warn"` or
+  `"off"` in a settings file now exit 2 like the other always-an-error rules, instead of being
+  accepted and ignored. Remove such a setting: it never had an effect.
 - `--format gitlab` refuses standard input without `--stdin-filename` with exit 2, as it refuses
   other paths outside the checkout, instead of reporting a file called `-`. Pass
   `--stdin-filename` with the file's path in the checkout.
@@ -67,7 +70,7 @@ breaking public contract.
 - `--format sarif` names a file outside the working directory by its absolute `file://` URI
   instead of a `../` path under `%SRCROOT%`.
 - `--fix` and `jsonvet fmt` keep the file's owner and group when run as root over another user's
-  file.
+  file, and its group when run by another member of that group.
 - A JSON5 `$schema` key with an escaped letter that stands for itself, such as `"$schem\a"`,
   picks its schema, as `"$schema"` does.
 - A `$schema` path that starts with a quote and then reads like a URL, such as `'https:x.json`, is
