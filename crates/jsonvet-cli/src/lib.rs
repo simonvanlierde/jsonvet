@@ -759,8 +759,9 @@ fn walk(
     for entry in walk {
         let entry = entry
             .map_err(|e| output::printable(&messages::fill("error.walk", &[("error", &e)])))?;
-        // The filter has ruled out the names jsonvet does not check below the folder itself.
-        if entry.depth() > 0 && entry.file_type().is_some_and(|t| t.is_file()) {
+        // The filter has ruled out the names jsonvet does not check; the folder itself, the only
+        // entry the filter does not see, is no file.
+        if entry.file_type().is_some_and(|t| t.is_file()) {
             files.push(entry.into_path().into_os_string());
         }
     }
