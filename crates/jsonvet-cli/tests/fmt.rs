@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod common;
+
 /// A fresh directory for one test, inside the target directory and marked as a repository root
 /// so no config file above it applies.
 fn workdir(files: &[(&str, &str)]) -> PathBuf {
@@ -36,6 +38,7 @@ fn run(dir: &Path, args: &[&str], input: &str) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_jsonvet"));
     // Settings from the machine running the tests must not apply. The user config lives in
     // `dir/.config` on every OS: through HOME elsewhere, through APPDATA on Windows.
+    common::clean_env(&mut command);
     command
         .env_remove("XDG_CONFIG_HOME")
         .env("HOME", dir)

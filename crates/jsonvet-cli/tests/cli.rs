@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod common;
+
 /// A fresh directory for one test, inside the target directory so it is never in a repo the
 /// config search could reach.
 fn workdir(files: &[(&str, &str)]) -> PathBuf {
@@ -100,21 +102,12 @@ fn runtime_notes_follow_report_destination_and_format() {
     }
 }
 
-/// A command for `bin` without the caller's `NO_COLOR`, `FORCE_COLOR`, `GITHUB_ACTIONS` and
+/// A command for `bin` without the caller's color variables, `GITHUB_ACTIONS` and
 /// locale, which change how its output looks and what language it is in. A test that wants one
 /// sets it again.
 fn command(bin: &str) -> Command {
     let mut command = Command::new(bin);
-    for var in [
-        "NO_COLOR",
-        "FORCE_COLOR",
-        "GITHUB_ACTIONS",
-        "LC_ALL",
-        "LC_MESSAGES",
-        "LANG",
-    ] {
-        command.env_remove(var);
-    }
+    common::clean_env(&mut command);
     command
 }
 
@@ -1002,6 +995,38 @@ fn color_forced_off_a_terminal_keeps_one_line_per_problem() {
     assert_eq!(run(&[], &[("FORCE_COLOR", "1"), ("NO_COLOR", "")]), colored);
     assert_eq!(run(&["--color", "never"], &[("FORCE_COLOR", "1")]), plain);
     assert_eq!(run(&["--color", "always"], &[("NO_COLOR", "1")]), colored);
+    // CLICOLOR_FORCE is FORCE_COLOR's twin; CLICOLOR=0 and TERM=dumb only turn auto off.
+    assert_eq!(run(&[], &[("CLICOLOR_FORCE", "1")]), colored);
+    assert_eq!(run(&[], &[("CLICOLOR_FORCE", "0")]), plain);
+    assert_eq!(run(&[], &[("CLICOLOR_FORCE", "")]), plain);
+    assert_eq!(run(&[], &[("CLICOLOR", "0")]), plain);
+    assert_eq!(run(&[], &[("TERM", "dumb")]), plain);
+    assert_eq!(
+        run(&[], &[("CLICOLOR_FORCE", "1"), ("CLICOLOR", "0")]),
+        colored
+    );
+    assert_eq!(
+        run(&[], &[("CLICOLOR_FORCE", "1"), ("TERM", "dumb")]),
+        colored
+    );
+    assert_eq!(
+        run(&[], &[("CLICOLOR_FORCE", "1"), ("NO_COLOR", "1")]),
+        plain
+    );
+    assert_eq!(
+        run(&[], &[("CLICOLOR_FORCE", "1"), ("FORCE_COLOR", "0")]),
+        plain
+    );
+    assert_eq!(
+        run(&[], &[("CLICOLOR_FORCE", "0"), ("FORCE_COLOR", "1")]),
+        colored
+    );
+    assert_eq!(run(&["--color", "always"], &[("CLICOLOR", "0")]), colored);
+    assert_eq!(run(&["--color", "always"], &[("TERM", "dumb")]), colored);
+    assert_eq!(
+        run(&["--color", "never"], &[("CLICOLOR_FORCE", "1")]),
+        plain
+    );
 
     // SARIF and JSON stay as they are.
     for format in ["sarif", "json"] {
@@ -1931,18 +1956,47 @@ fn list_rules_and_explain() {
         out.starts_with("syntax (error)\n    the first syntax error"),
         "{out}"
     );
+    let (code, out) = jsonvet(&dir, &["--list-rules", "--format", "text"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("syntax (error)"), "{out}");
+    let rejected: [&[&str]; 4] = [
+        &["--format", "json", "--list-rules"],
+        &["--list-rules", "--format", "json"],
+        &["--explain=syntax", "--format=json"],
+        &["--format=sarif", "--explain=syntax"],
+    ];
+    for args in rejected {
+        let (code, out, err) = jsonvet_stderr(&dir, args);
+        // The usage error comes in the format asked for, so it may be on standard output.
+        assert_eq!(code, 2, "{args:?}");
+        assert!(
+            format!("{out}{err}").contains("print text only"),
+            "{args:?} {out} {err}"
+        );
+        assert!(!out.contains("syntax (error)"), "{args:?} {out}");
+    }
     let (code, out) = jsonvet(&dir, &["--explain", "duplicate-key"]);
     assert_eq!(code, 0);
     assert!(
         out.contains("Bad:  {\"port\": 80, \"port\": 8080}"),
         "{out}"
     );
-    let (code, out, err) = jsonvet_stderr(&dir, &["--explain=duplicat-key"]);
-    assert_eq!((code, out.as_str()), (2, ""));
-    assert!(
-        err.starts_with("jsonvet: unknown rule `duplicat-key` (did you mean `duplicate-key`?)"),
-        "{err}"
-    );
+    let (code, out) = jsonvet(&dir, &["--explain", "duplicate-key", "--list-rules"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("syntax (error)"), "{out}");
+    let unknown: [&[&str]; 3] = [
+        &["--explain=duplicat-key"],
+        &["--explain=duplicat-key", "--list-rules"],
+        &["--list-rules", "--explain=duplicat-key"],
+    ];
+    for args in unknown {
+        let (code, out, err) = jsonvet_stderr(&dir, args);
+        assert_eq!((code, out.as_str()), (2, ""), "{args:?}");
+        assert!(
+            err.starts_with("jsonvet: unknown rule `duplicat-key` (did you mean `duplicate-key`?)"),
+            "{args:?} {err}"
+        );
+    }
 }
 
 #[test]

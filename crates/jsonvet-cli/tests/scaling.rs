@@ -13,6 +13,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 /// The largest allowed ratio between the counts at 10n and at n.
 const MAX_RATIO: u64 = 15;
 
@@ -30,7 +32,7 @@ fn workdir(name: &str, files: &[(&str, &str)]) -> PathBuf {
 
 /// The instructions one run of `program` takes, as valgrind counts them.
 fn instructions(program: &Path, args: &[&str], dir: &Path) -> u64 {
-    let out = Command::new("valgrind")
+    let out = common::clean_env(&mut Command::new("valgrind"))
         .args([
             "--tool=cachegrind",
             "--cache-sim=no",
@@ -39,7 +41,6 @@ fn instructions(program: &Path, args: &[&str], dir: &Path) -> u64 {
         .arg(program)
         .args(args)
         .current_dir(dir)
-        .env_remove("GITHUB_ACTIONS")
         .output()
         .expect("valgrind on PATH: install it to run the scaling tests");
     let stderr = String::from_utf8_lossy(&out.stderr);
