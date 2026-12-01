@@ -53,11 +53,13 @@ where CI fails.
 
 Other workflows:
 
-- On a pull request: `semver.yml` (`cargo semver-checks`), `fuzz.yml` (30 seconds a target),
-  `coverage.yml` (Codecov) and `codspeed.yml` (benchmarks, only when the crates, Cargo files or
-  SchemaStore fixtures change), and `wheels-check.yml` (the release wheels, built without an
-  upload, only when `Cargo.lock`, a `Cargo.toml`, `.cargo/config.toml`, the maturin config or the
-  wheel matrix in `wheels.yml` changes).
+- On every pull request: `semver.yml` (`cargo semver-checks`), `fuzz.yml` (30 seconds a target)
+  and `coverage.yml` (Codecov).
+- On a pull request that touches certain paths:
+  - `codspeed.yml` runs the benchmarks when the crates, Cargo files or SchemaStore fixtures change.
+  - `wheels-check.yml` builds the release wheels without an upload when `Cargo.lock`, a
+    `Cargo.toml`, `.cargo/config.toml`, the maturin config or the wheel matrix in `wheels.yml`
+    changes.
 - Every week: `fuzz.yml` and `mutants.yml` in full. Every Monday: `advisories.yml`, so a new
   RustSec advisory against `Cargo.lock` fails a run without waiting for a pull request.
 - `pages.yml` builds and tests the playground on a pull request that touches it or `docs/`, and
@@ -67,8 +69,8 @@ Other workflows:
   request it also keeps screenshots of the page and three docs pages (`playground/screenshots.sh`:
   desktop and phone, light and dark) as the `playground-screenshots` artifact for 14 days, and a
   comment on the pull request links the newest one. `just playground [PORT]` runs the site and
-  playground tests, checks the WASM build and serves it at <http://127.0.0.1:8000/jsonvet/>, or at
-  the port you pass. CI also optimizes the WASM with `wasm-opt`, stamps assets with the commit SHA
+  playground tests and checks the WASM build. Then it serves the site at
+  <http://127.0.0.1:8000/jsonvet/>, or at the port you pass. CI also optimizes the WASM with `wasm-opt`, stamps assets with the commit SHA
   and runs the Chrome smoke check.
 - A pull request that touches the playground, is open, not a draft and not from a bot or a fork,
   also gets a preview at its own `jsonvet-playground-pr-<number>` Worker on workers.dev (the
@@ -171,14 +173,17 @@ licence and has no RustSec advisory or unmaintained notice. Renovate bumps the p
   requests waiting on it: the `bench` job is the gate. Neither sees wall time, so time a scanner
   change with `hyperfine -N` as well (decision 0004).
 - **Profiling.** `just profile-files` writes the bench files and 13 large cases to
-  `target/profile-files`: one per scanner path (pretty and minified objects, rows, strings,
-  numbers, deep nesting, JSONC, JSON5, JSON Lines) and canada, citm_catalog and twitter from
-  serde-rs/json-benchmark. `just profile FILE` records call stacks with
-  samply, `just counters FILE` reads the CPU's counters with `perf stat` (instructions per cycle,
-  branch and cache misses) on one CPU, and `just threads` times the small files on 1 to 8 CPUs.
-  `just core=2 compare main` builds `main` in a temporary worktree and prints a table of
-  instructions on the 13 cases, `main` against your working tree; a change under 0.1% is noise.
-  All four use the `profiling` build: release code with line tables and frame pointers. The
+  `target/profile-files`. There is one case per scanner path (pretty and minified objects, rows,
+  strings, numbers, deep nesting, JSONC, JSON5, JSON Lines), plus canada, citm_catalog and twitter
+  from serde-rs/json-benchmark.
+  - `just profile FILE` records call stacks with samply.
+  - `just counters FILE` reads the CPU's counters with `perf stat` (instructions per cycle, branch
+    and cache misses) on one CPU.
+  - `just threads` times the small files on 1 to 8 CPUs.
+  - `just core=2 compare main` builds `main` in a temporary worktree and prints a table of
+    instructions on the 13 cases, `main` against your working tree. A change under 0.1% is noise.
+
+    All four use the `profiling` build: release code with line tables and frame pointers. The
   counters need perf access to the hardware, which CI runners and most containers lack, so they
   guide a change; `just counts` still decides it.
 - **Scaling.** `just scaling` runs `crates/jsonvet-cli/tests/scaling.rs` under valgrind, on
@@ -205,7 +210,7 @@ may leave out `{count}`. `build.rs` bundles every file there, so nothing else ch
   a TOML table, and the file is not used. `#` starts a comment. `help` is the whole `--help`
   text, layout included.
 - **Check.** `cargo nextest run -p jsonvet-cli messages` fails on a file that does not parse, an
-  unknown id, or a text with other `{name}`s than its English one. At run time a broken file
+  unknown id, or a text whose `{name}` placeholders differ from the English entry. At run time a broken file
   gives English, with no warning.
 - **Try it.** `LC_ALL=de cargo run -q -p jsonvet-cli -- file.json` shows the text output in German.
   jsonvet reads `LC_ALL`, then `LC_MESSAGES`, then `LANG`, and `pt_BR.UTF-8` takes `pt_BR.toml`,
@@ -298,7 +303,7 @@ It selects the newest stable `vX.Y.Z`. The workflow's token cannot move a tag pa
 
 ## Sign off your commits
 
-Every commit in a pull request carries a `Signed-off-by:` line, which says you wrote the change
+Every commit in a pull request has a `Signed-off-by:` line, which says you wrote the change
 or have the right to submit it under the MIT and Apache-2.0 licenses: the
 [Developer Certificate of Origin 1.1](https://developercertificate.org/). `git commit -s` adds
 it. `git rebase --signoff upstream/main` adds it to commits you already made. The `DCO sign-off`

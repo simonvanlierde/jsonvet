@@ -244,7 +244,7 @@ marks the correction, not the cure). A fix that is not safe reads "changes data:
 "drop duplicate keys" option is on. A byte order mark's note adds a line on why only some dialects flag it. A related place gets its own short note ("key first set here 6:5"), hidden from screen
 readers. A thin red leader runs from the end of the row to the note, with an arrowhead at the
 text; a stacked note's leader bends at the margin's edge. Hovering or focusing a correction tints
-its rows and darkens its leader. In the list form, each note carries the number shown in the
+its rows and darkens its leader. In the list form, each note shows the same number as the
 gutter.
 
 #### Verdict
@@ -273,7 +273,7 @@ filename or modeline would choose another dialect.
 One short italic sentence on the playground only: the text is checked in the browser and never
 sent. It is not in `footer.html`, which the docs pages share. Then the shared mono line: "jsonvet
 <version> · Simon van Lierde · MIT or Apache-2.0 · source · accessibility", the version added by
-the playground's script. The fact that a link carries the text sits beside "Copy share link".
+the playground's script. A note beside "Copy share link" says the link includes your text.
 
 #### Docs pages
 

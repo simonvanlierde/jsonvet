@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Check that every binary in the given wheels carries its dependency list.
+"""Check that every binary in the given wheels has its dependency list.
 
 Usage: python3 scripts/check-auditable.py WHEEL...
 

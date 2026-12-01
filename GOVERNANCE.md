@@ -12,8 +12,8 @@ can change the repository and the packages.
 - Anyone can propose a change in an issue or a pull request, as
   [CONTRIBUTING.md](CONTRIBUTING.md) describes. The maintainer says yes, asks for changes, or says
   no with a reason, in the open on that issue or pull request.
-- Choices that were argued or measured against an alternative are written down in
-  [docs/decisions/](docs/decisions/README.md), so the reasoning stays visible.
+- The maintainer writes down in [docs/decisions/](docs/decisions/README.md) each choice that was
+  argued or measured against an alternative, so the reasoning stays visible.
 - The maintainer enforces the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Access
@@ -24,15 +24,15 @@ can change the repository and the packages.
   asks for one approving review, which the admin may skip when merging, since there is no second
   reviewer.
 - The current packages are `jsonvet` on PyPI and `jsonvet` and `jsonvet-cli` on crates.io.
-  @simonvanlierde is the only owner of each. They are published only by `release.yml`,
+  @simonvanlierde is the only owner of each. Only `release.yml` publishes them,
   through trusted publishing with no stored token. Its `pypi` and `crates-io` environments accept
   only `v*` tags and wait for an approval from @simonvanlierde.
-- The VS Code extension `simonvanlierde.jsonvet` is published by `release.yml` too, to the
+- The VS Code extension `simonvanlierde.jsonvet` is also published by `release.yml`, to the
   Marketplace and Open VSX through trusted publishing, so all four registries hold no stored
   token. The `vscode-marketplace` and `open-vsx` environments also accept only `v*` tags and wait
   for an approval from @simonvanlierde. That approval gates the publish job. The Marketplace
   trusts the repository and `release.yml`, not the environment.
-- Release tags are signed with the maintainer's key ([CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
+- The maintainer signs release tags with their key ([CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
 - Renovate opens the dependency pull requests.
 
 ## If the maintainer is unavailable
