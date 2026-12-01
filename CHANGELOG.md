@@ -9,6 +9,18 @@ breaking public contract.
 
 ## [Unreleased]
 
+### Fixed
+
+- `jsonvet fmt` piped into a reader that closes early, such as `| head`, no longer fails with
+  "cannot write output: broken pipe" and exit code 2. It returns the verdict so far, as `check`
+  does.
+
+### Changed
+
+- The `unused-suppression` explanation in `--list-rules`, `--explain` and SARIF now lists the
+  names it reports in a shorter order: a name that hides nothing, is no rule or repeats a rule,
+  then a rule that is always an error or a rule about the whole file.
+
 ## [4.1.1] - 2026-12-01
 
 ### Fixed

@@ -116,15 +116,13 @@ def main() -> int:
     }
     for where, copies in shared.items():
         print(f"{where:16} {'equal' if len(set(copies)) == 1 and None not in copies else 'differ'}")
-    maturin = {
-        "justfile": first(r"maturin@(\S+)", "justfile"),
-        "python README": first(r"maturin==(\S+)", "crates/jsonvet-python/README.md"),
-        **{
-            name: first(r"maturin-version: v(\S+)", workflows / name)
-            for name in ("ci.yml", "wheels.yml", "release.yml")
-        },
+    maturin_files = {
+        "justfile": (r"maturin@(\S+)", "justfile"),
+        "python README": (r"maturin==(\S+)", "crates/jsonvet-python/README.md"),
+        **{name: (r"maturin-version: v(\S+)", workflows / name) for name in ("ci.yml", "wheels.yml", "release.yml")},
     }
-    maturin_equal = len(set(maturin.values())) == 1 and None not in maturin.values()
+    maturin = {name: re.findall(pattern, (ROOT / path).read_text()) for name, (pattern, path) in maturin_files.items()}
+    maturin_equal = all(maturin.values()) and len({pin for pins in maturin.values() for pin in pins}) == 1
     print(f"{'maturin pins':16} {'equal' if maturin_equal else 'differ'}")
     relative = {doc: relative_links(ROOT / doc) for doc in PUBLISHED_READMES}
     print(f"{'relative links':16} {sum(map(len, relative.values()))}")

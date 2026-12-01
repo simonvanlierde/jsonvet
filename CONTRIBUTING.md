@@ -183,7 +183,7 @@ licence and has no RustSec advisory or unmaintained notice. Renovate bumps the p
   - `just core=2 compare main` builds `main` in a temporary worktree and prints a table of
     instructions on the 13 cases, `main` against your working tree. A change under 0.1% is noise.
 
-    All four use the `profiling` build: release code with line tables and frame pointers. The
+  All four use the `profiling` build: release code with line tables and frame pointers. The
   counters need perf access to the hardware, which CI runners and most containers lack, so they
   guide a change; `just counts` still decides it.
 - **Scaling.** `just scaling` runs `crates/jsonvet-cli/tests/scaling.rs` under valgrind, on
@@ -232,7 +232,8 @@ A release changes the version in these places, in one commit on a branch:
    `cargo metadata --locked` in `lint` checks
 4. the pin in `setup.py`
 5. `version` in `editors/vscode/package.json`
-6. `rev: vX.Y.Z` in the hook examples in `README.md`, `docs/usage.md` and `docs/format.md`
+6. `rev: vX.Y.Z` in the hook examples in `README.md`, `docs/usage.md` and `docs/format.md`, and the
+   `jsonvet@X.Y.Z` Trunk pin in `docs/usage.md`
 7. in `CHANGELOG.md`, the Unreleased entries moved under a new `## [X.Y.Z] - date` heading, and
    the compare links at the bottom
 
