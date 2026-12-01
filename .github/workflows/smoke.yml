@@ -11,7 +11,7 @@ permissions:
 
 env:
   # The uv release.yml pins; Renovate bumps all of them together.
-  PINNED_UV: "0.13.5"
+  PINNED_UV: "0.13.9"
 
 jobs:
   # Install each wheel a hosted runner can run from what the matrix built, and run it, before

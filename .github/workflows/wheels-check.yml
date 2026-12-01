@@ -32,7 +32,7 @@ concurrency:
 
 env:
   # The uv release.yml pins; Renovate bumps all of them together.
-  PINNED_UV: "0.13.5"
+  PINNED_UV: "0.13.9"
 
 jobs:
   wheels:

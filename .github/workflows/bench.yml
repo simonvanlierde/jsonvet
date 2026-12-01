@@ -23,7 +23,7 @@ env:
   CARGO_TERM_COLOR: always
   # As in ci.yml: the release binaries are built with this toolchain.
   RELEASE_RUST: "1.99.1"
-  PINNED_UV: "0.13.5"
+  PINNED_UV: "0.13.9"
 
 jobs:
   speed-table:
