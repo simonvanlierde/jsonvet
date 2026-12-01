@@ -57,9 +57,10 @@ count as code. The `ci-ok` job passes when every other job passed or was skipped
 
 Other workflows:
 
-- On every pull request: `semver.yml` (`cargo semver-checks`) and `fuzz.yml` (30 seconds a
-  target).
+- On every pull request: `semver.yml` (`cargo semver-checks`).
 - On a pull request that touches certain paths:
+  - `fuzz.yml` when the library, the CLI or the fuzz targets change: one job builds every target
+    once and runs each for 30 seconds.
   - `coverage.yml` (Codecov) when the crates, their tests or the Cargo files change.
   - `codspeed.yml` runs the benchmarks when the crates, Cargo files or SchemaStore fixtures change.
   - `wheels-check.yml` builds the release wheels without an upload when `Cargo.lock`, a
