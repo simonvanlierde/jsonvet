@@ -48,9 +48,9 @@ Options:
       --color WHEN              Color text output: auto (the default), always or never. Auto
                                 colors it on a terminal, unless NO_COLOR is set, CLICOLOR=0
                                 or TERM=dumb. FORCE_COLOR or CLICOLOR_FORCE colors it
-                                anywhere, FORCE_COLOR=0 or false nowhere. On a terminal,
-                                each problem also shows the line of the file it is on;
-                                elsewhere it stays one line.
+                                anywhere, FORCE_COLOR=0 or false nowhere. CLICOLOR_FORCE=0
+                                does not force it. On a terminal, each problem also shows
+                                the line of the file it is on; elsewhere it stays one line.
       --schema FILE             Check each file against the JSON Schema in FILE, reported
                                 under the rule schema, instead of the schemas setting
                                 or a file's own local $schema. Nothing is fetched. Limits:

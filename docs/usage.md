@@ -112,9 +112,10 @@ frames. CI, pre-commit.ci and pipes get one line per problem, and `| cat` forces
 
 Frames are in color unless you pass `--color never`, `NO_COLOR` is set, `CLICOLOR=0` is set or
 `TERM` is `dumb`. `--color always`, `FORCE_COLOR` or `CLICOLOR_FORCE` also color the severity and
-rule of piped lines. `FORCE_COLOR=0` or `false` turns color off, even on a terminal. The first of
-these decides: `--color`, then `NO_COLOR`, then `FORCE_COLOR`, then `CLICOLOR_FORCE`, then
-`CLICOLOR=0` and `TERM=dumb`. Empty variables count as unset.
+rule of piped lines. `FORCE_COLOR=0` or `false` turns color off, even on a terminal, while
+`CLICOLOR_FORCE=0` only does not force it. The first of these decides: `--color`, then `NO_COLOR`,
+then `FORCE_COLOR`, then `CLICOLOR_FORCE`, then `CLICOLOR=0` and `TERM=dumb`. Empty variables count
+as unset.
 
 Text output is in the language `LC_ALL`, `LC_MESSAGES` or `LANG` asks for, the first one set, when
 jsonvet has a translation for it, and in English otherwise. English is the only language so far.
