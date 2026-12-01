@@ -138,7 +138,7 @@ cython_debug/
 .vscode/
 
 # Ruff
-.ruff-cache/
+.ruff_cache/
 
 # cargo-mutants output
 mutants.out*/
