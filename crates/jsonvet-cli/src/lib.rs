@@ -95,19 +95,9 @@ fn run_here() -> ExitCode {
     let annotate = std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| v == "true");
     // Not locked: `jsonvet lsp` writes to it from a thread of its own.
     let stdout = io::stdout();
-    let set = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
-    // NO_COLOR wins over FORCE_COLOR: asking for no color is the safer wish to honour.
-    // FORCE_COLOR=0 and =false ask for no color, as Node and chalk read them.
-    let color = if set("NO_COLOR") {
-        Some(false)
-    } else if set("FORCE_COLOR") {
-        Some(std::env::var_os("FORCE_COLOR").is_none_or(|v| v != "0" && v != "false"))
-    } else {
-        None
-    };
     let terminal = Terminal {
         tty: stdout.is_terminal(),
-        color,
+        color: env_color(|name| std::env::var_os(name)),
     };
     match run_with(
         std::env::args_os().skip(1),
@@ -122,6 +112,25 @@ fn run_here() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// What the environment asks for when `--color` is `auto`, first match wins: `NO_COLOR` set
+/// and non-empty is off, `FORCE_COLOR` (`0` and `false` off, as Node and chalk read them) or
+/// `CLICOLOR_FORCE` (not `0`) is on, `CLICOLOR=0` and `TERM=dumb` are off. `None` leaves it to
+/// the terminal check. Asking for no color beats asking for color, the safer wish to honour.
+fn env_color(get: impl Fn(&str) -> Option<OsString>) -> Option<bool> {
+    let get = |name| get(name).filter(|v| !v.is_empty());
+    if get("NO_COLOR").is_some() {
+        return Some(false);
+    }
+    if let Some(v) = get("FORCE_COLOR") {
+        return Some(v != "0" && v != "false");
+    }
+    if get("CLICOLOR_FORCE").is_some_and(|v| v != "0") {
+        return Some(true);
+    }
+    (get("CLICOLOR").is_some_and(|v| v == "0") || get("TERM").is_some_and(|v| v == "dumb"))
+        .then_some(false)
 }
 
 /// The end of a run: the `line` of counts as text on a terminal (`text`), and as an annotation
@@ -151,8 +160,7 @@ pub struct Terminal {
     /// Standard output is a terminal. A summary and code frames are for people: hooks and CI
     /// read standard output from a pipe and see one line per problem.
     pub tty: bool,
-    /// What the environment asks for when `--color` is `auto`: `Some(false)` for `NO_COLOR`,
-    /// `Some(true)` for `FORCE_COLOR`.
+    /// What the environment asks for when `--color` is `auto`: see `env_color`.
     pub color: Option<bool>,
 }
 
@@ -1820,6 +1828,55 @@ mod tests {
         assert_eq!(schema_share(dir.join("gone.json").as_os_str()), 0);
         assert_eq!(schema_share(std::ffi::OsStr::new("-")), CHUNK_BYTES);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn env_color_follows_the_precedence_and_term_dumb_turns_a_terminal_off() {
+        use super::{Format, Terminal, env_color, look};
+        type Case<'a> = (&'a [(&'a str, &'a str)], Option<bool>);
+        let env = |vars: &[(&str, &str)]| {
+            let vars: Vec<(String, std::ffi::OsString)> = vars
+                .iter()
+                .map(|&(k, v)| (k.to_owned(), v.into()))
+                .collect();
+            env_color(move |name| vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()))
+        };
+        let cases: Vec<Case> = vec![
+            (&[], None),
+            (&[("NO_COLOR", "1")], Some(false)),
+            (&[("NO_COLOR", "")], None),
+            (&[("FORCE_COLOR", "1")], Some(true)),
+            (&[("FORCE_COLOR", "0")], Some(false)),
+            (&[("FORCE_COLOR", "false")], Some(false)),
+            (&[("CLICOLOR_FORCE", "1")], Some(true)),
+            (&[("CLICOLOR_FORCE", "0")], None),
+            (&[("CLICOLOR", "0")], Some(false)),
+            (&[("CLICOLOR", "1")], None),
+            (&[("TERM", "dumb")], Some(false)),
+            (&[("TERM", "xterm")], None),
+            (&[("NO_COLOR", "1"), ("FORCE_COLOR", "1")], Some(false)),
+            (&[("NO_COLOR", "1"), ("CLICOLOR_FORCE", "1")], Some(false)),
+            (
+                &[("FORCE_COLOR", "0"), ("CLICOLOR_FORCE", "1")],
+                Some(false),
+            ),
+            (&[("CLICOLOR_FORCE", "1"), ("CLICOLOR", "0")], Some(true)),
+            (&[("FORCE_COLOR", "1"), ("TERM", "dumb")], Some(true)),
+        ];
+        for (vars, want) in cases {
+            assert_eq!(env(vars), want, "{vars:?}");
+        }
+        // On a terminal, auto colors unless the environment says no.
+        let on_tty = |vars| {
+            let terminal = Terminal {
+                tty: true,
+                color: env(vars),
+            };
+            look(Format::Text, None, terminal).color
+        };
+        assert!(on_tty(&[]));
+        assert!(!on_tty(&[("TERM", "dumb")]));
+        assert!(!on_tty(&[("CLICOLOR", "0")]));
     }
 
     #[test]

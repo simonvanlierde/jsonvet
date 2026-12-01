@@ -36,14 +36,15 @@ pub(crate) fn read(dir: &Path, name: &str) -> String {
     fs::read_to_string(dir.join(name)).expect("read file")
 }
 
-/// A command for `program` without the caller's `NO_COLOR`, `FORCE_COLOR`, `GITHUB_ACTIONS` and
-/// locale, which change how jsonvet's output looks and what language it is in. A test that wants
-/// one sets it again.
-pub(crate) fn clean_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut command = Command::new(program);
+/// Remove the caller's color variables, `GITHUB_ACTIONS` and locale from `command`, which
+/// change how output looks and what language it is in. A test that wants one sets it again.
+pub(crate) fn clean_env(command: &mut Command) -> &mut Command {
     for var in [
         "NO_COLOR",
         "FORCE_COLOR",
+        "CLICOLOR",
+        "CLICOLOR_FORCE",
+        "TERM",
         "GITHUB_ACTIONS",
         "LC_ALL",
         "LC_MESSAGES",
@@ -51,6 +52,13 @@ pub(crate) fn clean_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     ] {
         command.env_remove(var);
     }
+    command
+}
+
+/// A command for `program` with [`clean_env`] applied.
+pub(crate) fn clean_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(program);
+    clean_env(&mut command);
     command
 }
 

@@ -9,17 +9,27 @@ breaking public contract.
 
 ## [Unreleased]
 
+### Added
+
+- Color follows `CLICOLOR_FORCE` (on unless it is `0`), `CLICOLOR=0` and `TERM=dumb` (off). The
+  order is `--color`, `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR_FORCE`, then `CLICOLOR=0` and
+  `TERM=dumb` ([Output](docs/usage.md#output)).
+
+### Changed
+
+- `--list-rules` and `--explain` with a `--format` other than `text` now exit 2. They read the
+  flags after them, so a bad value or an unknown flag, such as `--list-rules -q`, exits 2 too.
+  A repeated `--explain` uses the last one. With both flags, the rules are listed, unless
+  `--explain` names an unknown rule.
+- The `unused-suppression` explanation in `--list-rules`, `--explain` and SARIF now lists the
+  names it reports in a shorter order: a name that hides nothing, is no rule or repeats a rule,
+  then a rule that is always an error or a rule about the whole file.
+
 ### Fixed
 
 - `jsonvet fmt` piped into a reader that closes early, such as `| head`, no longer fails with
   "cannot write output: broken pipe" and exit code 2. It returns the verdict so far, as `check`
   does.
-
-### Changed
-
-- The `unused-suppression` explanation in `--list-rules`, `--explain` and SARIF now lists the
-  names it reports in a shorter order: a name that hides nothing, is no rule or repeats a rule,
-  then a rule that is always an error or a rule about the whole file.
 
 ## [4.1.1] - 2026-12-01
 

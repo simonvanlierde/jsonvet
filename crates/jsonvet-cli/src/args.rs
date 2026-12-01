@@ -46,10 +46,11 @@ Options:
                                 problem and file, then a summary), or gitlab for GitLab
                                 Code Quality.
       --color WHEN              Color text output: auto (the default), always or never. Auto
-                                colors it on a terminal, unless NO_COLOR is set; FORCE_COLOR
-                                colors it anywhere, and FORCE_COLOR=0 or false nowhere. On a
-                                terminal, each problem also shows the line of the file it is
-                                on; elsewhere it stays one line.
+                                colors it on a terminal, unless NO_COLOR is set, CLICOLOR=0
+                                or TERM=dumb. FORCE_COLOR or CLICOLOR_FORCE colors it
+                                anywhere, FORCE_COLOR=0 or false nowhere. CLICOLOR_FORCE=0
+                                does not force it. On a terminal, each problem also shows
+                                the line of the file it is on; elsewhere it stays one line.
       --schema FILE             Check each file against the JSON Schema in FILE, reported
                                 under the rule schema, instead of the schemas setting
                                 or a file's own local $schema. Nothing is fetched. Limits:
@@ -274,6 +275,8 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
     let (mut color, mut schema) = (None, None);
     let (mut schema_catalog, mut stdin_filename) = (false, None);
     let mut require_schema_files = false;
+    // Kept until every flag is read, so `--format` can come on either side of them.
+    let (mut list_rules, mut explain) = (false, None);
     loop {
         // lexopt reads a non-UTF-8 argument that starts with `-` lossily. No option has such a
         // name, so it is a file, kept as given. An existing file named like `--dialect=json`
@@ -309,9 +312,9 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
             Long("color") => color = parse_color(&value(&mut parser)?)?,
             Long("config") => config = ConfigSource::File(PathBuf::from(value(&mut parser)?)),
             Long("no-config") => config = ConfigSource::None,
-            Long("list-rules") => return Ok(Command::ListRules),
+            Long("list-rules") => list_rules = true,
             Long("explain") => {
-                return crate::rules::explain(&value(&mut parser)?).map(Command::Explain);
+                explain = Some(crate::rules::explain(&value(&mut parser)?).map(Command::Explain));
             }
             Long("schema") => schema = Some(PathBuf::from(value(&mut parser)?)),
             Long("schema-catalog") => schema_catalog = true,
@@ -333,6 +336,17 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
                 files.push(on_disk(file)?);
             }
         }
+    }
+    if list_rules || explain.is_some() {
+        if format != Format::Text {
+            return Err(messages::fill("error.info-format", &[]));
+        }
+        return match explain {
+            // An unknown rule is a usage error even when `--list-rules` wins.
+            Some(Err(error)) => Err(error),
+            Some(command) if !list_rules => command,
+            _ => Ok(Command::ListRules),
+        };
     }
     finish_files(&mut files, stdin_filename.is_some(), fix, unsafe_fixes)?;
     Ok(Command::Check(Box::new(Args {
