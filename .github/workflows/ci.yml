@@ -21,7 +21,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # The Rust that builds the release wheels; keep it equal to RELEASE_RUST in wheels.yml.
-  RELEASE_RUST: "1.99.1"
+  RELEASE_RUST: "1.100.0"
   # The uv every job sets up, as in release.yml and mise.toml. Renovate bumps all three.
   PINNED_UV: "0.13.9"
 
@@ -40,23 +40,23 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
-      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
-          tool: cargo-deny@0.20.2
+          tool: cargo-deny@0.22.0
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo deny check --hide-inclusion-graph advisories bans licenses sources
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
           save-cache: ${{ github.event_name != 'pull_request' }}
       # The repo's Python (the hook placeholder and scripts/) and the workflows, through the ruff
       # and zizmor hooks in .pre-commit-config.yaml, so its revs are the only ruff and zizmor pins.
       # Only these: the other hooks guard commits or repeat the cargo steps above.
-      - run: uvx prek@0.5.7 run ruff-check ruff-format zizmor --all-files --show-diff-on-failure
+      - run: uvx prek@0.5.11 run ruff-check ruff-format zizmor --all-files --show-diff-on-failure
         # The token turns on zizmor's online audits, so a stale pin comment fails here too.
         env:
           GH_TOKEN: ${{ github.token }}
@@ -94,13 +94,13 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: editors/vscode/package.json
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
       - run: pnpm test
-      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: just@1.45.0
       # Builds and packages the .vsix as release.yml does, so a packaging error shows before a tag.
@@ -127,7 +127,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
-      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.148
       # The lint job covers Linux; code behind cfg(unix) or cfg(windows) warns only on its own OS.
@@ -176,11 +176,11 @@ jobs:
         with:
           workspaces: crates/jsonvet-python
           save-if: ${{ github.event_name != 'pull_request' }}
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
           save-cache: ${{ github.event_name != 'pull_request' }}
-      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: just@1.45.0
       # The pytest and maturin pins live in the justfile.
@@ -296,7 +296,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
           save-cache: ${{ github.event_name != 'pull_request' }}
@@ -333,7 +333,7 @@ jobs:
           persist-credentials: false
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
-          maturin-version: v1.15.0
+          maturin-version: v1.16.0
           working-directory: crates/jsonvet-cli
           args: --release --locked --out ../../dist
           manylinux: auto
@@ -344,7 +344,7 @@ jobs:
         with:
           name: wheel-${{ matrix.os }}
           path: dist/
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
           save-cache: ${{ github.event_name != 'pull_request' }}
@@ -357,7 +357,7 @@ jobs:
           uv run scripts/smoke.py dist/*.whl
           printf '{"a": 1}\n' > ok.json
           printf '{"a": 1, "a": 2}\n' > dup.json
-          for tool in pre-commit@4.7.0 prek@0.5.7; do
+          for tool in pre-commit@4.7.0 prek@0.5.11; do
             uvx "$tool" try-repo . jsonvet --files ok.json
             if uvx "$tool" try-repo . jsonvet --files dup.json; then
               echo "$tool: the hook passed a duplicate key"
@@ -471,11 +471,11 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
-          maturin-version: v1.15.0
+          maturin-version: v1.16.0
           working-directory: crates/jsonvet-cli
           command: sdist
           args: --out ../../dist
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
           save-cache: ${{ github.event_name != 'pull_request' }}

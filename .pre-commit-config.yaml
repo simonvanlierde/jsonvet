@@ -21,12 +21,12 @@ repos:
 
     # The released hook on our own JSON; the top-level exclude skips corpora that fail on purpose.
     - repo: https://github.com/simonvanlierde/jsonvet
-      rev: 022d320d5b971eccb28cfa6ce205152cbb382e53 # frozen: v3.2.0
+      rev: b56355ba1b7dd807944177a126592f8cb2cd3255 # frozen: v3.5.1
       hooks:
           - id: jsonvet
 
     - repo: https://github.com/astral-sh/ruff-pre-commit
-      rev: v0.17.2
+      rev: v0.17.6
       hooks:
           - id: ruff-check
           - id: ruff-format
@@ -35,7 +35,7 @@ repos:
     # (ref-version-mismatch among them) when GH_TOKEN is set. CI passes it the workflow token, so
     # a local run and CI agree.
     - repo: https://github.com/zizmorcore/zizmor-pre-commit
-      rev: v1.31.1
+      rev: v1.33.1
       hooks:
           - id: zizmor
 
@@ -78,6 +78,6 @@ repos:
             stages: [pre-push]
     # The citation files and package manifests must agree (CITATION.cff is the source).
     - repo: https://github.com/simonvanlierde/citesync
-      rev: a3c5a9794449e78a33583e456af41bb24ebd240e # frozen: v0.1.0
+      rev: ba91852652f14682078fc0d93d7123ad5131d289 # frozen: v0.6.0
       hooks:
           - id: citesync

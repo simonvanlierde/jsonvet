@@ -97,16 +97,16 @@
     "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/*.test.ts src/*.test.mjs"
   },
   "dependencies": {
-    "vscode-languageclient": "11.0.0"
+    "vscode-languageclient": "11.0.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.4",
+    "@biomejs/biome": "2.6.9",
     "@types/node": "20.19.43",
     "@types/vscode": "1.91.0",
-    "@vscode/vsce": "4.1.0",
+    "@vscode/vsce": "4.1.1",
     "esbuild": "0.28.2",
     "ovsx": "1.4.0",
     "typescript": "7.0.2"
   },
-  "packageManager": "pnpm@12.17.0"
+  "packageManager": "pnpm@12.24.0"
 }

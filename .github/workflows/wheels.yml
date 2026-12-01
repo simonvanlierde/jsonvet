@@ -17,7 +17,7 @@ permissions:
 env:
   # The Rust that builds the published wheels, pinned so a rebuild of a tag gives the same
   # compiler. Renovate bumps it; CI's hook job builds with the same one.
-  RELEASE_RUST: "1.99.1"
+  RELEASE_RUST: "1.100.0"
 
 jobs:
   wheels:
@@ -57,7 +57,7 @@ jobs:
       # which maturin runs as its cargo. Not on Windows: maturin cannot run a shell script as cargo.
       # The pinned release is a static x86-64 Linux binary, which also runs in the build containers.
       - if: runner.os != 'Windows'
-        uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-auditable@0.7.7
       - if: runner.os != 'Windows'
@@ -69,7 +69,7 @@ jobs:
       # attacker-controlled bytes into a wheel this workflow publishes.
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
-          maturin-version: v1.15.0
+          maturin-version: v1.16.0
           working-directory: crates/jsonvet-cli
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux || 'auto' }}
