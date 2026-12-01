@@ -1,5 +1,6 @@
 // Drives the built site in Chrome through the playground's stateful flows: the saved draft and
-// Restore, the drop paths and the layout at phone width. Run from the repository root, after
+// Restore, the drop paths, typing that overtakes a pending load, the jump to a problem and the
+// layout at phone width. Run from the repository root, after
 // scripts/docs-site wrote site/ and with its packages installed. CHROME names another Chrome binary than /usr/bin/google-chrome.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -25,10 +26,12 @@ async function open(width = 1280) {
   return page;
 }
 
-// Dispatches a drop of one file on the text; its arrayBuffer() takes `delay` ms.
+// Dispatches a drop of one file on the text; its arrayBuffer() takes `delay` ms. A number for
+// `bytes` makes that many zero bytes in the page.
 const drop = (page, bytes, delay = 0) =>
   page.evaluate(
     ([bytes, delay]) => {
+      bytes = typeof bytes === "number" ? new Uint8Array(bytes) : bytes;
       const file = new File([new Uint8Array(bytes)], "dropped.json");
       file.arrayBuffer = () =>
         new Promise((done) =>
@@ -43,8 +46,26 @@ const drop = (page, bytes, delay = 0) =>
       Object.defineProperty(data, "files", { value: [file] });
       document.getElementById("input").dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
     },
-    [[...bytes], delay],
+    [typeof bytes === "number" ? bytes : [...bytes], delay],
   );
+
+// Types into the text from inside the page, so it lands in the same task as `setup`.
+const typeDuring = (page, setup) =>
+  page.evaluate((setup) => {
+    const input = document.getElementById("input");
+    const type = () => {
+      input.value += " typed";
+      input.dispatchEvent(new Event("input"));
+    };
+    if (setup === "big") {
+      document.getElementById("try").click();
+      type();
+    } else {
+      // Added after main.mjs's listener, so this runs while its decode of the link is pending.
+      addEventListener("hashchange", type, { once: true });
+      location.hash = setup;
+    }
+  }, setup);
 
 const tests = {
   async "Restore brings back the text and the caret"(page) {
@@ -81,6 +102,48 @@ const tests = {
     await page.evaluate(() => new Promise(requestAnimationFrame));
     const value = await page.inputValue("#input");
     assert.ok(value.includes("typed") && !value.includes('"dropped"'), value);
+  },
+
+  async "a drop over 10 MB is refused without reading it"(page) {
+    const before = await page.inputValue("#input");
+    await drop(page, (10 << 20) + 1);
+    await page.waitForSelector("#drop-error:not([hidden])");
+    assert.match(await page.textContent("#drop-error"), /over 10 MB/);
+    assert.equal(await page.inputValue("#input"), before);
+    assert.ok(!(await page.evaluate(() => window.dropRead)));
+  },
+
+  async "typing while hosts.json builds keeps the typed text"(page) {
+    await typeDuring(page, "big");
+    await page.waitForFunction(() => document.getElementById("try").textContent.startsWith("hosts.json ("));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.match(await page.inputValue("#input"), / typed$/);
+    assert.notEqual(await page.textContent("#name"), "hosts.json");
+  },
+
+  async "typing while a shared link opens keeps the typed text"(page) {
+    await page.fill("#input", '{"shared": true}');
+    await page.waitForFunction(() => location.hash.length > 1);
+    const link = await page.evaluate(() => location.hash);
+    await page.fill("#input", '{"mine": true}');
+    await page.waitForFunction((link) => location.hash.length > 1 && location.hash !== link, link);
+    await typeDuring(page, link);
+    // The link decodes in well under a second; without the guard it would replace the text by then.
+    await page.waitForTimeout(1000);
+    assert.equal(await page.inputValue("#input"), '{"mine": true} typed');
+  },
+
+  async "a problem far along a long line scrolls into view"(page) {
+    // Text on all four sides of the problem, so the browser's own scroll to the caret is not enough.
+    const text = `${"\n".repeat(200)}[${"1, ".repeat(2000)}1 2, ${"1, ".repeat(2000)}1]${"\n".repeat(200)}`;
+    await page.fill("#input", text);
+    await page.locator(".note button").evaluate((button) => button.click());
+    const box = await page.locator("#input").evaluate((el) => ({
+      caret: el.selectionStart, left: el.scrollLeft, top: el.scrollTop, maxLeft: el.scrollWidth - el.clientWidth, maxTop: el.scrollHeight - el.clientHeight,
+    }));
+    assert.equal(box.caret, text.lastIndexOf(" 2"));
+    // goTo centres the caret, so neither axis sits at an end.
+    assert.ok(box.left > 0 && box.left < box.maxLeft && box.top > 0 && box.top < box.maxTop, JSON.stringify(box));
   },
 
   async "nothing overflows sideways at 320 px"() {
