@@ -1,11 +1,13 @@
 name: coverage
 
 # Unlike ci.yml, this also runs on pushes to main: Codecov compares a pull request with the
-# coverage of its base commit on main, so main needs an upload of its own.
+# coverage of its base commit on main, so main needs an upload of its own. A pull request that
+# changes none of the paths below has no coverage to report; no Codecov check is required.
 on:
   push:
     branches: [main]
   pull_request:
+    paths: ["crates/**", "tests/**", "Cargo.toml", "Cargo.lock", ".cargo/**", "codecov.yml", ".github/workflows/coverage.yml"]
   workflow_dispatch:
 
 permissions:

@@ -26,6 +26,33 @@ env:
   PINNED_UV: "0.13.9"
 
 jobs:
+  # Whether a pull request changes code: any file outside the docs, the editors, the playground,
+  # the conformance matrix and the project's prose. The tests read README.md, docs/usage.md,
+  # docs/format.md and docs/json-output.schema.json, so those count as code. A pull request
+  # without code runs only `lint` and `vscode`. The gated jobs run unless `code` is 'false', so a
+  # scheduled or manual run (which skips this job) and a failed run of this job run everything.
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the merge commit and the base branch
+      - id: diff
+        run: |
+          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/files"
+          cat "$RUNNER_TEMP/files"
+          if grep -Eqx 'README\.md|docs/(usage|format)\.md|docs/json-output\.schema\.json' "$RUNNER_TEMP/files" ||
+            grep -Evqx '(docs|editors|playground|conformance|scripts/docs-site|\.github/ISSUE_TEMPLATE)/.*|[A-Z_]+\.md|\.github/pull_request_template\.md|CITATION\.cff|codemeta\.json|citesync\.toml|wrangler\.preview\.jsonc' "$RUNNER_TEMP/files"; then
+            echo code=true >> "$GITHUB_OUTPUT"
+          else
+            echo code=false >> "$GITHUB_OUTPUT"
+          fi
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -110,6 +137,8 @@ jobs:
       - run: pnpm --dir ../../scripts/docs-site test
 
   test:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -148,6 +177,8 @@ jobs:
   # The oldest Rust the crates support, from rust-version in Cargo.toml. Builds the library and
   # binaries only: test-only dependencies may need a newer compiler.
   msrv:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -164,6 +195,8 @@ jobs:
 
   # The Python bindings, which the jobs above do not build: crates/jsonvet-python/tests.
   python:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -190,6 +223,8 @@ jobs:
   # The Action's attestation check (scripts/action.sh `verify_wheel`) on a real attested wheel:
   # test-action.sh runs it against a stand-in gh only. The 4.0.0 wheel, pinned by its hash.
   attestation:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -214,6 +249,8 @@ jobs:
   # crates/jsonvet-cli/tests/scaling.rs. The diff_json5 fuzz target builds on stable without
   # cargo-fuzz, which is enough to time json5 in it.
   scaling:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -239,6 +276,8 @@ jobs:
   # When the base has no benchmarks, or needs another gungraun-runner, its step fails without
   # failing the job, and the second run saves its counts with nothing to compare and a warning.
   bench:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -284,6 +323,8 @@ jobs:
 
   # jsonvet against check-json5 1.4.1, file by file; see docs/design.md.
   differential:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -315,6 +356,8 @@ jobs:
   # wheel. Until that version is on PyPI, the wheel built here stands in for it, through pip's and
   # uv's find-links settings.
   hook:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     # The OS alone, without the container image: the ruleset requires `hook (ubuntu-latest)`.
     name: hook (${{ matrix.os }})
     strategy:
@@ -458,6 +501,8 @@ jobs:
 
   # Check the source distribution and the packaged Rust crates before they ship.
   packaging:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -501,3 +546,22 @@ jobs:
       # Both crates, with jsonvet-cli built against the packaged jsonvet even when its `=x.y.z`
       # version is not on crates.io yet. The release job skips this with --no-verify.
       - run: cargo publish --dry-run --locked --workspace
+
+  # The check the ruleset requires for this workflow's jobs. A matrix job skipped by its `if`
+  # reports no check under its legs' names, so the ruleset cannot require those directly. A job
+  # skipped because `changes` found no code passes here; one that failed or was cancelled fails
+  # this one. `always()` and not `!cancelled()`, so a cancelled run fails here instead of leaving a
+  # skipped check, which the ruleset counts as passed.
+  ci-ok:
+    needs: [lint, vscode, test, msrv, python, attestation, scaling, bench, differential, hook, action, packaging]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail when a job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          exit 1

@@ -51,11 +51,16 @@ where CI fails.
 - `hook`, `action` and `packaging`, which build the wheels and run the hook and the Action as
   users do.
 
+A pull request that changes only docs, the editors, the playground, the conformance matrix or the
+project's prose runs `lint` and `vscode` alone; the `changes` job in `ci.yml` says which files
+count as code. The `ci-ok` job passes when every other job passed or was skipped.
+
 Other workflows:
 
-- On every pull request: `semver.yml` (`cargo semver-checks`), `fuzz.yml` (30 seconds a target)
-  and `coverage.yml` (Codecov).
+- On every pull request: `semver.yml` (`cargo semver-checks`) and `fuzz.yml` (30 seconds a
+  target).
 - On a pull request that touches certain paths:
+  - `coverage.yml` (Codecov) when the crates, their tests or the Cargo files change.
   - `codspeed.yml` runs the benchmarks when the crates, Cargo files or SchemaStore fixtures change.
   - `wheels-check.yml` builds the release wheels without an upload when `Cargo.lock`, a
     `Cargo.toml`, `.cargo/config.toml`, the maturin config or the wheel matrix in `wheels.yml`
