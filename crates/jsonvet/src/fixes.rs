@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::parse::{self, Eol, Member, Scan};
 use crate::{Config, Problem, Rule};
@@ -24,18 +25,19 @@ pub struct Fix {
     pub edits: Vec<(Range<usize>, &'static str)>,
 }
 
-/// The problems a fix removes: one offset takes no allocation, which `--fix` on a file of
-/// trailing commas counts.
+/// The problems a fix targets: one offset takes no allocation, which `--fix` on a file of
+/// trailing commas counts. Every fix of one duplicate key shares its list of later copies, so m
+/// copies take O(m) memory, not O(m^2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Problems {
     One(usize),
-    Many(Box<[usize]>),
+    Many(Arc<[usize]>),
 }
 
 impl Fix {
-    /// The offsets of the problems [`check`](crate::check) reports that this fix removes: the
-    /// problem's own, the closing bracket for a trailing comma, and every later copy for a
-    /// duplicate key.
+    /// The offsets of the problems this fix targets: the problem's own, the closing bracket for a
+    /// trailing comma, and every later copy for a duplicate key. Some can lie past where
+    /// [`check`](crate::check) stops, and problems inside a member the fix drops are not listed.
     #[must_use]
     pub fn problems(&self) -> &[usize] {
         match &self.problems {
@@ -343,14 +345,14 @@ fn duplicate_groups(text: &str, problems: &[Problem], scan: &Scan) -> Vec<Group>
         if edits.iter().flat_map(|(_, spans)| spans).any(suppressed) {
             continue;
         }
+        // Dropping the copies fixes every later copy's problem, so each note finds them all.
+        let later: Arc<[usize]> = later.into();
         for (start, [member, comma]) in edits {
             let edits = vec![Edit::delete(member), Edit::delete(comma)];
-            // Dropping the copies fixes every later copy's problem, so each note finds them all.
-            let problems = Problems::Many(later.as_slice().into());
             groups.push(Group::new(
                 Rule::DuplicateKey,
                 start,
-                problems,
+                Problems::Many(Arc::clone(&later)),
                 false,
                 edits,
             ));

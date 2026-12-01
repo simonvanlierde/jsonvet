@@ -5,8 +5,8 @@ import { snippets } from "./snippets.mjs";
 
 test("a correction finds the fixes that name its index, whatever its rule or message", () => {
   const fixes = [
-    { rule: "duplicate-key", index: 1, safe: false, problems: [7, 13] },
-    { rule: "duplicate-key", index: 7, safe: false, problems: [7, 13] },
+    { rule: "duplicate-key", index: 1, safe: false, key: 7, problems: [7, 13] },
+    { rule: "duplicate-key", index: 7, safe: false, key: 7, problems: [] },
     { rule: "syntax", index: 30, safe: true, problems: [31] },
   ];
   const p = (rule, index, message) => ({ rule, index, message, related: [] });
@@ -17,6 +17,19 @@ test("a correction finds the fixes that name its index, whatever its rule or mes
   // A problem at a fix's own index is not that fix's problem unless the core says so.
   assert.deepEqual(fixesFor(p("syntax", 30), fixes), []);
   assert.deepEqual(fixesFor(p("syntax", 99), fixes), []);
+});
+
+test("a note on any copy of a key finds every fix of that key, and only that key", () => {
+  // fix('{"a":1,"a":2,"a":3,"b":1,"b":2}', "json", true): only a key's first fix lists its copies.
+  const fixes = [
+    { rule: "duplicate-key", index: 1, safe: false, key: 7, problems: [7, 13] },
+    { rule: "duplicate-key", index: 7, safe: false, key: 7, problems: [] },
+    { rule: "duplicate-key", index: 19, safe: false, key: 25, problems: [25] },
+  ];
+  const p = (index) => ({ rule: "duplicate-key", index, message: "", related: [] });
+  assert.deepEqual(fixesFor(p(13), fixes), [fixes[0], fixes[1]]);
+  assert.deepEqual(fixesFor(p(7), fixes), [fixes[0], fixes[1]]);
+  assert.deepEqual(fixesFor(p(25), fixes), [fixes[2]]);
 });
 
 test("a summary counts the fixes by kind", () => {

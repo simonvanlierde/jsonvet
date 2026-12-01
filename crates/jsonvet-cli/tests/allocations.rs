@@ -199,3 +199,40 @@ fn fix_allocates_two_blocks_a_comma() {
         full.total_bytes
     );
 }
+
+/// What `--fix --unsafe-fixes` allocates on one object holding `count` copies of one key.
+fn duplicate_stats(name: &str, count: usize) -> dhat::HeapStats {
+    let dir = folder(name);
+    let text = rows(count, "{\n", ",\n", "\n}\n", |text, i| {
+        write!(text, "\"k\": {i}").expect("write to a string");
+    });
+    let file = dir.join("keys.json");
+    fs::write(&file, text).expect("write the file");
+    let (stats, code, out) = heap(vec![
+        OsString::from("--no-config"),
+        OsString::from("--fix"),
+        OsString::from("--unsafe-fixes"),
+        file.clone().into_os_string(),
+    ]);
+    assert_eq!(code, Ok(0), "{out}");
+    let last = count - 1;
+    assert_eq!(
+        fs::read_to_string(&file).expect("read"),
+        format!("{{\n\"k\": {last}\n}}\n")
+    );
+    stats
+}
+
+/// Every fix of one key names all its later copies, so the fixes share one list of them. Shared,
+/// 10 times the copies take 13 times the bytes (vectors grow by doubling); a list for each fix
+/// took 78 times.
+#[test]
+fn unsafe_fixes_of_one_key_grow_linearly() {
+    let _counting = counting();
+    let small = duplicate_stats("keys", 500).total_bytes;
+    let large = duplicate_stats("keys-10", 5_000).total_bytes;
+    assert!(
+        large < 20 * small,
+        "10 times the copies allocated {large} bytes, against {small}"
+    );
+}

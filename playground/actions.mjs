@@ -2,8 +2,14 @@
 // correction names, and the sentence that says what an action did.
 
 // The fixes (from fix()) that remove a problem. The core names, for each fix, the `index` of
-// every problem `check` reports that it removes, so no rule or message text is matched here.
-export const fixesFor = (problem, fixes) => fixes.filter((f) => f.problems.includes(problem.index));
+// every problem it targets, so no rule or message text is matched here. The fixes of one
+// duplicate key share a `key` and only the first lists the copies, so a match takes in every
+// fix with its key.
+export function fixesFor(problem, fixes) {
+  const own = fixes.filter((f) => f.problems.includes(problem.index));
+  const keys = new Set(own.map((f) => f.key).filter((k) => k !== undefined));
+  return keys.size ? fixes.filter((f) => own.includes(f) || keys.has(f.key)) : own;
+}
 
 const KINDS = {
   "byte-order-mark": ["byte order mark", "byte order marks"],
