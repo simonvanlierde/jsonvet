@@ -125,7 +125,7 @@ severities, JSONPaths and exit codes are never translated.
 - A duplicate key gets its JSONPath and the position of the first copy: `$` is the root,
   `$.tags[1]` an array element, `$[""]` the empty key.
 - A code frame ends with `= help: <url>`, the link to the rule's section on this page, as SARIF's
-  `helpUri` and JSON's `url` do. Lines carry no link.
+  `helpUri` and JSON's `url` do. Lines have no link.
 - A file jsonvet cannot read gets a line with no position and no rule, such as
   `gone.json: error: no such file`. It always fails the run.
 - A syntax error about two places names the second: `(started at 1:10)` for an unterminated
@@ -308,10 +308,10 @@ What counts as a line ending:
 
 In `jsonc`, `jwcc` and `json5`, a comment `jsonvet-ignore RULE` turns RULE off for the next line
 that starts with a token. Name more rules with commas, and give a reason after `--`. This rule
-reports a name in such a comment that hides nothing, is no rule, is a rule that is always an
-error (`syntax`, `unreadable` or `schema`), is a rule about the whole file
-(`byte-order-mark`, `mixed-line-endings` or `missing-final-newline`), or repeats a rule that an
-earlier name already gives for the same line. A name whose rule is off
+reports a name in such a comment that hides nothing, is no rule, or repeats a rule that an
+earlier name already gives for the same line. It also reports a name for a rule that is always an
+error (`syntax`, `unreadable` or `schema`) and a name for a rule about the whole file
+(`byte-order-mark`, `mixed-line-endings` or `missing-final-newline`). A name whose rule is off
 for the file is not reported. A suppression that names `unused-suppression` hides nothing, so it
 is reported too. A warning in `jsonc`, `jwcc` and `json5`, off otherwise.
 
@@ -464,7 +464,7 @@ runtimes:
     - python@3.14.4
 lint:
   enabled:
-    - jsonvet@3.5.1
+    - jsonvet@4.1.1
   definitions:
     - name: jsonvet
       runtime: python
@@ -496,7 +496,7 @@ jsonvet --format sarif -- package.json 'settings copy.json' > jsonvet.sarif
   (`endColumn`, and `endLine` when needed) just past the problem's text. A problem between two
   characters, such as a missing `,`, has no end, and nor has a schema error. A file jsonvet cannot
   read is a result under the rule `unreadable`.
-- Each rule carries its help text and a link to its section above.
+- Each rule includes its help text and a link to its section above.
 - Runtime notices, such as a stale catalog cache, appear in tool notifications. With `--fix -`,
   notices stay inside the report on stderr.
 - GitHub keeps only 5,000 results of a run with more than 25,000. So jsonvet writes the first
@@ -711,7 +711,7 @@ after validation. Delete this directory to clear the cache.
 
 ## JSON Schema limits
 
-These hold for every schema: from `--schema`, a config file, a file's `$schema` or the catalog. Why each one
+These limits apply to every schema: from `--schema`, a config file, a file's `$schema` or the catalog. Why each one
 exists is in [design.md](design.md#--schema).
 
 - **Which schema.** `--schema` applies to every file. Without it, a file takes the schema of the
@@ -726,8 +726,8 @@ exists is in [design.md](design.md#--schema).
   that is missing or cannot be used is a usage error (exit 2).
 - **Inside the project.** A schema named by a `$schema`, or by a config file the search finds, must
   be inside the checked file's own project: the folder where the [config
-  search](#configuration-file) stops. A path that is absolute, has a drive or network prefix such as
-  `C:\x` or `\\host\share`, climbs out with `..`, or leads out through a symlink is refused, on
+  search](#configuration-file) stops. jsonvet refuses any path that is absolute, has a drive or network prefix such as
+  `C:\x` or `\\host\share`, climbs out with `..`, or leads out through a symlink. This holds on
   every OS and whether or not the file exists. Here `\` separates folders on every OS, so
   `sub\..\..\x.json` is refused on Linux and macOS too. For a `$schema`, that is a schema error at its value.
   For a config file entry, it is a usage error at the entry.

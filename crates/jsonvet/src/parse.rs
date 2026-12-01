@@ -79,7 +79,7 @@ pub(crate) struct Scan {
     /// The offset of the last `,` read.
     last_comma: usize,
     /// Where the current member's key starts, for each open object: kept here so the check
-    /// path carries none of it.
+    /// path holds none of it.
     starts: Vec<usize>,
     /// Each line ending that is not the file's target one, as its offset and length. Filled only
     /// once the file is known to mix endings.
@@ -1757,7 +1757,7 @@ fn ends_trivia(b: u8) -> bool {
     b > b' ' && b != b'/' && b < 0x80
 }
 
-/// Byte classes for [`string_stops`]: the bits a byte carries in [`STRING_CLASS`].
+/// Byte classes for [`string_stops`]: the bits a byte has in [`STRING_CLASS`].
 const DOUBLE_QUOTE: u8 = 1;
 const SINGLE_QUOTE: u8 = 2;
 const BACKSLASH: u8 = 4;
