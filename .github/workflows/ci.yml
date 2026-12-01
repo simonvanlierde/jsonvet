@@ -54,9 +54,10 @@ jobs:
           version: ${{ env.PINNED_UV }}
           save-cache: ${{ github.event_name != 'pull_request' }}
       # The repo's Python (the hook placeholder and scripts/) and the workflows, through the ruff
-      # and zizmor hooks in .pre-commit-config.yaml, so its revs are the only ruff and zizmor pins.
+      # and zizmor hooks in .pre-commit-config.yaml, so its revs are the only ruff and zizmor pins,
+      # and citesync, so the citation files cannot drift in a commit made without the hooks.
       # Only these: the other hooks guard commits or repeat the cargo steps above.
-      - run: uvx prek@0.5.11 run ruff-check ruff-format zizmor --all-files --show-diff-on-failure
+      - run: uvx prek@0.5.11 run ruff-check ruff-format zizmor citesync --all-files --show-diff-on-failure
         # The token turns on zizmor's online audits, so a stale pin comment fails here too.
         env:
           GH_TOKEN: ${{ github.token }}

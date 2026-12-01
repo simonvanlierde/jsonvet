@@ -21,7 +21,7 @@ lint:
     cargo clippy --workspace --all-targets --locked -- -D warnings
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
     cargo deny check --hide-inclusion-graph advisories bans licenses sources
-    prek run ruff-check ruff-format zizmor --all-files --show-diff-on-failure
+    prek run ruff-check ruff-format zizmor citesync --all-files --show-diff-on-failure
     uv run scripts/check-versions.py
     cargo metadata --locked --manifest-path crates/jsonvet-python/Cargo.toml --format-version 1 > /dev/null
     cargo check --locked --manifest-path crates/jsonvet-python/Cargo.toml

@@ -39,9 +39,9 @@ where CI fails.
 `just check` leaves out these jobs in `ci.yml`:
 
 - `test` on the other two OSes, with clippy there too, since code behind `cfg(unix)` or
-  `cfg(windows)` warns only on its own OS. On macOS it also runs `scripts/test-action.sh`, the
-  Action script's tests, under bash 3.2. Run `bash scripts/test-action.sh` yourself when you change
-  `scripts/action.sh`.
+  `cfg(windows)` warns only on its own OS.
+- `scripts/test-action.sh`, the Action script's tests, which `test` runs on Linux and on macOS
+  under bash 3.2. Run `bash scripts/test-action.sh` yourself when you change `scripts/action.sh`.
 - `msrv`, `python`, `scaling`, `bench` and `differential`: `just msrv`, `just python`,
   `just scaling`, `just counts` and `just differential`.
 - `vscode`, the extension in `editors/vscode`: `cd editors/vscode && pnpm install --frozen-lockfile
