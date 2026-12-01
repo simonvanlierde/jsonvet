@@ -37,8 +37,6 @@ env:
 jobs:
   wheels:
     uses: $/.github/workflows/wheels.yml
-    with:
-      upload: true # for the smoke jobs; the artifacts are never published from a pull request
 
   smoke:
     needs: wheels

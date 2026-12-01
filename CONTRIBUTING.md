@@ -58,8 +58,8 @@ Other workflows:
   SchemaStore fixtures change), and `wheels-check.yml` (the release wheels, built without an
   upload, only when `Cargo.lock`, a `Cargo.toml`, `.cargo/config.toml`, the maturin config or the
   wheel matrix in `wheels.yml` changes).
-- Every week: `fuzz.yml` and `mutants.yml` in full. Every Monday: `advisories.yml`, so a new
-  RustSec advisory against `Cargo.lock` fails a run without waiting for a pull request.
+- Every week: `fuzz.yml` and `mutants.yml` in full. Every Monday: `ci.yml`, whose `cargo deny`
+  fails on a new RustSec advisory against `Cargo.lock` without waiting for a pull request.
 - `pages.yml` builds and tests the playground on a pull request that touches it or `docs/`, and
   deploys it from main. It builds `docs/*.md` into the site's `docs/` pages with Starlight in
   `scripts/docs-site` (`pnpm test` there checks every link, every anchor and every inline script's

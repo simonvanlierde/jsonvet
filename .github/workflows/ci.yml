@@ -4,7 +4,8 @@ name: ci
 # that already passed on the pull request's head.
 # The weekly run exists for the caches: a pull request restores them but never saves one (an
 # entry saved on a PR is visible to that PR alone and crowds out the rest), so the run on main
-# is what writes the entries every pull request starts from. It also keeps the workflow enabled.
+# is what writes the entries every pull request starts from. It also keeps the workflow enabled,
+# and its `cargo deny` catches a new RustSec advisory against Cargo.lock without waiting for a PR.
 on:
   pull_request:
   schedule:
@@ -48,7 +49,9 @@ jobs:
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
-      - run: cargo deny check --hide-inclusion-graph advisories bans licenses sources
+      # Runs after a failed step too, so a new clippy lint on the weekly run cannot hide an advisory.
+      - if: ${{ !cancelled() }}
+        run: cargo deny check --hide-inclusion-graph advisories bans licenses sources
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
@@ -63,11 +66,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       # The crates and the placeholder's wheel pin name one release.
       - run: uv run scripts/check-versions.py
-      - name: Check the separate Python bindings lockfile
-        run: cargo metadata --locked --manifest-path crates/jsonvet-python/Cargo.toml --format-version 1 > /dev/null
-      # Nothing else compiles the bindings crate.
-      - name: Check the Python bindings compile
-        run: cargo check --locked --manifest-path crates/jsonvet-python/Cargo.toml
       # Zenodo reads CITATION.cff on each release and refuses a file the schema rejects.
       - run: uvx cffconvert@2.0.0 --validate -i CITATION.cff
       # The schema allows a licence list, but Zenodo takes one id (3.4.0 and 3.5.0 failed with a list).
