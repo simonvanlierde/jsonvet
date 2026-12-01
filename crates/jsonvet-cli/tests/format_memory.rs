@@ -10,8 +10,11 @@
 use std::ffi::OsString;
 use std::fmt::Write;
 use std::fs;
-use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::path::{Path, PathBuf};
+
+mod common;
+
+use common::{counting, rows_to_bytes};
 
 use jsonvet_cli::Terminal;
 use peak_alloc::PeakAlloc;
@@ -28,31 +31,15 @@ const FILE_BYTES: usize = 8 << 20;
 /// owned strings and boxed nodes took 30 bytes per byte in all.
 const MAX_BYTES_PER_BYTE: usize = 8;
 
-static COUNTING: Mutex<()> = Mutex::new(());
-
-fn counting() -> MutexGuard<'static, ()> {
-    COUNTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 /// Rows as the CodSpeed cases write them, small records of numbers, strings and arrays, with a
 /// comment before every tenth, to at least `bytes` bytes.
 fn rows(bytes: usize) -> String {
-    let mut text = String::from("[\n");
-    let mut i = 0;
-    while text.len() < bytes {
-        if i > 0 {
-            text.push_str(",\n");
-        }
+    rows_to_bytes(bytes, "[\n", ",\n", "\n]\n", |text, i| {
         if i % 10 == 9 {
             text.push_str("// row\n");
         }
         write!(text, "{{\"x\":{i},\"y\":[{i},\"s\"],\"t\":\"text\"}}").expect("write to a string");
-        i += 1;
-    }
-    text.push_str("\n]\n");
-    text
+    })
 }
 
 /// The peak heap of one `jsonvet fmt` run on `file`, beyond what was in use before it, with its
@@ -86,11 +73,8 @@ fn run(dir: &Path, file: &Path, size: usize) -> (usize, Result<u8, String>, Stri
     (peak, code, String::from_utf8_lossy(&out).into_owned())
 }
 
-fn folder(name: &str) -> std::path::PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("format-memory-{name}"));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join(".git")).expect("create the directory");
-    dir
+fn folder(name: &str) -> PathBuf {
+    common::folder("format-memory", name)
 }
 
 #[test]

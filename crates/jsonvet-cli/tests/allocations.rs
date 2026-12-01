@@ -10,8 +10,11 @@
 use std::ffi::OsString;
 use std::fmt::Write;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::path::PathBuf;
+
+mod common;
+
+use common::{counting, rows};
 
 use jsonvet_cli::Terminal;
 
@@ -22,42 +25,9 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 /// The number of rows in each generated file.
 const ROWS: usize = 100_000;
 
-/// Held by each test while dhat runs: only one profiler may run at a time, and another test's
-/// allocations would add to the count.
-static COUNTING: Mutex<()> = Mutex::new(());
-
-fn counting() -> MutexGuard<'static, ()> {
-    COUNTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// A fresh folder for the test `name`, marked as a repository so the project ends there.
+/// A fresh folder for the test `name`.
 fn folder(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("allocations-{name}"));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join(".git")).expect("create the directory");
-    dir
-}
-
-/// `count` small records of numbers, strings and arrays, each written by `row` from its index,
-/// after `open` and joined by `between`, then `close`.
-fn rows(
-    count: usize,
-    open: &str,
-    between: &str,
-    close: &str,
-    row: impl Fn(&mut String, usize),
-) -> String {
-    let mut text = String::from(open);
-    for i in 0..count {
-        if i > 0 {
-            text.push_str(between);
-        }
-        row(&mut text, i);
-    }
-    text.push_str(close);
-    text
+    common::folder("allocations", name)
 }
 
 /// What one run with `args` allocates, with its exit code and output. The run has a 64 MB stack,

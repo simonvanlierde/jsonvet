@@ -34,6 +34,14 @@ expect_used = "warn"
 # Pedantic's noisiest: it wants #[must_use] on nearly every function.
 must_use_candidate = "allow"
 
+# Line tables keep backtrace line numbers; dependencies get no debug info. Smaller objects link
+# and cache faster. The bench and profiling profiles set their own debug info.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "fat"
 codegen-units = 1
