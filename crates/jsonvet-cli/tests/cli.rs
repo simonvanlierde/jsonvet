@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod common;
+
 /// A fresh directory for one test, inside the target directory so it is never in a repo the
 /// config search could reach.
 fn workdir(files: &[(&str, &str)]) -> PathBuf {
@@ -105,19 +107,7 @@ fn runtime_notes_follow_report_destination_and_format() {
 /// sets it again.
 fn command(bin: &str) -> Command {
     let mut command = Command::new(bin);
-    for var in [
-        "NO_COLOR",
-        "FORCE_COLOR",
-        "CLICOLOR",
-        "CLICOLOR_FORCE",
-        "TERM",
-        "GITHUB_ACTIONS",
-        "LC_ALL",
-        "LC_MESSAGES",
-        "LANG",
-    ] {
-        command.env_remove(var);
-    }
+    common::clean_env(&mut command);
     command
 }
 
