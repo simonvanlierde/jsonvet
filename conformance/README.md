@@ -16,7 +16,7 @@ uv run conformance/report.py   # writes docs/conformance.md and .json
 ```
 
 The first run pulls four images and builds the drivers into `conformance/.work/` (ignored by git).
-With the images present, a full run takes about 20 seconds, the builds included. `--work DIR` puts
+With the images present, a full run takes about 2 minutes, the builds included. `--work DIR` puts
 the build cache elsewhere, and `--only PARSER ...` reruns some parsers and keeps the other results.
 
 Go makes its module cache in `conformance/.work/go` read-only, and a worktree holds the

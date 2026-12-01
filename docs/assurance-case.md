@@ -12,7 +12,7 @@ The requirements, from SECURITY.md:
 3. A schema path a project picks must not read or show a file outside the project.
 4. The GitHub Action must not read or write outside the files it was given.
 
-The two open cases in SECURITY.md's "Known limits" are exceptions to the first requirement, and
+The open cases in SECURITY.md's "Known limits" are exceptions to the first requirement, and
 this page does not claim them.
 
 ## Threat model
