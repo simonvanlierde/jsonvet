@@ -40,8 +40,8 @@ repos:
   container go.
 - A block comment over several lines moves its later lines by as many columns as the comment
   itself moved. A line follows only if it has no indent or its indent starts with the formatter's
-  indent character (a space, or a tab with `indent = "tab"`), and the move is a whole number of them; a line
-  that cannot follow, a blank line, and a move that is not a whole number of tabs leave the
+  indent character (a space, or a tab with `indent = "tab"`), and the move is a whole number of them.
+  A line that cannot follow, a blank line, and a move that is not a whole number of tabs leave the
   lines as written. Line comments and one-line block comments are not touched.
 - Strings and numbers keep their spelling, apart from line endings. No escape is added or removed.
 - The file ends with exactly one newline. Line endings follow the first line ending in the file:
@@ -175,7 +175,7 @@ It is off by default, so existing files keep their layout.
 `jsonvet fmt` takes `--check`, `--dialect`, `--config`, `--no-config` and
 `--stdin-filename`. `--no-config` skips the project and personal jsonvet settings. The formatter
 still reads `.editorconfig`. The options for checking (`--format`, `--color`,
-`--schema`, `--max-warnings`, `--error`, `--warn`, `--ignore`, `--fix` and `--unsafe-fixes`) are a
+`--schema`, `--schema-catalog`, `--require-schema-files`, `--max-warnings`, `--error`, `--warn`, `--ignore`, `--fix` and `--unsafe-fixes`) are a
 usage error under `fmt`.
 With no files, `jsonvet fmt` does nothing, as a bare `jsonvet` does. With `--check` nothing is
 written. Each file that would change is printed, and the exit status is 1 if there is one.
