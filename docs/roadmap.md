@@ -1,26 +1,27 @@
 # Roadmap
 
-See which install channels and linter registries are planned for jsonvet next.
+See what is planned for jsonvet next: install channels, formatter and editor features, and speed.
 
 The list covers the year to October 2027 in rough order, with no release dates. Last reviewed
-2026-11-27. Released work is in [CHANGELOG.md](../CHANGELOG.md), and
+2026-12-02. Released work is in [CHANGELOG.md](../CHANGELOG.md), and
 [GOVERNANCE.md](../GOVERNANCE.md) says who decides what goes here. Ideas and bugs go in
 [GitHub issues](https://github.com/simonvanlierde/jsonvet/issues).
 
 ## Planned
 
-1. **More ways to install.** A Homebrew tap
+1. **Listings in linter registries and tool managers:** aqua and Trunk first, then MegaLinter.
+2. **Faster scanning** of numbers, non-ASCII strings and many small files
+   ([#353](https://github.com/simonvanlierde/jsonvet/issues/353)).
+3. **Sorting keys** in `jsonvet fmt`, opt-in, with comments kept with their keys
+   ([#352](https://github.com/simonvanlierde/jsonvet/issues/352)).
+4. **Zed setup** for the language server
+   ([#355](https://github.com/simonvanlierde/jsonvet/issues/355)).
+5. **Completion and hover from the schema** in `jsonvet lsp`
+   ([#354](https://github.com/simonvanlierde/jsonvet/issues/354)).
+6. **More ways to install.** A Homebrew tap
    ([#209](https://github.com/simonvanlierde/jsonvet/issues/209)), then conda-forge, winget,
    nixpkgs, AUR and mise ([#210](https://github.com/simonvanlierde/jsonvet/issues/210)). Each
    channel installs the release archives or wheels, so it follows a release.
-2. **Listings in linter registries**, such as MegaLinter, Trunk and aqua, once the install
-   channels exist.
-
-## Ideas, not planned yet
-
-Scanner experiments to measure
-numeric parsing and UTF-8 validation on the 4.0 baseline
-([#211](https://github.com/simonvanlierde/jsonvet/issues/211)).
 
 ## Not planned
 
