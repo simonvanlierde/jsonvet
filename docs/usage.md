@@ -23,6 +23,7 @@ To get started, see [how to install jsonvet](../README.md#quick-start).
 - `--config FILE` selects a [configuration file](#configuration-file). `--no-config` skips it.
 - `--list-rules` lists the rules and their default severities. `--explain RULE` explains a rule
   and gives an example. Both print text only, so `--format` other than `text` is a usage error.
+  With both, `--list-rules` wins, but an unknown rule is still a usage error.
 - `jsonvet fmt FILE...` [formats files](format.md). `jsonvet lsp` runs the
   [language server for editors](editors.md).
 

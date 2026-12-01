@@ -341,9 +341,12 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
         if format != Format::Text {
             return Err(messages::fill("error.info-format", &[]));
         }
-        return explain
-            .filter(|_| !list_rules)
-            .unwrap_or(Ok(Command::ListRules));
+        return match explain {
+            // An unknown rule is a usage error even when `--list-rules` wins.
+            Some(Err(error)) => Err(error),
+            Some(command) if !list_rules => command,
+            _ => Ok(Command::ListRules),
+        };
     }
     finish_files(&mut files, stdin_filename.is_some(), fix, unsafe_fixes)?;
     Ok(Command::Check(Box::new(Args {

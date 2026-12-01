@@ -1981,12 +1981,22 @@ fn list_rules_and_explain() {
         out.contains("Bad:  {\"port\": 80, \"port\": 8080}"),
         "{out}"
     );
-    let (code, out, err) = jsonvet_stderr(&dir, &["--explain=duplicat-key"]);
-    assert_eq!((code, out.as_str()), (2, ""));
-    assert!(
-        err.starts_with("jsonvet: unknown rule `duplicat-key` (did you mean `duplicate-key`?)"),
-        "{err}"
-    );
+    let (code, out) = jsonvet(&dir, &["--explain", "duplicate-key", "--list-rules"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("syntax (error)"), "{out}");
+    let unknown: [&[&str]; 3] = [
+        &["--explain=duplicat-key"],
+        &["--explain=duplicat-key", "--list-rules"],
+        &["--list-rules", "--explain=duplicat-key"],
+    ];
+    for args in unknown {
+        let (code, out, err) = jsonvet_stderr(&dir, args);
+        assert_eq!((code, out.as_str()), (2, ""), "{args:?}");
+        assert!(
+            err.starts_with("jsonvet: unknown rule `duplicat-key` (did you mean `duplicate-key`?)"),
+            "{args:?} {err}"
+        );
+    }
 }
 
 #[test]

@@ -19,7 +19,7 @@ breaking public contract.
 
 - `--list-rules` and `--explain` with a `--format` other than `text` now exit 2. They read the
   flags after them, so a bad value or an unknown flag, such as `--list-rules -q`, exits 2 too.
-  A repeated `--explain` uses the last one.
+  A repeated `--explain` uses the last one, and with `--list-rules` too, the rules are listed.
 
 ## [4.1.1] - 2026-12-01
 
