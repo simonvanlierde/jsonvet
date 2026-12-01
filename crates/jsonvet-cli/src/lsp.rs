@@ -408,6 +408,8 @@ struct Document {
 /// What code actions on one revision share, found by the first that needs it: the fixes with
 /// the config they were found under, `None` when the config cannot be read or nothing can be
 /// fixed, and the problems that place quick fixes. A settings or folder change empties it.
+/// A client that does not watch files never sends that change, so the fixes stay as built until
+/// the text changes, as `docs/editors.md` says of the diagnostics.
 #[derive(Default)]
 struct Scans {
     fixes: OnceCell<Option<(Config, Fixed)>>,
