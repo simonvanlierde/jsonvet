@@ -1171,15 +1171,7 @@ impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
         let noncharacters = self.invalid_code_point.is_on();
         let stops = string_stops(quote, self.json5, noncharacters);
         loop {
-            // A copy of the scan per setting keeps its block compare constant: with a runtime
-            // bound it took the registers the byte loop keeps its table in, and plain JSON ran
-            // 1.5% more instructions.
-            let rest = &self.bytes[self.pos..];
-            self.pos += if noncharacters {
-                plain_bytes::<true>(rest, stops, quote)
-            } else {
-                plain_bytes::<false>(rest, stops, quote)
-            };
+            self.pos += plain_bytes(&self.bytes[self.pos..], stops, quote, noncharacters);
             let Some(b) = self.peek() else {
                 return Err(Fail::inside(
                     self.pos,
@@ -1813,46 +1805,38 @@ fn string_stops(quote: u8, json5: bool, noncharacters: bool) -> u8 {
 
 /// How many bytes at the start of `bytes` a string can pass without a decision: none of them is
 /// in `stops`. Byte by byte through the first 16, since most strings end sooner, then in blocks.
-/// `NONCHARACTERS` is the invalid-code-point check, as in [`string_stops`].
-fn plain_bytes<const NONCHARACTERS: bool>(bytes: &[u8], stops: u8, quote: u8) -> usize {
+fn plain_bytes(bytes: &[u8], stops: u8, quote: u8, noncharacters: bool) -> usize {
     let stop = |&b: &u8| STRING_CLASS[usize::from(b)] & stops != 0;
     let head = bytes.len().min(16);
     if let Some(i) = bytes[..head].iter().position(stop) {
         return i;
     }
-    let run = head + plain_run::<NONCHARACTERS>(&bytes[head..], quote);
+    let run = head + plain_run(&bytes[head..], quote, noncharacters);
     run + bytes[run..]
         .iter()
         .position(stop)
         .unwrap_or(bytes.len() - run)
 }
 
-/// [`plain_bytes`] with the check chosen at run time, for tests and proofs.
-#[cfg(any(test, kani))]
-fn plain_bytes_checked(bytes: &[u8], stops: u8, quote: u8, noncharacters: bool) -> usize {
-    if noncharacters {
-        plain_bytes::<true>(bytes, stops, quote)
-    } else {
-        plain_bytes::<false>(bytes, stops, quote)
-    }
-}
-
 /// How many bytes at the start of `bytes`, in whole 16-byte blocks, a string can skip: no
-/// `quote`, backslash or control character, and with `NONCHARACTERS` no lead byte of 0xEF or
-/// above. The byte loop decides the rest. The fixed-size blocks let the compiler compare 16 bytes
-/// at once (SSE2, NEON) without `unsafe`.
+/// `quote`, backslash or control character, and with `noncharacters` no byte past ASCII. The byte
+/// loop decides the rest, so it passes the lead bytes below 0xEF. The fixed-size blocks let the
+/// compiler compare 16 bytes at once (SSE2, NEON) without `unsafe`.
 #[expect(
     clippy::needless_bitwise_bool,
     reason = "no branch per byte, so the block compiles to vector compares"
 )]
-fn plain_run<const NONCHARACTERS: bool>(bytes: &[u8], quote: u8) -> usize {
+fn plain_run(bytes: &[u8], quote: u8, noncharacters: bool) -> usize {
+    // A bit test, not `b >= 0xEF`: a compare against a bound took the registers that keep the
+    // byte loop's table, and plain JSON strings ran up to 12% slower.
+    let high = if noncharacters { 0x80 } else { 0 };
     bytes
         .as_chunks::<16>()
         .0
         .iter()
         .take_while(|block| {
             !block.iter().fold(false, |stop, &b| {
-                stop | (b == quote) | (b == b'\\') | (b < 0x20) | (NONCHARACTERS & (b >= 0xEF))
+                stop | (b == quote) | (b == b'\\') | (b < 0x20) | (b & high != 0)
             })
         })
         .count()
@@ -1873,7 +1857,7 @@ fn push_wtf8(buffer: &mut Vec<u8>, code_point: u32) {
 
 #[cfg(kani)]
 mod proofs {
-    use super::{digit_run, plain_bytes_checked, plain_run, string_stops};
+    use super::{digit_run, plain_bytes, plain_run, string_stops};
 
     #[kani::proof]
     #[kani::unwind(9)]
@@ -1901,7 +1885,7 @@ mod proofs {
 
         let stops = string_stops(quote, json5, noncharacters);
         assert_eq!(
-            plain_bytes_checked(&[byte], stops, quote, noncharacters),
+            plain_bytes(&[byte], stops, quote, noncharacters),
             usize::from(!should_stop)
         );
     }
@@ -1914,15 +1898,11 @@ mod proofs {
         let noncharacters: bool = kani::any();
         let safe = (0..block.len()).all(|index| {
             let byte = block[index];
-            byte != quote && byte != b'\\' && byte >= b' ' && (!noncharacters || byte < 0xEF)
+            byte != quote && byte != b'\\' && byte >= b' ' && (!noncharacters || byte.is_ascii())
         });
 
         assert_eq!(
-            if noncharacters {
-                plain_run::<true>(&block, quote)
-            } else {
-                plain_run::<false>(&block, quote)
-            },
+            plain_run(&block, quote, noncharacters),
             if safe { 16 } else { 0 }
         );
     }
@@ -1933,8 +1913,7 @@ mod tests {
     use std::hash::RandomState;
 
     use super::{
-        Key, Keys, LINEAR_KEYS, digit_run, plain_bytes_checked, plain_run, short_hash, spread,
-        string_stops,
+        Key, Keys, LINEAR_KEYS, digit_run, plain_bytes, plain_run, short_hash, spread, string_stops,
     };
 
     #[test]
@@ -2001,23 +1980,20 @@ mod tests {
     #[test]
     fn a_plain_run_stops_at_the_block_holding_any_byte_that_needs_a_decision() {
         let plain = "a".repeat(40);
-        assert_eq!(plain_run::<true>(plain.as_bytes(), b'"'), 32);
-        assert_eq!(plain_run::<true>(&plain.as_bytes()[..15], b'"'), 0);
-        for stop in ["\"", "\\", "\u{1f}", "\u{0}", "\u{FFFF}", "\u{10000}"] {
+        assert_eq!(plain_run(plain.as_bytes(), b'"', true), 32);
+        assert_eq!(plain_run(&plain.as_bytes()[..15], b'"', true), 0);
+        for stop in ["\"", "\\", "\u{1f}", "\u{0}", "é", "\u{FFFF}", "\u{10000}"] {
             // One stop byte in the second block, and two, which must not cancel out.
             for stops in [stop.to_owned(), stop.repeat(2)] {
                 let text = format!("{}{stops}{}", "a".repeat(20), "a".repeat(20));
-                assert_eq!(plain_run::<true>(text.as_bytes(), b'"'), 16, "{stops:?}");
+                assert_eq!(plain_run(text.as_bytes(), b'"', true), 16, "{stops:?}");
             }
         }
-        // `'` ends only a single-quoted string; a noncharacter's lead byte is plain unless
-        // checked, and a lead byte below 0xEF always.
+        // `'` ends only a single-quoted string; past ASCII is plain unless checked.
         let text = format!("{}'\u{FDD0}{}", "a".repeat(20), "a".repeat(20));
-        assert_eq!(plain_run::<false>(text.as_bytes(), b'"'), 32);
-        assert_eq!(plain_run::<false>(text.as_bytes(), b'\''), 16);
-        assert_eq!(plain_run::<true>(" ".repeat(16).as_bytes(), b'"'), 16);
-        let text = format!("{}é\u{E000}\u{EFFF}{}", "a".repeat(10), "a".repeat(30));
-        assert_eq!(plain_run::<true>(text.as_bytes(), b'"'), 48);
+        assert_eq!(plain_run(text.as_bytes(), b'"', false), 32);
+        assert_eq!(plain_run(text.as_bytes(), b'\'', false), 16);
+        assert_eq!(plain_run(" ".repeat(16).as_bytes(), b'"', true), 16);
     }
 
     #[test]
@@ -2047,7 +2023,7 @@ mod tests {
                             let text = format!("{}{probe}{}", "a".repeat(at), "a".repeat(40));
                             let want = if *stop { at } else { text.len() };
                             assert_eq!(
-                                plain_bytes_checked(text.as_bytes(), stops, quote, noncharacters),
+                                plain_bytes(text.as_bytes(), stops, quote, noncharacters),
                                 want,
                                 "{probe:?} at {at}, quote {quote}, json5 {json5}, noncharacters {noncharacters}"
                             );
@@ -2055,7 +2031,7 @@ mod tests {
                     }
                     let plain = "a".repeat(40);
                     assert_eq!(
-                        plain_bytes_checked(plain.as_bytes(), stops, quote, noncharacters),
+                        plain_bytes(plain.as_bytes(), stops, quote, noncharacters),
                         40
                     );
                 }
@@ -2069,7 +2045,7 @@ mod tests {
             format!("{}\t{}\r", "a".repeat(20), "a".repeat(20)),
         ] {
             assert_eq!(
-                plain_bytes_checked(text.as_bytes(), json5, b'\'', false),
+                plain_bytes(text.as_bytes(), json5, b'\'', false),
                 text.len() - 1,
                 "{text:?}"
             );
