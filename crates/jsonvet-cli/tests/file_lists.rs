@@ -93,7 +93,7 @@ fn the_action_checks_the_default_files() {
 fn the_readme_lists_the_default_files() {
     let readme = repo_file("README.md");
     let start = readme
-        .find("It checks files by name:")
+        .find("The hook checks files by name:")
         .expect("the list of files the hook checks");
     let paragraph = &readme[start..start + readme[start..].find("\n\n").expect("its end")];
     let listed: BTreeSet<&str> = paragraph.split('`').skip(1).step_by(2).collect();

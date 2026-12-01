@@ -469,6 +469,17 @@ mod tests {
     use jsonvet::{Dialect, Rule, Severity};
 
     #[test]
+    fn the_format_guide_lists_every_check_only_option() {
+        let guide = include_str!("../../../docs/format.md");
+        for name in super::CHECK_ONLY {
+            assert!(
+                guide.contains(&format!("`--{name}`")),
+                "docs/format.md omits --{name}"
+            );
+        }
+    }
+
+    #[test]
     fn help_names_every_rule_and_dialect() {
         let words: Vec<&str> = HELP
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))

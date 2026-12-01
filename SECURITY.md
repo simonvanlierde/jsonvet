@@ -41,7 +41,7 @@ complete, as 1.4's are, so a CI log can be large.
 
 ## Report a vulnerability
 
-Please report it privately through
+Report a vulnerability privately through
 [GitHub's vulnerability reporting](https://github.com/simonvanlierde/jsonvet/security/advisories/new),
 not in a public issue or pull request. Include the file, or the smallest part of it that still
 shows the problem, the command you ran, the jsonvet version (`jsonvet --version`) and the impact

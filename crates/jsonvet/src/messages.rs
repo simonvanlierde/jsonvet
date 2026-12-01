@@ -182,7 +182,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     UNTERMINATED_COMMENT,
     BLANK_LINE,
     TOO_DEEP,
-    // The parts the parser fills into `{expected}`. The parser carries their English text, so
+    // The parts the parser fills into `{expected}`. The parser holds their English text, so
     // a translation finds them by it.
     ("expected.a-value", "a value"),
     ("expected.a-key", "a key"),

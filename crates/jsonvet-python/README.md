@@ -33,7 +33,7 @@ The `jsonvet-python` distribution exposes the `jsonvet` Python module on CPython
 Build a wheel from this directory with Rust 1.88 or later and uv.
 
 ```sh
-uv run --no-project --with maturin==1.15.0 maturin build --release --locked --out dist
+uv run --no-project --with maturin==1.16.0 maturin build --release --locked --out dist
 uv run --no-project --with . --with pytest pytest tests
 ```
 

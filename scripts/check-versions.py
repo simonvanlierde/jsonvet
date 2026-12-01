@@ -5,8 +5,9 @@
 
 The crates' version (Cargo.toml), the VS Code extension's (editors/vscode/package.json), the
 `=x.y.z` pin of the library in the CLI crate, the wheel pin in the hook placeholder (setup.py), the
-`rev:` in the hook examples (README.md, docs/usage.md and docs/format.md) and a heading in the
-CHANGELOG must name the same release, or a hook install would pull another version than the tag.
+`rev:` in the hook examples (README.md, docs/usage.md and docs/format.md), the `jsonvet@X.Y.Z`
+Trunk pin in docs/usage.md and a heading in the CHANGELOG must name the same release, or a hook
+install would pull another version than the tag.
 
 The speed table in docs/design.md, which `scripts/bench.py --write` fills in, must name the
 release's minor version (`jsonvet 3.2` for 3.2.x), so each minor release measures again. The
@@ -18,6 +19,12 @@ ci.yml's msrv job and `cargo +X` in the justfile's msrv recipe.
 The manylinux_2_28 build image's digest and `RELEASE_RUST` are repeated across workflows (the
 image in ci.yml's hook job and wheels.yml, the Rust in ci.yml, wheels.yml and bench.yml), and
 Renovate bumps each copy on its own, so the copies must stay equal.
+
+Every maturin pin (the justfile, the Python bindings' README and the maturin-action steps of ci.yml,
+wheels.yml and release.yml) must name one version.
+
+README.md and the Python bindings' README are published to crates.io and PyPI, where a relative
+link breaks, so every link in them must be absolute.
 
 action.yml's description must stay under 125 characters, or the release cannot be listed on the
 GitHub Marketplace. The tag fixes it for good, so the check runs before one.
@@ -40,7 +47,13 @@ from bench import readme_summary
 MARKETPLACE_ABOUT = 125
 
 ROOT = Path(__file__).resolve().parent.parent
+PUBLISHED_READMES = ["README.md", "crates/jsonvet-python/README.md"]  # shown on crates.io and PyPI
 REV_DOCS = ["README.md", "docs/usage.md", "docs/format.md"]  # each shows one hook `rev:`
+
+
+def relative_links(path: Path) -> list[str]:
+    """Markdown link targets in the file that are neither absolute URLs nor in-page anchors."""
+    return [t for t in re.findall(r"\]\(([^)\s]+)", path.read_text()) if not re.match(r"(https?://|mailto:|#)", t)]
 
 
 def pep440(cargo: str) -> str:
@@ -70,6 +83,8 @@ def main() -> int:
     found["vscode extension"] = pep440(
         json.loads((ROOT / "editors" / "vscode" / "package.json").read_text())["version"]
     )
+    trunk = re.findall(r"jsonvet@(\S+)", (ROOT / "docs/usage.md").read_text())
+    found["usage.md trunk pin"] = pep440(trunk[0]) if len(trunk) == 1 else None
     found.update({f"hook rev {i + 1}": pep440(rev) for i, rev in enumerate(revs)})
     print(f"{'cargo version':16} {cargo}")  # the tag's form; the rows below are PEP 440
     for where, version in found.items():
@@ -101,6 +116,16 @@ def main() -> int:
     }
     for where, copies in shared.items():
         print(f"{where:16} {'equal' if len(set(copies)) == 1 and None not in copies else 'differ'}")
+    maturin_files = {
+        "justfile": (r"maturin@(\S+)", "justfile"),
+        "python README": (r"maturin==(\S+)", "crates/jsonvet-python/README.md"),
+        **{name: (r"maturin-version: v(\S+)", workflows / name) for name in ("ci.yml", "wheels.yml", "release.yml")},
+    }
+    maturin = {name: re.findall(pattern, (ROOT / path).read_text()) for name, (pattern, path) in maturin_files.items()}
+    maturin_equal = all(maturin.values()) and len({pin for pins in maturin.values() for pin in pins}) == 1
+    print(f"{'maturin pins':16} {'equal' if maturin_equal else 'differ'}")
+    relative = {doc: relative_links(ROOT / doc) for doc in PUBLISHED_READMES}
+    print(f"{'relative links':16} {sum(map(len, relative.values()))}")
     about = first(r"^description: ([^\n]*)", "action.yml") or ""
     print(f"{'action about':16} {len(about)} characters")
     if (
@@ -111,6 +136,8 @@ def main() -> int:
         or speed != minor
         or not speed_matches
         or any(len(set(copies)) != 1 or None in copies for copies in shared.values())
+        or not maturin_equal
+        or any(relative.values())
         or not 0 < len(about) < MARKETPLACE_ABOUT
     ):
         print("versions differ", file=sys.stderr)

@@ -61,7 +61,7 @@ The formatter rewrites files. If it changes any, stage the result and commit aga
 To apply safe fixes, add `args: [--fix]` to `jsonvet`. See
 [Fixing](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#fixing).
 
-It checks files by name: `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndjson`, `.geojson`, `.jsonld`,
+The hook checks files by name: `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndjson`, `.geojson`, `.jsonld`,
 `.hujson`, `.jwcc`, `.code-workspace`, `.code-snippets`, `.webmanifest` and `.babelrc`.
 
 Options go in `args`, such as `args: [--dialect, 'json:package.json']` to hold `package.json` to strict
@@ -155,7 +155,7 @@ The API is on [docs.rs](https://docs.rs/jsonvet).
 | `jsonl`  | one JSON value per line ([JSON Lines](https://jsonlines.org/))               | `.jsonl`, `.ndjson`                                                  |
 
 Any other extension is checked as JSON5. `.json` defaults to JSON5 because most `.json` files that
-fail as JSON are config files with comments. A first-line [JSONC modeline](docs/usage.md#jsonc-modelines)
+fail as JSON are config files with comments. A first-line [JSONC modeline](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#jsonc-modelines)
 selects JSONC. To check a file as strict JSON, use `--dialect json:package.json`.
 
 See the [JSON5 suite](https://github.com/simonvanlierde/jsonvet/blob/main/crates/jsonvet/tests/conformance.rs)
@@ -292,7 +292,7 @@ the full check and lint suite.
   [architecture](https://github.com/simonvanlierde/jsonvet/blob/main/docs/architecture.md),
   [accessibility](https://github.com/simonvanlierde/jsonvet/blob/main/docs/accessibility.md) and
   [CHANGELOG](https://github.com/simonvanlierde/jsonvet/blob/main/CHANGELOG.md).
-- The same docs as web pages: <https://simonvanlierde.com/jsonvet/docs/>.
+- The same docs as [web pages](https://simonvanlierde.com/jsonvet/docs/).
 - [CONTRIBUTING.md](https://github.com/simonvanlierde/jsonvet/blob/main/CONTRIBUTING.md),
   [roadmap](https://github.com/simonvanlierde/jsonvet/blob/main/docs/roadmap.md) and
   [GOVERNANCE.md](https://github.com/simonvanlierde/jsonvet/blob/main/GOVERNANCE.md).

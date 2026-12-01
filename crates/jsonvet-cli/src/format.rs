@@ -91,17 +91,30 @@ pub(crate) fn run(
         |file| one(file, &stdin_name, check_only, resolver, &styles),
     );
     let (mut failed, mut changed) = (false, false);
+    let mut written = Ok(());
     for done in done {
         let done = done?;
-        for problem in &done.problems {
-            writeln!(io::stderr(), "{problem}").map_err(write_error)?;
-        }
-        out.write_all(done.out.as_bytes()).map_err(write_error)?;
         failed |= done.failed;
         changed |= done.changed;
+        if written.is_ok() {
+            written = emit(&done, &mut out);
+        }
     }
-    out.flush().map_err(write_error)?;
-    Ok(u8::from(failed || (check_only && changed)))
+    if written.is_ok() {
+        written = out.flush();
+    }
+    // A reader that has gone, as with `| head`, wants no more output: the verdict so far stands.
+    match written {
+        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(write_error(e)),
+        _ => Ok(u8::from(failed || (check_only && changed))),
+    }
+}
+
+fn emit(done: &Done, out: &mut impl Write) -> io::Result<()> {
+    for problem in &done.problems {
+        writeln!(io::stderr(), "{problem}")?;
+    }
+    out.write_all(done.out.as_bytes())
 }
 
 /// The catalog text for a file the formatter refused. Sizes are in decimal units,
