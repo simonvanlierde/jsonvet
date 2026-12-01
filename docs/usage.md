@@ -110,9 +110,11 @@ counts them. After 1,000 frames in a run, a line says so and the other problems 
 pre-commit runs hooks under a terminal when its color is on, so a commit made from a terminal shows
 frames. CI, pre-commit.ci and pipes get one line per problem, and `| cat` forces lines.
 
-Frames are in color unless `NO_COLOR` is set or you pass `--color never`. `--color always` or
-`FORCE_COLOR` also color the severity and rule of piped lines. `FORCE_COLOR=0` or `false` turns
-color off, even on a terminal. `NO_COLOR` wins over `FORCE_COLOR`, and `--color` wins over both.
+Frames are in color unless you pass `--color never`, `NO_COLOR` is set, `CLICOLOR=0` is set or
+`TERM` is `dumb`. `--color always`, `FORCE_COLOR` or `CLICOLOR_FORCE` also color the severity and
+rule of piped lines. `FORCE_COLOR=0` or `false` turns color off, even on a terminal. The first of
+these decides: `--color`, then `NO_COLOR`, then `FORCE_COLOR`, then `CLICOLOR_FORCE`, then
+`CLICOLOR=0` and `TERM=dumb`. Empty variables count as unset.
 
 Text output is in the language `LC_ALL`, `LC_MESSAGES` or `LANG` asks for, the first one set, when
 jsonvet has a translation for it, and in English otherwise. English is the only language so far.

@@ -100,7 +100,7 @@ fn runtime_notes_follow_report_destination_and_format() {
     }
 }
 
-/// A command for `bin` without the caller's `NO_COLOR`, `FORCE_COLOR`, `GITHUB_ACTIONS` and
+/// A command for `bin` without the caller's color variables, `GITHUB_ACTIONS` and
 /// locale, which change how its output looks and what language it is in. A test that wants one
 /// sets it again.
 fn command(bin: &str) -> Command {
@@ -108,6 +108,9 @@ fn command(bin: &str) -> Command {
     for var in [
         "NO_COLOR",
         "FORCE_COLOR",
+        "CLICOLOR",
+        "CLICOLOR_FORCE",
+        "TERM",
         "GITHUB_ACTIONS",
         "LC_ALL",
         "LC_MESSAGES",
@@ -1002,6 +1005,38 @@ fn color_forced_off_a_terminal_keeps_one_line_per_problem() {
     assert_eq!(run(&[], &[("FORCE_COLOR", "1"), ("NO_COLOR", "")]), colored);
     assert_eq!(run(&["--color", "never"], &[("FORCE_COLOR", "1")]), plain);
     assert_eq!(run(&["--color", "always"], &[("NO_COLOR", "1")]), colored);
+    // CLICOLOR_FORCE is FORCE_COLOR's twin; CLICOLOR=0 and TERM=dumb only turn auto off.
+    assert_eq!(run(&[], &[("CLICOLOR_FORCE", "1")]), colored);
+    assert_eq!(run(&[], &[("CLICOLOR_FORCE", "0")]), plain);
+    assert_eq!(run(&[], &[("CLICOLOR_FORCE", "")]), plain);
+    assert_eq!(run(&[], &[("CLICOLOR", "0")]), plain);
+    assert_eq!(run(&[], &[("TERM", "dumb")]), plain);
+    assert_eq!(
+        run(&[], &[("CLICOLOR_FORCE", "1"), ("CLICOLOR", "0")]),
+        colored
+    );
+    assert_eq!(
+        run(&[], &[("CLICOLOR_FORCE", "1"), ("TERM", "dumb")]),
+        colored
+    );
+    assert_eq!(
+        run(&[], &[("CLICOLOR_FORCE", "1"), ("NO_COLOR", "1")]),
+        plain
+    );
+    assert_eq!(
+        run(&[], &[("CLICOLOR_FORCE", "1"), ("FORCE_COLOR", "0")]),
+        plain
+    );
+    assert_eq!(
+        run(&[], &[("CLICOLOR_FORCE", "0"), ("FORCE_COLOR", "1")]),
+        colored
+    );
+    assert_eq!(run(&["--color", "always"], &[("CLICOLOR", "0")]), colored);
+    assert_eq!(run(&["--color", "always"], &[("TERM", "dumb")]), colored);
+    assert_eq!(
+        run(&["--color", "never"], &[("CLICOLOR_FORCE", "1")]),
+        plain
+    );
 
     // SARIF and JSON stay as they are.
     for format in ["sarif", "json"] {
