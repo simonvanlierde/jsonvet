@@ -349,7 +349,7 @@ fn run_checked(
         inner: io::stderr(),
         wrote,
     };
-    // Standard error stands in for standard output's problems when that carries a fixed text.
+    // Standard error stands in for standard output's problems when that has a fixed text.
     let sink: &mut dyn Write = if stdin_fix { &mut stderr } else { &mut out };
     let mut printer = Printer::new(sink, args.format, annotate, look, stdin_fix);
     let mut fixed = FixRun::default();
@@ -1145,7 +1145,7 @@ fn print_file(
 /// type is checked on the open file, not the path, so a path swapped for a FIFO or a device after
 /// a check is still refused, and on Unix opening a FIFO does not wait for a writer.
 fn open_regular(path: &Path) -> io::Result<Option<(std::fs::File, u64)>> {
-    // shortcut: elsewhere the path is checked before the open, which a swap can race; Windows
+    // NOTE: elsewhere the path is checked before the open, which a swap can race; Windows
     // has no FIFO to swap in at a file path.
     #[cfg(not(unix))]
     if !std::fs::metadata(path)?.is_file() {
@@ -1502,6 +1502,40 @@ mod tests {
                 .into_iter()
                 .chain([dup.clone().into_os_string()]);
             super::run_with(args, false, super::Terminal::default(), NoSummary(kind))
+        };
+        let broken = run(std::io::ErrorKind::BrokenPipe);
+        let full = run(std::io::ErrorKind::StorageFull);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(broken, Ok(1));
+        assert!(
+            full.as_ref()
+                .is_err_and(|e| e.starts_with("cannot write output")),
+            "{full:?}"
+        );
+    }
+
+    #[test]
+    fn a_format_report_that_cannot_be_written() {
+        struct Gone(std::io::ErrorKind);
+        impl std::io::Write for Gone {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(self.0.into())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("jsonvet-fmt-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let file = dir.join("loose.json");
+        std::fs::write(&file, "{\"a\":1}").expect("write");
+        let run = |kind| {
+            let args = ["fmt", "--no-config", "--check"]
+                .map(std::ffi::OsString::from)
+                .into_iter()
+                .chain([file.clone().into_os_string()]);
+            super::run_with(args, false, super::Terminal::default(), Gone(kind))
         };
         let broken = run(std::io::ErrorKind::BrokenPipe);
         let full = run(std::io::ErrorKind::StorageFull);
