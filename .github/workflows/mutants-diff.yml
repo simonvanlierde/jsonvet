@@ -19,16 +19,54 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  mutants:
-    # Eight shards of up to an hour each: wait until the pull request is ready.
+  # Lists the diff's mutants, which needs no build, and sizes the shards at about 25 mutants
+  # each: at 30 to 60 s a mutant, a shard takes 15 to 25 minutes. A scanner change can bring about
+  # 200 mutants, so the cap of 8 shards keeps each within the hour.
+  list:
+    # Up to eight shards of up to an hour each: wait until the pull request is ready.
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    # A scanner change can bring about 200 mutants, at 30 to 60 s each: too many for one runner
-    # within the hour.
+    timeout-minutes: 10
+    outputs:
+      mutants: ${{ steps.list.outputs.mutants }}
+      shards: ${{ steps.list.outputs.shards }}
+      shard-list: ${{ steps.list.outputs.shard-list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the diff against the base branch
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-mutants@27.1.0
+      - id: list
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff "$BASE...HEAD" > pr.diff
+          cargo mutants --workspace --list --in-diff pr.diff > mutants.txt
+          mutants=$(wc -l < mutants.txt)
+          shards=$(( (mutants + 24) / 25 ))
+          if [ "$shards" -gt 8 ]; then shards=8; fi
+          if [ "$shards" -lt 1 ]; then shards=1; fi
+          echo "$mutants mutants in $shards shards"
+          {
+            echo "mutants=$mutants"
+            echo "shards=$shards"
+            echo "shard-list=$(jq -cn --argjson n "$shards" '[range($n)]')"
+          } >> "$GITHUB_OUTPUT"
+
+  mutants:
+    needs: list
+    if: needs.list.outputs.mutants != '0'
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: ${{ fromJSON(needs.list.outputs.shard-list) }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,10 +91,11 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ needs.list.outputs.shards }}
         run: |
           git diff "$BASE...HEAD" > pr.diff
           ulimit -v 8388608
-          cargo mutants --workspace --no-shuffle --in-diff pr.diff --shard "$SHARD/8" --sharding round-robin \
+          cargo mutants --workspace --no-shuffle --in-diff pr.diff --shard "$SHARD/$SHARDS" --sharding round-robin \
             --profile mutants || [ $? -eq 3 ]
           test ! -s mutants.out/missed.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
