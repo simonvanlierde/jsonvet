@@ -75,7 +75,7 @@ fragment, which browsers do not send to a server.
 - The rules and their default severities per dialect are the CLI's (README, "Rules").
 - JSON Schema checks (`--schema`) exist only in the command-line tool.
 - Deployed as a static page on GitHub Pages by `.github/workflows/pages.yml`, at
-  <https://simonvanlierde.com/jsonvet/>.
+  [simonvanlierde.com/jsonvet](https://simonvanlierde.com/jsonvet/).
 
 ## Capabilities and Constraints
 

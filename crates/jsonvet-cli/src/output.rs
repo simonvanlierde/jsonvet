@@ -511,7 +511,7 @@ impl<W: Write> Printer<W> {
     }
 
     /// Write runtime notes to stderr, under `label`, when available and include them, without
-    /// it, in formats that carry notes.
+    /// it, in formats that include notes.
     pub(crate) fn note(&mut self, label: &str, message: String) -> io::Result<()> {
         let written = if !self.stderr_report || matches!(self.sink, Sink::Text { .. }) {
             writeln!(io::stderr(), "jsonvet: {label}: {}", printable(&message))

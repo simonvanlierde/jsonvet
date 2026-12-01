@@ -27,7 +27,7 @@ export default defineConfig({
   build: { format: "file", inlineStylesheets: "never" },
   markdown: {
     // No highlighting: the docs' code is mostly command lines and output, and each token would
-    // carry an inline style.
+    // get an inline style.
     syntaxHighlight: false,
     processor: satteri({ mdastPlugins: [docLinks], hastPlugins: [docBoxes] }),
   },

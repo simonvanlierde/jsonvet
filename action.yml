@@ -30,8 +30,8 @@ inputs:
   version:
     description: >-
       The jsonvet version to install from PyPI: `X.Y.Z` (also a pre- or post-release such as
-      `3.0.0rc1` or `3.0.0.post1`), `X.*`, `X.Y.*` or `latest`. By default, the version of the
-      action's tag: `v3` installs the newest 3.x, and `v3.0.0` installs 3.0.0. A commit SHA or
+      `4.0.0rc1` or `4.0.0.post1`), `X.*`, `X.Y.*` or `latest`. By default, the version of the
+      action's tag: `v4` installs the newest 4.x, and `v4.0.0` installs 4.0.0. A commit SHA or
       branch installs the release named in that commit's Cargo.toml.
     required: false
     default: ""

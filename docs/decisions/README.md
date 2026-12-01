@@ -19,7 +19,7 @@ a link or a renamed test is fine.
 | [0003](0003-siphash-for-duplicate-keys.md) | SipHash with OS keys for the duplicate-key index | 2026-10-20 |
 | [0004](0004-measure-before-adopting-a-speed-up.md) | Measure a speed-up first, and weigh it against what it costs | 2026-10-19 |
 | [0005](0005-nearest-config-file-replaces.md) | The nearest config file applies, and replaces the ones above it | 2026-10-20 |
-| [0006](0006-offline-json-schema-in-every-build.md) | `--schema` on the jsonschema crate, offline, in every build | 2026-10-18 |
+| [0006](0006-offline-json-schema-in-every-build.md) | `--schema` on the jsonschema crate, offline, in every build (superseded in part by 0016) | 2026-10-18 |
 | [0007](0007-hand-written-output-with-one-escaping-rule.md) | SARIF written by hand, with one escaping rule for every output | 2026-10-14 |
 | [0008](0008-binary-wheels-behind-a-placeholder.md) | A Rust binary in PyPI wheels, installed through a `setup.py` placeholder | 2026-10-13 |
 | [0009](0009-where-the-config-search-stops.md) | Where the config search stops, and what a bad config may show | 2026-10-20 |
@@ -29,9 +29,9 @@ a link or a renamed test is fine.
 | [0013](0013-messages-in-a-plain-catalog.md) | Messages in a plain catalog, picked from the locale, with machine output in English | 2026-10-28 |
 | [0014](0014-schema-checks-the-documents-own-nodes.md) | `--schema` checks the document's own nodes, through jsonschema's `Json` trait | 2026-11-01 |
 | [0015](0015-a-language-server-on-lsp-server.md) | A language server in the CLI, on lsp-server, with messages in serde_json | 2026-11-06 |
-| [0016](0016-opt-in-schemastore-catalog.md) | An opt-in SchemaStore catalog over HTTPS | 2026-11-10 |
-| [0017](0017-docs-pages-built-with-marked.md) | The docs pages are built from the Markdown with marked | 2026-11-11 |
-| [0018](0018-docs-search.md) | Docs search is a build-time index in a script of its own | 2026-11-15 |
+| [0016](0016-opt-in-schemastore-catalog.md) | An opt-in SchemaStore catalog over HTTPS (superseded in part by 0021) | 2026-11-10 |
+| [0017](0017-docs-pages-built-with-marked.md) | The docs pages are built from the Markdown with marked (superseded by 0019) | 2026-11-11 |
+| [0018](0018-docs-search.md) | Docs search is a build-time index in a script of its own (superseded by 0019) | 2026-11-15 |
 | [0019](0019-docs-on-starlight.md) | The docs are built with Starlight, under a docs CSP that hashes its inline scripts | 2026-11-16 |
 | [0020](0020-json-lines-records.md) | JSON Lines output: the JSON diagnostic, a record per file, a summary last | 2026-11-28 |
 | [0021](0021-unusable-catalog-schema-is-a-note.md) | A catalog schema that cannot be used is a note, and the file is checked without a schema | 2026-11-30 |

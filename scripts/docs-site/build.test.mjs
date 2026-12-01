@@ -136,7 +136,7 @@ test("ids are unique on each page", () => {
   }
 });
 
-// What the policy is for: a page may carry inline script only if its hash is in the policy, and
+// What the policy is for: a page may include inline script only if its hash is in the policy, and
 // nothing may come from another origin.
 const SOURCE = /^(?:'self'|'none'|'unsafe-inline'|'wasm-unsafe-eval'|data:|'sha256-[A-Za-z0-9+/]+=*')$/;
 const policyOf = (text) => text.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/)?.[1];
@@ -309,7 +309,7 @@ test("the matrix page has a table per dialect, and details for every file and pa
     const rows = (flag) =>
       table.match(new RegExp(`<tr( class="[^"]*\\b${flag}\\b[^"]*")?><th scope="row">`, "g"))?.length ?? 0;
     assert.equal(rows(""), d.files.length, d.dialect);
-    // Each filter's count is the number of rows that carry its class.
+    // Each filter's count is the number of rows that have its class.
     const counts = [...table.matchAll(/value="(\w+)"[^>]*> [^<]+<span class="count">\((\d+)\)/g)];
     assert.equal(counts.length, 5);
     for (const [, value, n] of counts) {
@@ -394,7 +394,7 @@ test("a 404 page sits at the site's root, styled by absolute paths and kept out 
 });
 
 // The header bar and the footer line are written once (playground/header.html, footer.html), and the
-// playground's static page and every docs page carry them as they are.
+// playground's static page and every docs page include them as they are.
 const fragment = (name) => readFileSync(resolve(ROOT, "playground", name), "utf8").trim();
 const header = fragment("header.html");
 const footer = fragment("footer.html");

@@ -8,7 +8,7 @@ import { deflateRawSync } from "node:zlib";
 import { Marked } from "marked";
 import { DOCS, esc, REPO, ROOT, submodules } from "./lib.mjs";
 
-// A file's text is shown up to this many characters; the playground link carries all of it.
+// A file's text is shown up to this many characters; the playground link holds all of it.
 const MAX_CHARS = 2000;
 const VERDICT = { accept: "accepts", reject: "rejects", crash: "crashes", timeout: "times out" };
 const MARK = {

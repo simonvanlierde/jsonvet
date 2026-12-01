@@ -68,7 +68,7 @@ change. The `#[doc(hidden)]` items serve jsonvet's own crates and can change in 
 `parse`, `parse_with`, `parse_lines`, `join_lines`, `line_parts`, `Lines`, `Event`, `EventKind`,
 `json_path`, `PathStep`, `key_text`, `did_you_mean`, `closest`, `MESSAGES`, `fill`,
 `Problem::message_with`, `is_hidden`, `Fix`, `Fixed`, `try_fix`, `report`, `format`, `FormatError`,
-`FormatOptions` and `Indent`.
+`FormatOptions`, `Indent`, `format_file` and `Utf16Index`.
 
 `format` is the formatter behind `jsonvet fmt`. It checks the text first and returns the report if
 there is a syntax error. Then it reads its own token stream, so the check path is unchanged: it
