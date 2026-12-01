@@ -1168,10 +1168,10 @@ impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
         self.pos += 1;
         let mut decoded: Option<Vec<u8>> = None;
         let mut run_start = self.pos;
-        let ascii_only = self.invalid_code_point.is_on();
-        let stops = string_stops(quote, self.json5, ascii_only);
+        let noncharacters = self.invalid_code_point.is_on();
+        let stops = string_stops(quote, self.json5, noncharacters);
         loop {
-            self.pos += plain_bytes(&self.bytes[self.pos..], stops, quote, ascii_only);
+            self.pos += plain_bytes(&self.bytes[self.pos..], stops, quote, noncharacters);
             let Some(b) = self.peek() else {
                 return Err(Fail::inside(
                     self.pos,
@@ -1214,9 +1214,10 @@ impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
                         found: char::from(b),
                     }));
                 }
-                // Past ASCII: string_stops stops there only with the invalid-code-point check on.
+                // A lead byte a noncharacter can start with: string_stops stops there only with
+                // the invalid-code-point check on.
                 _ => {
-                    debug_assert!(b >= 0x80 && self.invalid_code_point.is_on());
+                    debug_assert!(b >= 0xEF && self.invalid_code_point.is_on());
                     let c = self.char_at(self.pos);
                     if is_noncharacter(u32::from(c)) {
                         self.report(
@@ -1763,7 +1764,9 @@ const SINGLE_QUOTE: u8 = 2;
 const BACKSLASH: u8 = 4;
 const LINE_BREAK: u8 = 8;
 const CONTROL: u8 = 16;
-const NON_ASCII: u8 = 32;
+/// A lead byte a noncharacter can start with: 0xEF (U+FDD0 to U+FDEF, U+FFFE, U+FFFF) or above
+/// (the other planes). Continuation bytes are 0x80 to 0xBF, so none of them is in this class.
+const NONCHARACTER_LEAD: u8 = 32;
 
 /// The class of every byte, as `serde_json`'s `ESCAPE` table: one load per byte in place of a
 /// `match` with a dialect check in each arm.
@@ -1778,7 +1781,7 @@ static STRING_CLASS: [u8; 256] = {
             b'\\' => BACKSLASH,
             b'\n' | b'\r' => LINE_BREAK,
             0..0x20 => CONTROL,
-            0x80.. => NON_ASCII,
+            0xEF.. => NONCHARACTER_LEAD,
             _ => 0,
         };
         b += 1;
@@ -1787,28 +1790,28 @@ static STRING_CLASS: [u8; 256] = {
 };
 
 /// The [`STRING_CLASS`] bits that stop the plain bytes of a string: its closing `quote`, a
-/// backslash, a line break, a control character unless `json5` allows it, and with `ascii_only`
-/// a byte past ASCII.
-fn string_stops(quote: u8, json5: bool, ascii_only: bool) -> u8 {
+/// backslash, a line break, a control character unless `json5` allows it, and with
+/// `noncharacters` a lead byte a noncharacter can start with.
+fn string_stops(quote: u8, json5: bool, noncharacters: bool) -> u8 {
     let quote = if quote == b'"' {
         DOUBLE_QUOTE
     } else {
         SINGLE_QUOTE
     };
     let control = if json5 { 0 } else { CONTROL };
-    let high = if ascii_only { NON_ASCII } else { 0 };
+    let high = if noncharacters { NONCHARACTER_LEAD } else { 0 };
     quote | BACKSLASH | LINE_BREAK | control | high
 }
 
 /// How many bytes at the start of `bytes` a string can pass without a decision: none of them is
 /// in `stops`. Byte by byte through the first 16, since most strings end sooner, then in blocks.
-fn plain_bytes(bytes: &[u8], stops: u8, quote: u8, ascii_only: bool) -> usize {
+fn plain_bytes(bytes: &[u8], stops: u8, quote: u8, noncharacters: bool) -> usize {
     let stop = |&b: &u8| STRING_CLASS[usize::from(b)] & stops != 0;
     let head = bytes.len().min(16);
     if let Some(i) = bytes[..head].iter().position(stop) {
         return i;
     }
-    let run = head + plain_run(&bytes[head..], quote, ascii_only);
+    let run = head + plain_run(&bytes[head..], quote, noncharacters);
     run + bytes[run..]
         .iter()
         .position(stop)
@@ -1816,22 +1819,23 @@ fn plain_bytes(bytes: &[u8], stops: u8, quote: u8, ascii_only: bool) -> usize {
 }
 
 /// How many bytes at the start of `bytes`, in whole 16-byte blocks, a string can skip: no
-/// `quote`, backslash or control character, and with `ascii_only` no byte past ASCII. The byte
-/// loop decides the rest. The fixed-size blocks let the compiler compare 16 bytes at once
+/// `quote`, backslash or control character, and with `noncharacters` no lead byte of 0xEF or
+/// above. The byte loop decides the rest. The fixed-size blocks let the compiler compare 16 bytes at once
 /// (SSE2, NEON) without `unsafe`.
 #[expect(
     clippy::needless_bitwise_bool,
     reason = "no branch per byte, so the block compiles to vector compares"
 )]
-fn plain_run(bytes: &[u8], quote: u8, ascii_only: bool) -> usize {
-    let high = if ascii_only { 0x80 } else { 0 };
+fn plain_run(bytes: &[u8], quote: u8, noncharacters: bool) -> usize {
+    // No byte is above u8::MAX, so without the check nothing stops here.
+    let last_plain = if noncharacters { 0xEE } else { u8::MAX };
     bytes
         .as_chunks::<16>()
         .0
         .iter()
         .take_while(|block| {
             !block.iter().fold(false, |stop, &b| {
-                stop | (b == quote) | (b == b'\\') | (b < 0x20) | (b & high != 0)
+                stop | (b == quote) | (b == b'\\') | (b < 0x20) | (b > last_plain)
             })
         })
         .count()
@@ -1872,15 +1876,15 @@ mod proofs {
         let byte: u8 = kani::any();
         let quote = if kani::any() { b'"' } else { b'\'' };
         let json5: bool = kani::any();
-        let ascii_only: bool = kani::any();
+        let noncharacters: bool = kani::any();
         let should_stop = byte == quote
             || matches!(byte, b'\\' | b'\n' | b'\r')
             || (!json5 && byte < b' ')
-            || (ascii_only && !byte.is_ascii());
+            || (noncharacters && byte >= 0xEF);
 
-        let stops = string_stops(quote, json5, ascii_only);
+        let stops = string_stops(quote, json5, noncharacters);
         assert_eq!(
-            plain_bytes(&[byte], stops, quote, ascii_only),
+            plain_bytes(&[byte], stops, quote, noncharacters),
             usize::from(!should_stop)
         );
     }
@@ -1890,14 +1894,14 @@ mod proofs {
     fn plain_string_block_skips_only_bytes_without_stops() {
         let block: [u8; 16] = kani::any();
         let quote = if kani::any() { b'"' } else { b'\'' };
-        let ascii_only: bool = kani::any();
+        let noncharacters: bool = kani::any();
         let safe = (0..block.len()).all(|index| {
             let byte = block[index];
-            byte != quote && byte != b'\\' && byte >= b' ' && (!ascii_only || byte.is_ascii())
+            byte != quote && byte != b'\\' && byte >= b' ' && (!noncharacters || byte < 0xEF)
         });
 
         assert_eq!(
-            plain_run(&block, quote, ascii_only),
+            plain_run(&block, quote, noncharacters),
             if safe { 16 } else { 0 }
         );
     }
@@ -1977,26 +1981,29 @@ mod tests {
         let plain = "a".repeat(40);
         assert_eq!(plain_run(plain.as_bytes(), b'"', true), 32);
         assert_eq!(plain_run(&plain.as_bytes()[..15], b'"', true), 0);
-        for stop in ["\"", "\\", "\u{1f}", "\u{0}", "é"] {
+        for stop in ["\"", "\\", "\u{1f}", "\u{0}", "\u{FFFF}", "\u{10000}"] {
             // One stop byte in the second block, and two, which must not cancel out.
             for stops in [stop.to_owned(), stop.repeat(2)] {
                 let text = format!("{}{stops}{}", "a".repeat(20), "a".repeat(20));
                 assert_eq!(plain_run(text.as_bytes(), b'"', true), 16, "{stops:?}");
             }
         }
-        // `'` ends only a single-quoted string; past ASCII is plain unless checked.
-        let text = format!("{}'é{}", "a".repeat(20), "a".repeat(20));
+        // `'` ends only a single-quoted string; a noncharacter's lead byte is plain unless
+        // checked, and a lead byte below 0xEF always.
+        let text = format!("{}'\u{FDD0}{}", "a".repeat(20), "a".repeat(20));
         assert_eq!(plain_run(text.as_bytes(), b'"', false), 32);
         assert_eq!(plain_run(text.as_bytes(), b'\'', false), 16);
         assert_eq!(plain_run(" ".repeat(16).as_bytes(), b'"', true), 16);
+        let text = format!("{}é\u{E000}\u{EFFF}{}", "a".repeat(10), "a".repeat(30));
+        assert_eq!(plain_run(text.as_bytes(), b'"', true), 48);
     }
 
     #[test]
     fn plain_bytes_stop_at_the_first_byte_that_needs_a_decision_in_the_dialect() {
         for &quote in b"\"'" {
             for json5 in [false, true] {
-                for ascii_only in [false, true] {
-                    let stops = string_stops(quote, json5, ascii_only);
+                for noncharacters in [false, true] {
+                    let stops = string_stops(quote, json5, noncharacters);
                     let other = if quote == b'"' { "'" } else { "\"" };
                     let cases = [
                         (char::from(quote).to_string(), true),
@@ -2006,7 +2013,11 @@ mod tests {
                         ("\r".to_owned(), true),
                         ("\x01".to_owned(), !json5),
                         ("\t".to_owned(), !json5),
-                        ("é".to_owned(), ascii_only),
+                        ("é".to_owned(), false),
+                        ("\u{EFFF}".to_owned(), false),
+                        ("\u{F000}".to_owned(), noncharacters),
+                        ("\u{FDD0}".to_owned(), noncharacters),
+                        ("\u{10FFFF}".to_owned(), noncharacters),
                     ];
                     // Before, inside and after the 16-byte blocks.
                     for at in [0, 5, 15, 16, 20, 40] {
@@ -2014,14 +2025,17 @@ mod tests {
                             let text = format!("{}{probe}{}", "a".repeat(at), "a".repeat(40));
                             let want = if *stop { at } else { text.len() };
                             assert_eq!(
-                                plain_bytes(text.as_bytes(), stops, quote, ascii_only),
+                                plain_bytes(text.as_bytes(), stops, quote, noncharacters),
                                 want,
-                                "{probe:?} at {at}, quote {quote}, json5 {json5}, ascii_only {ascii_only}"
+                                "{probe:?} at {at}, quote {quote}, json5 {json5}, noncharacters {noncharacters}"
                             );
                         }
                     }
                     let plain = "a".repeat(40);
-                    assert_eq!(plain_bytes(plain.as_bytes(), stops, quote, ascii_only), 40);
+                    assert_eq!(
+                        plain_bytes(plain.as_bytes(), stops, quote, noncharacters),
+                        40
+                    );
                 }
             }
         }

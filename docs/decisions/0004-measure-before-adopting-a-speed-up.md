@@ -35,6 +35,9 @@ Record what we turn down here.
   of JSON Lines, for twice the release build time.
 - **A whitespace-run skip in `trivia`** (2026-10-19): about 3%. An early return measured better
   instead.
+- **Skipping the overflow parse of a number with an exponent** (2026-12-01): a digit-count
+  check that sends only a possible overflow to `parse::<f64>` saved 1.05% of instructions on a file
+  of nothing but exponents and 0.00% on numbers.json and canada, so not worth ten lines.
 - **Memory maps**, argued: they need `unsafe` ([0002](0002-no-unsafe-code.md)) and raise SIGBUS
   on a file truncated while mapped.
 

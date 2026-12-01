@@ -287,6 +287,61 @@ fn noncharacters_are_found_after_long_plain_runs() {
     assert_eq!(offsets, [44, 67]);
 }
 
+/// The string scan skips non-ASCII bytes below 0xEF without decoding them, so every
+/// noncharacter (each plane's two, and U+FDD0 to U+FDEF) and its neighbours on each lead byte
+/// must still be found at every position: in the 16-byte head, in a block, and after it.
+#[test]
+fn every_noncharacter_is_found_at_every_position() {
+    let noncharacters = (0xFDD0..=0xFDEF)
+        .chain((0..=0x10).flat_map(|plane| [plane << 16 | 0xFFFE, plane << 16 | 0xFFFF]));
+    let neighbours = [
+        0x7F,
+        0xE9,
+        0x7FF,
+        0x800,
+        0x4E2D,
+        0xEFFF,
+        0xF000,
+        0xFDCF,
+        0xFDF0,
+        0xFFFD,
+        0x1_0000,
+        0x1_FFFD,
+        0x3_FFFF - 2,
+        0x10_FFFD,
+    ];
+    let config = Config::new(Dialect::IJson);
+    let message = |c: char| {
+        check(&format!("[\"{c}\"]"), &config)
+            .problems()
+            .first()
+            .map(ToString::to_string)
+    };
+    for code_point in noncharacters.chain(neighbours) {
+        let c = char::from_u32(code_point).expect("a scalar value");
+        let want = message(c);
+        assert_eq!(
+            want.is_some(),
+            (0xFDD0..=0xFDEF).contains(&code_point) || code_point & 0xFFFE == 0xFFFE,
+            "U+{code_point:04X}"
+        );
+        for pad in ["a", "é", "中", "\u{EFFF}"] {
+            for before in 0..=40 {
+                let lead = pad.repeat(before);
+                let text = format!("[\"{lead}{c}{}\"]", pad.repeat(20));
+                let found: Vec<(usize, String)> = check(&text, &config)
+                    .problems()
+                    .iter()
+                    .map(|p| (p.offset(), p.to_string()))
+                    .collect();
+                let expected: Vec<(usize, String)> =
+                    want.iter().map(|m| (2 + lead.len(), m.clone())).collect();
+                assert_eq!(found, expected, "U+{code_point:04X} after {before} {pad:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn hex_numbers_overflow_exactly_where_a_double_does() {
     use jsonvet::{Rule, Severity};
@@ -335,6 +390,25 @@ fn decimal_numbers_overflow_exactly_where_a_double_does() {
     assert_eq!(message("999999999999999".to_owned()), None);
     assert_eq!(message("1.5e308".to_owned()), None);
     assert_eq!(message("1.8e308".to_owned()), overflow);
+    // With an exponent: the largest double and the first text past its rounding edge.
+    assert_eq!(message("1.7976931348623157e308".to_owned()), None);
+    assert_eq!(message("-1.7976931348623158e308".to_owned()), None);
+    assert_eq!(message("1.7976931348623159e308".to_owned()), overflow);
+    assert_eq!(message("179769313486231570000e288".to_owned()), None);
+    // The mantissa's integer digits count with the exponent; a fraction's leading zeros do not.
+    assert_eq!(message("100000e305".to_owned()), overflow);
+    assert_eq!(message("0.00001e313".to_owned()), None);
+    assert_eq!(message("0.00002e313".to_owned()), overflow);
+    assert_eq!(message(format!("{}e-1", "9".repeat(310))), overflow);
+    assert_eq!(message(format!("{}e-2", "9".repeat(310))), None);
+    assert_eq!(message(format!("0.{}1e309", "0".repeat(400))), None);
+    assert_eq!(message("1e-400".to_owned()), None);
+    // Exponents past any integer type, on mantissas that are zero or tiny.
+    assert_eq!(message("0e99999999999".to_owned()), None);
+    assert_eq!(message("0.0000001e99999999999".to_owned()), overflow);
+    assert_eq!(message("1e-99999999999".to_owned()), None);
+    assert_eq!(message("1E+0000000000000000000000308".to_owned()), None);
+    assert_eq!(message("1E+0000000000000000000000309".to_owned()), overflow);
 }
 
 #[test]
