@@ -708,6 +708,10 @@ fn walk(
         .filter_entry(move |entry| {
             let path = entry.path();
             let dir = entry.file_type().is_some_and(|t| t.is_dir());
+            // A name alone rules a file out, before any ignore rule or setting is looked up.
+            if !dir && Dialect::for_path(path).is_none() {
+                return false;
+            }
             let mut folders = folders
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -747,9 +751,8 @@ fn walk(
     for entry in walk {
         let entry = entry
             .map_err(|e| output::printable(&messages::fill("error.walk", &[("error", &e)])))?;
-        if entry.file_type().is_some_and(|t| t.is_file())
-            && Dialect::for_path(entry.path()).is_some()
-        {
+        // The filter has ruled out the names jsonvet does not check below the folder itself.
+        if entry.depth() > 0 && entry.file_type().is_some_and(|t| t.is_file()) {
             files.push(entry.into_path().into_os_string());
         }
     }
@@ -894,11 +897,16 @@ fn fix_chunk(
     let mut known = Vec::with_capacity(done.len());
     for (((_, file), entry), done) in chunk.iter().zip(texts.iter_mut()).zip(done) {
         // The scan's problems stand for the check only while the text is unchanged.
-        known.push(match &done {
-            Some(Err(problems)) => problems.clone(),
-            _ => None,
-        });
-        let done = done.and_then(Result::ok);
+        let done = match done {
+            Some(Err(problems)) => {
+                known.push(problems);
+                None
+            }
+            done => {
+                known.push(None);
+                done.and_then(Result::ok)
+            }
+        };
         match done {
             Some((fixed, Ok(()))) => {
                 run.problems += fixed.fixes.len();

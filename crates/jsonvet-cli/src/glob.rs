@@ -7,15 +7,23 @@ pub(crate) struct Glob {
     chars: Vec<char>,
     /// Whether it has a `/`, so it matches the whole path rather than the file name.
     whole: bool,
+    /// Where the literal characters that end the pattern start: a match ends with them.
+    tail: usize,
 }
 
 impl Glob {
     /// The pattern is normalized as paths are, so `./gen` and `gen/` match `gen`. Its `/` is
     /// judged before that, so they still match the whole path, not a name at any depth.
     pub(crate) fn new(pattern: &str) -> Glob {
+        let chars: Vec<char> = normalize(pattern).chars().collect();
+        let tail = chars
+            .iter()
+            .rposition(|c| matches!(c, '*' | '?' | '[' | ']'))
+            .map_or(0, |i| i + 1);
         Glob {
-            chars: normalize(pattern).chars().collect(),
+            chars,
             whole: pattern.contains(['/', '\\']),
+            tail,
         }
     }
 
@@ -25,7 +33,8 @@ impl Glob {
         } else {
             &path.chars[path.name..]
         };
-        wildcard(&self.chars, target)
+        // Most patterns of a catalog fail here, before the slower wildcard match.
+        target.ends_with(&self.chars[self.tail..]) && wildcard(&self.chars, target)
     }
 }
 
@@ -216,6 +225,10 @@ mod tests {
             ("[a-cx].json", "d.json", false),
             ("[c-a].json", "b.json", false),
             ("[!a-c].json", "d.json", true),
+            ("a?", "ab", true),
+            ("[ab]c", "bc", true),
+            ("x*]", "x]", true),
+            ("x*]", "x", false),
             ("?", "", false),
         ] {
             let chars = |s: &str| s.chars().collect::<Vec<_>>();
@@ -224,6 +237,10 @@ mod tests {
                 expected,
                 "{pattern} on {text}"
             );
+            // The same through a glob, which rules most texts out by the pattern's literal end.
+            if !text.is_empty() {
+                assert_eq!(matches(pattern, text), expected, "glob {pattern} on {text}");
+            }
         }
     }
 

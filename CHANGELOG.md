@@ -20,6 +20,14 @@ breaking public contract.
 - The `unused-suppression` explanation in `--list-rules`, `--explain` and SARIF now lists the
   names it reports in a shorter order: a name that hides nothing, is no rule or repeats a rule,
   then a rule that is always an error or a rule about the whole file.
+- A folder walk drops the files jsonvet does not check by their name, before it looks up ignore
+  rules and settings for them: on a folder of 2,000 other files and 20 JSON files, a run takes a
+  fifth of the instructions. `--schema-catalog` matches a file against the SchemaStore patterns
+  in a third of the instructions.
+- In the language server, quick fixes come with their edits, and only the action that fixes
+  everything is resolved on demand. Code actions on the same text reuse the first one's scan, so
+  a second request on a large file costs about a quarter less, or almost nothing when the editor
+  resolves fixing everything on demand.
 
 ## [4.1.1] - 2026-12-01
 
