@@ -177,7 +177,8 @@ fn fix_stats(name: &str, count: usize) -> dhat::HeapStats {
 /// `--fix` on a trailing comma in each row. Each fix holds its edits, so a comma takes 2 blocks
 /// (200,156 in all at [`ROWS`]). The count is the slope between two sizes, so a fixed cost in
 /// the run does not move it. The bytes catch a scan that keeps each member when only
-/// `--unsafe-fixes` reads them: 679 bytes a comma, against 930 with them.
+/// `--unsafe-fixes` reads them: 816 bytes a comma, where keeping them adds 251 more. Each fix
+/// names the problems it removes (`Fix::problems`), which is 137 of the 816.
 #[test]
 fn fix_allocates_two_blocks_a_comma() {
     let _counting = counting();
@@ -193,8 +194,8 @@ fn fix_allocates_two_blocks_a_comma() {
         ROWS / 2,
     );
     assert!(
-        full.total_bytes <= 800 * ROWS as u64,
-        "allocated {} bytes, over 800 per comma",
+        full.total_bytes <= 850 * ROWS as u64,
+        "allocated {} bytes, over 850 per comma",
         full.total_bytes
     );
 }

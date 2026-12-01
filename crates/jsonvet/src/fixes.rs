@@ -19,17 +19,38 @@ pub struct Fix {
     pub offset: usize,
     /// False for a fix that can change what a file means, such as dropping a duplicate key.
     pub safe: bool,
+    problems: Problems,
     /// This fix's edits against the original text, when applied on its own.
     pub edits: Vec<(Range<usize>, &'static str)>,
 }
 
+/// The problems a fix removes: one offset takes no allocation, which `--fix` on a file of
+/// trailing commas counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Problems {
+    One(usize),
+    Many(Box<[usize]>),
+}
+
 impl Fix {
+    /// The offsets of the problems [`check`](crate::check) reports that this fix removes: the
+    /// problem's own, the closing bracket for a trailing comma, and every later copy for a
+    /// duplicate key.
+    #[must_use]
+    pub fn problems(&self) -> &[usize] {
+        match &self.problems {
+            Problems::One(at) => std::slice::from_ref(at),
+            Problems::Many(all) => all,
+        }
+    }
+
     fn mixed(text: &str, offset: usize, scan: &Scan) -> Option<Self> {
         let target = scan.target?;
         Some(Fix {
             rule: Rule::MixedLineEndings,
             offset,
             safe: true,
+            problems: Problems::One(offset),
             edits: scan
                 .endings
                 .iter()
@@ -107,20 +128,16 @@ pub fn try_fix(
                 } else {
                     Edit::newline(text, eol)
                 };
-                groups.push(Group::new(
-                    problem.rule(),
-                    problem.offset(),
-                    true,
-                    vec![edit],
-                ));
+                groups.push(Group::own(problem.rule(), problem.offset(), edit));
             }
             _ => {}
         }
     }
-    for &comma in &scan.commas {
+    for &(comma, close) in &scan.commas {
         groups.push(Group::new(
             Rule::Syntax,
             comma,
+            Problems::One(close),
             true,
             vec![Edit::delete(comma..comma + 1)],
         ));
@@ -146,6 +163,7 @@ pub fn try_fix(
             rule: group.rule,
             offset: group.offset,
             safe: group.safe,
+            problems: group.problems,
             edits: group
                 .edits
                 .iter()
@@ -248,6 +266,7 @@ impl Edit {
 struct Group {
     rule: Rule,
     offset: usize,
+    problems: Problems,
     safe: bool,
     /// The span from the first edit's start to the last one's end.
     start: usize,
@@ -256,12 +275,18 @@ struct Group {
 }
 
 impl Group {
-    fn new(rule: Rule, offset: usize, safe: bool, edits: Vec<Edit>) -> Self {
+    /// A safe fix for the one problem at `offset`.
+    fn own(rule: Rule, offset: usize, edit: Edit) -> Self {
+        Group::new(rule, offset, Problems::One(offset), true, vec![edit])
+    }
+
+    fn new(rule: Rule, offset: usize, problems: Problems, safe: bool, edits: Vec<Edit>) -> Self {
         let start = edits.iter().map(|e| e.range.start).min().unwrap_or(offset);
         let end = edits.iter().map(|e| e.range.end).max().unwrap_or(offset);
         Group {
             rule,
             offset,
+            problems,
             safe,
             start,
             end,
@@ -320,7 +345,15 @@ fn duplicate_groups(text: &str, problems: &[Problem], scan: &Scan) -> Vec<Group>
         }
         for (start, [member, comma]) in edits {
             let edits = vec![Edit::delete(member), Edit::delete(comma)];
-            groups.push(Group::new(Rule::DuplicateKey, start, false, edits));
+            // Dropping the copies fixes every later copy's problem, so each note finds them all.
+            let problems = Problems::Many(later.as_slice().into());
+            groups.push(Group::new(
+                Rule::DuplicateKey,
+                start,
+                problems,
+                false,
+                edits,
+            ));
         }
     }
     groups

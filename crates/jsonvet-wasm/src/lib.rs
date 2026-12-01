@@ -74,7 +74,8 @@ pub fn check(text: &str, dialect: &str) -> Result<String, String> {
 /// also as `--unsafe-fixes` does (duplicate keys, keeping the last). Returns `null` when there is
 /// nothing to fix, or the text has a syntax error the fixes would not remove, otherwise an object
 /// with `text` (the fixed text) and `fixes`: each with `rule`, `index` (where the problem was in
-/// the original text, in UTF-16 units) and `safe`. `only`, when not empty, limits the fixes to
+/// the original text, in UTF-16 units), `safe` and `problems`: the `index` of each problem `check`
+/// reports that the fix removes, so a caller need not match them by rule or message. `only`, when not empty, limits the fixes to
 /// those whose `index` it lists, which is how one correction's fix is applied.
 ///
 /// # Errors
@@ -110,18 +111,23 @@ pub fn fix(text: &str, dialect: &str, unsafe_fixes: bool, only: &[u32]) -> Resul
     let mut out = String::from(r#"{"text":"#);
     string(&mut out, &fixed.text);
     out.push_str(r#","fixes":["#);
-    let mut at = Utf16Index::default();
+    let (mut at, mut of) = (Utf16Index::default(), Utf16Index::default());
     for (i, fix) in fixed.fixes.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
         let _ = write!(
             out,
-            r#"{{"rule":"{}","index":{},"safe":{}}}"#,
+            r#"{{"rule":"{}","index":{},"safe":{},"problems":["#,
             fix.rule,
             at.at(text, fix.offset.min(text.len())),
             fix.safe
         );
+        for (j, &problem) in fix.problems().iter().enumerate() {
+            let sep = if j > 0 { "," } else { "" };
+            let _ = write!(out, "{sep}{}", of.at(text, problem.min(text.len())));
+        }
+        out.push_str("]}");
     }
     out.push_str("]}");
     Ok(out)
@@ -323,7 +329,7 @@ mod tests {
         let out = fix("[1, 2,]", "json", false, &[]).unwrap_or_default();
         assert_eq!(
             out,
-            r#"{"text":"[1, 2]","fixes":[{"rule":"syntax","index":5,"safe":true}]}"#
+            r#"{"text":"[1, 2]","fixes":[{"rule":"syntax","index":5,"safe":true,"problems":[6]}]}"#
         );
     }
 
@@ -332,7 +338,7 @@ mod tests {
         let out = fix("{\"a\": [1,], \"b\": 2,}", "json", false, &[]).unwrap_or_default();
         assert_eq!(
             out,
-            r#"{"text":"{\"a\": [1], \"b\": 2}","fixes":[{"rule":"syntax","index":8,"safe":true},{"rule":"syntax","index":18,"safe":true}]}"#
+            r#"{"text":"{\"a\": [1], \"b\": 2}","fixes":[{"rule":"syntax","index":8,"safe":true,"problems":[9]},{"rule":"syntax","index":18,"safe":true,"problems":[19]}]}"#
         );
     }
 
@@ -348,7 +354,7 @@ mod tests {
         assert_eq!(
             fix(text, "json", false, &[7]).as_deref(),
             Ok(
-                r#"{"text":"[\u000a\"😀\",\u000a1]","fixes":[{"rule":"mixed-line-endings","index":7,"safe":true}]}"#
+                r#"{"text":"[\u000a\"😀\",\u000a1]","fixes":[{"rule":"mixed-line-endings","index":7,"safe":true,"problems":[7]}]}"#
             )
         );
         assert_eq!(fix(text, "json", false, &[0]).as_deref(), Ok("null"));
@@ -467,22 +473,33 @@ mod tests {
     }
 
     #[test]
-    fn a_problem_and_its_fix_share_an_index() {
-        // The playground matches a correction to its fix by index. A trailing comma is the exception:
-        // the problem is at the closing bracket, the fix at the comma before it.
-        for (text, dialect) in [("\u{feff}[1]", "json"), ("{}", "jsonl")] {
-            let problems = check(text, dialect).unwrap_or_default();
-            let fixed = fix(text, dialect, false, &[]).unwrap_or_default();
-            let index = problems
-                .split(r#""index":"#)
-                .nth(1)
-                .and_then(|r| r.split(',').next());
-            let at = format!(r#""index":{},"#, index.unwrap_or("?"));
-            assert!(
-                fixed.contains(&at),
-                "{dialect} {text:?}: {problems} vs {fixed}"
-            );
+    fn a_fix_names_the_problems_check_reports() {
+        // The playground shows a correction's fix by its `problems`, never by matching rule or
+        // message text. A trailing comma's problem is at the bracket, the fix at the comma.
+        let cases = [
+            ("\u{feff}[1]", "json", "BOM"),
+            ("{}", "jsonl", "final newline"),
+            ("[1, 2,]", "json", "trailing comma"),
+            ("{\"a\":1,\"a\":2,\"a\":3}", "json", "duplicate keys"),
+        ];
+        for (text, dialect, what) in cases {
+            let index = |out: &str, key: &str| -> Vec<String> {
+                out.split(key)
+                    .skip(1)
+                    .map(|r| r.split([',', ']']).next().unwrap_or("").to_owned())
+                    .collect()
+            };
+            let problems = index(&check(text, dialect).unwrap_or_default(), r#""index":"#);
+            let fixed = fix(text, dialect, true, &[]).unwrap_or_default();
+            let named = index(&fixed, r#""problems":["#);
+            assert!(!problems.is_empty(), "{what}");
+            // Only a problem's first index is what `check` lists before its related places.
+            for p in problems.iter().take(1) {
+                assert!(named.contains(p), "{what}: {p} not in {fixed}");
+            }
         }
+        let out = fix("{\"a\":1,\"a\":2,\"a\":3}", "json", true, &[]).unwrap_or_default();
+        assert_eq!(out.matches(r#""problems":[7,13]"#).count(), 2, "{out}");
     }
 
     #[test]

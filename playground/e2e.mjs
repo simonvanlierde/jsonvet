@@ -1,28 +1,25 @@
 // Drives the built site in Chrome through the playground's stateful flows: the saved draft and
 // Restore, the drop paths, typing that overtakes a pending load, the jump to a problem and the
-// layout at phone width. Run from the repository root, after
-// scripts/docs-site wrote site/ and with its packages installed. CHROME names another Chrome binary than /usr/bin/google-chrome.
+// layout at phone width, and that the sample's verdict and a docs page load under their CSP. Run
+// from the repository root, after scripts/docs-site wrote site/ and with its packages installed.
+// `--screenshots DIR` saves the pages' screenshots into DIR instead of running the tests. CHROME
+// names another Chrome binary than /usr/bin/google-chrome.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
+import { screenshots } from "./screenshots.mjs";
+import { serve } from "./serve.mjs";
 
 const { chromium } = createRequire(resolve("scripts/docs-site/package.json"))("playwright-core");
 
-// The pages' links are absolute under /jsonvet/, as on Pages, so the site is served at that path.
-const root = mkdtempSync(join(tmpdir(), "e2e-"));
-symlinkSync(resolve("site"), join(root, "jsonvet"));
-const port = 20000 + Math.floor(Math.random() * 20000);
-const server = spawn("python3", ["-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", root], { stdio: "ignore" });
+let server;
 let browser;
 let failed = false;
 
-async function open(width = 1280) {
+async function open(width = 1280, path = "") {
   const page = await browser.newPage({ viewport: { width, height: 800 } });
-  await page.goto(`http://127.0.0.1:${port}/jsonvet/`);
-  await page.waitForFunction(() => !document.getElementById("input").disabled);
+  await page.goto(server.base + path);
+  await page.waitForFunction(() => !document.getElementById("input")?.disabled);
   return page;
 }
 
@@ -146,6 +143,60 @@ const tests = {
     assert.ok(box.left > 0 && box.left < box.maxLeft && box.top > 0 && box.top < box.maxTop, JSON.stringify(box));
   },
 
+  async "one keystroke in 5,000 lines touches a few nodes"(page) {
+    await page.fill("#input", `[\n${"1,\n".repeat(4997)}1\n]`);
+    await page.waitForFunction(() => document.getElementById("layer").children.length === 5000);
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 500)));
+    // A record and each node it adds or removes count: replacing every row is thousands.
+    await page.evaluate(() => {
+      window.touched = 0;
+      const seen = new MutationObserver((records) => {
+        for (const r of records) window.touched += 1 + r.addedNodes.length + r.removedNodes.length;
+      });
+      for (const id of ["layer", "gutter"]) seen.observe(document.getElementById(id), { subtree: true, childList: true, attributes: true, characterData: true });
+      const input = document.getElementById("input");
+      input.focus();
+      input.setSelectionRange(2 + 3 * 2500, 2 + 3 * 2500);
+    });
+    await page.keyboard.type("2");
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 500)));
+    assert.equal(await page.locator("#layer").evaluate((el) => el.children.length), 5000);
+    const touched = await page.evaluate(() => window.touched);
+    assert.ok(touched > 0 && touched <= 10, `${touched} nodes touched`);
+  },
+
+  async "a trailing comma's note applies its own fix"(page) {
+    await page.locator('[data-dialect="json"]').check({ force: true });
+    await page.fill("#input", "[1,]");
+    await page.locator(".note .apply").click();
+    assert.equal(await page.inputValue("#input"), "[1]");
+  },
+
+  async "the gutter's problem numbers follow the text while its rows stay"(page) {
+    const numbered = () => page.locator("#gutter div[data-n]").evaluateAll((rows) => rows.map((r) => [r.textContent, r.dataset.n]));
+    await page.fill("#input", '{"a": 1,\n"a": 2}');
+    await page.waitForFunction(() => document.getElementById("gutter").children.length === 2);
+    assert.deepEqual(await numbered(), [["2", "1"]]);
+    await page.fill("#input", '{"a": 1,\n"b": 2}');
+    await page.waitForFunction(() => !document.querySelector("#gutter div[data-n]"));
+  },
+
+  async "the sample's verdict says it parses but a rule flags it"() {
+    const page = await open();
+    await page.waitForFunction(() => document.getElementById("status").textContent.includes("rules found"));
+    assert.equal(await page.textContent("#status"), "Parses as JSON5, but rules found 1 error.");
+    await page.close();
+  },
+
+  async "a docs page loads and runs its theme and search scripts under its CSP"() {
+    const page = await open(1280, "docs/usage.html");
+    // theme.js paints the header's theme button, and the search script enables the search button.
+    await page.waitForSelector("h1#_top");
+    await page.waitForSelector("#theme[data-theme]");
+    await page.waitForSelector("button[data-open-modal]:not([disabled])");
+    await page.close();
+  },
+
   async "nothing overflows sideways at 320 px"() {
     const page = await open(320);
     const wide = await page.evaluate(() => {
@@ -162,31 +213,26 @@ const tests = {
 };
 
 try {
-  // http.server takes a moment to listen; wait up to 5 s rather than race it.
-  for (let i = 0; ; i++) {
-    try {
-      await fetch(`http://127.0.0.1:${port}/jsonvet/`);
-      break;
-    } catch (e) {
-      if (i === 50) throw e;
-      await new Promise((done) => setTimeout(done, 100));
+  server = await serve();
+  browser = await chromium.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox", "--hide-scrollbars"] });
+  const shots = process.argv.indexOf("--screenshots");
+  if (shots > 0) {
+    await screenshots(browser, server.base, process.argv[shots + 1]);
+  } else {
+    for (const [name, test] of Object.entries(tests)) {
+      const page = test.length ? await open() : undefined;
+      try {
+        await test(page);
+        console.log(`ok   ${name}`);
+      } catch (e) {
+        failed = true;
+        console.error(`FAIL ${name}\n${e.stack}`);
+      }
+      await page?.close();
     }
-  }
-  browser = await chromium.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox"] });
-  for (const [name, test] of Object.entries(tests)) {
-    const page = test.length ? await open() : undefined;
-    try {
-      await test(page);
-      console.log(`ok   ${name}`);
-    } catch (e) {
-      failed = true;
-      console.error(`FAIL ${name}\n${e.stack}`);
-    }
-    await page?.close();
   }
 } finally {
   await browser?.close();
-  server.kill();
-  rmSync(root, { recursive: true });
+  server?.close();
 }
 process.exit(failed ? 1 : 0);

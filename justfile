@@ -200,9 +200,4 @@ playground PORT="8000":
         {{ target }}/wasm32-unknown-unknown/wasm/jsonvet_wasm.wasm
     node playground/smoke.mjs
     pnpm --dir scripts/docs-site run build
-    # The pages' links are absolute under /jsonvet/, as on Pages.
-    root=$(mktemp -d)
-    trap 'rm -r "$root"' EXIT
-    ln -s "$PWD/site" "$root/jsonvet"
-    echo "http://127.0.0.1:{{ PORT }}/jsonvet/"
-    python3 -m http.server {{ PORT }} --bind 127.0.0.1 --directory "$root"
+    node playground/serve.mjs {{ PORT }}

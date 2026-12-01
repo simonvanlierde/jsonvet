@@ -66,12 +66,12 @@ Other workflows:
   deploys it from main. It builds `docs/*.md` into the site's `docs/` pages with Starlight in
   `scripts/docs-site` (`pnpm test` there checks every link, every anchor and every inline script's
   hash in the page's policy). On a pull
-  request it also keeps screenshots of the page and three docs pages (`playground/screenshots.sh`:
+  request it also keeps screenshots of the page and three docs pages (`node playground/e2e.mjs --screenshots DIR`:
   desktop and phone, light and dark) as the `playground-screenshots` artifact for 14 days, and a
   comment on the pull request links the newest one. `just playground [PORT]` runs the site and
   playground tests and checks the WASM build. Then it serves the site at
   <http://127.0.0.1:8000/jsonvet/>, or at the port you pass. CI also optimizes the WASM with `wasm-opt`, stamps assets with the commit SHA
-  and runs the Chrome smoke check.
+  and runs the Chrome checks (`playground/e2e.mjs`).
 - A pull request that touches the playground, is open, not a draft and not from a bot or a fork,
   also gets a preview at its own `jsonvet-playground-pr-<number>` Worker on workers.dev (the
   `preview` job in `pages.yml`). `preview-retire.yml` deletes that Worker when the pull request
