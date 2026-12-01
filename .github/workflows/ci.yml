@@ -44,7 +44,8 @@ jobs:
           fetch-depth: 2 # the merge commit and the base branch
       - id: diff
         run: |
-          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/files"
+          # --no-renames: a file moved into an excluded folder must still list its old path.
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/files"
           cat "$RUNNER_TEMP/files"
           if grep -Eqx 'README\.md|docs/(usage|format)\.md|docs/json-output\.schema\.json' "$RUNNER_TEMP/files" ||
             grep -Evqx '(docs|editors|playground|conformance|scripts/docs-site|\.github/ISSUE_TEMPLATE)/.*|[A-Z_]+\.md|\.github/pull_request_template\.md|CITATION\.cff|codemeta\.json|citesync\.toml|wrangler\.preview\.jsonc' "$RUNNER_TEMP/files"; then
