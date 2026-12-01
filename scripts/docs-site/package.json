@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@astrojs/markdown-satteri": "0.4.10",
-    "@astrojs/starlight": "0.43.2",
+    "@astrojs/starlight": "0.43.1",
     "astro": "7.4.13",
     "marked": "18.3.0"
   },
