@@ -8,7 +8,6 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 mod common;
 
@@ -347,7 +346,7 @@ fn only_regular_files_are_read() {
     let dir = workdir(&[("real.json", "[1,")]);
     symlink("/dev/zero", dir.join("zero.json")).expect("symlink");
     symlink("real.json", dir.join("link.json")).expect("symlink");
-    let fifo = Command::new("mkfifo")
+    let fifo = std::process::Command::new("mkfifo")
         .arg(dir.join("fifo.json"))
         .status()
         .expect("run mkfifo");

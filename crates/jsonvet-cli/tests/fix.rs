@@ -9,7 +9,7 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 mod common;
 
@@ -247,7 +247,7 @@ fn a_write_keeps_the_mode_leaves_no_temp_file_and_follows_a_symlink() {
 fn a_temp_name_taken_by_another_file_is_left_alone() {
     let dir = workdir(&[("c.json", "[1,]")]);
     // The shell's pid is the child's after `exec`, and the first name it tries ends in `-0`.
-    let out = Command::new("sh")
+    let out = std::process::Command::new("sh")
         .args([
             "-c",
             "echo keep > .c.json.jsonvet-$$-0; exec \"$0\" --fix c.json",
