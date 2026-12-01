@@ -1966,6 +1966,25 @@ fn list_rules_and_explain() {
         out.starts_with("syntax (error)\n    the first syntax error"),
         "{out}"
     );
+    let (code, out) = jsonvet(&dir, &["--list-rules", "--format", "text"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("syntax (error)"), "{out}");
+    let rejected: [&[&str]; 4] = [
+        &["--format", "json", "--list-rules"],
+        &["--list-rules", "--format", "json"],
+        &["--explain=syntax", "--format=json"],
+        &["--format=sarif", "--explain=syntax"],
+    ];
+    for args in rejected {
+        let (code, out, err) = jsonvet_stderr(&dir, args);
+        // The usage error comes in the format asked for, so it may be on standard output.
+        assert_eq!(code, 2, "{args:?}");
+        assert!(
+            format!("{out}{err}").contains("print text only"),
+            "{args:?} {out} {err}"
+        );
+        assert!(!out.contains("syntax (error)"), "{args:?} {out}");
+    }
     let (code, out) = jsonvet(&dir, &["--explain", "duplicate-key"]);
     assert_eq!(code, 0);
     assert!(
