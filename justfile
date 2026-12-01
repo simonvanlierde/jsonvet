@@ -15,12 +15,22 @@ setup:
     git submodule update --init
     prek install
 
-# ci.yml `lint`.
+# cargo deny runs first, so a failure in a later check cannot hide a new RustSec advisory on
+# the weekly run. prek runs the repo's Python (the hook placeholder and scripts/) and the workflows
+# through the ruff and zizmor hooks in .pre-commit-config.yaml, so its revs are the only ruff and
+# zizmor pins, and citesync, so the citation files cannot drift in a commit made without the
+# hooks. Only these: the other hooks guard commits or repeat the cargo steps. check-versions.py:
+# the crates and the placeholder's wheel pin name one release. Zenodo reads CITATION.cff on each
+# release and refuses a file the schema rejects; the schema allows a licence list, but Zenodo
+# takes one id (3.4.0 and 3.5.0 failed with a list). matrix-check: the conformance page is
+# rendered from conformance/results/, and the parser runs stay local. `run.py --check`: a parser
+# or image bump must come with a matrix re-run, so the results say what ran.
+[doc("ci.yml `lint`, which runs this recipe.")]
 lint:
+    cargo deny check --hide-inclusion-graph advisories bans licenses sources
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
-    cargo deny check --hide-inclusion-graph advisories bans licenses sources
     prek run ruff-check ruff-format zizmor citesync --all-files --show-diff-on-failure
     uv run scripts/check-versions.py
     cargo metadata --locked --manifest-path crates/jsonvet-python/Cargo.toml --format-version 1 > /dev/null
@@ -81,7 +91,7 @@ matrix:
 matrix-lock:
     uv run conformance/run.py --lock
 
-# ci.yml `lint`: the rendered page is up to date. Fails on uncommitted edits to those files.
+# `just lint`: the rendered page is up to date. Fails on uncommitted edits to those files.
 matrix-check:
     uv run conformance/report.py
     git diff --exit-code docs/conformance.md docs/conformance.json README.md

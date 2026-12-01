@@ -69,40 +69,16 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
-          tool: cargo-deny@0.22.0
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo doc --workspace --no-deps --locked
-        env:
-          RUSTDOCFLAGS: -D warnings
-      - run: cargo deny check --hide-inclusion-graph advisories bans licenses sources
+          tool: cargo-deny@0.22.0,just@1.45.0,prek@0.5.11
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
           save-cache: ${{ github.event_name != 'pull_request' }}
-      # The repo's Python (the hook placeholder and scripts/) and the workflows, through the ruff
-      # and zizmor hooks in .pre-commit-config.yaml, so its revs are the only ruff and zizmor pins,
-      # and citesync, so the citation files cannot drift in a commit made without the hooks.
-      # Only these: the other hooks guard commits or repeat the cargo steps above.
-      - run: uvx prek@0.5.11 run ruff-check ruff-format zizmor citesync --all-files --show-diff-on-failure
+      # The checks and why each runs: the justfile's lint recipe.
+      - run: just lint
         # The token turns on zizmor's online audits, so a stale pin comment fails here too.
         env:
           GH_TOKEN: ${{ github.token }}
-      # The crates and the placeholder's wheel pin name one release.
-      - run: uv run scripts/check-versions.py
-      - name: Check the separate Python bindings lockfile
-        run: cargo metadata --locked --manifest-path crates/jsonvet-python/Cargo.toml --format-version 1 > /dev/null
-      # Nothing else compiles the bindings crate.
-      - name: Check the Python bindings compile
-        run: cargo check --locked --manifest-path crates/jsonvet-python/Cargo.toml
-      # Zenodo reads CITATION.cff on each release and refuses a file the schema rejects.
-      - run: uvx cffconvert@2.0.0 --validate -i CITATION.cff
-      # The schema allows a licence list, but Zenodo takes one id (3.4.0 and 3.5.0 failed with a list).
-      - run: uvx cffconvert@2.0.0 -f zenodo -i CITATION.cff | jq -e '.license.id | type == "string"'
-      # The conformance page is rendered from conformance/results/; the parser runs stay local.
-      - run: uv run conformance/report.py && git diff --exit-code docs/conformance.md docs/conformance.json README.md
-      # A parser or image bump must come with a matrix re-run, so the results say what ran.
-      - run: uv run conformance/run.py --check
 
   # The VS Code client in editors/vscode: lint, types, unit tests and the bundle `just vsix` packages.
   # It also runs the docs pages' tests, which check links into README.md, tests/ and the rest of
