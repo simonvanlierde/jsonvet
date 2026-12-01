@@ -373,11 +373,10 @@ jobs:
       - working-directory: editors/vscode
         run: pnpm exec vsce publish --oidc --skip-duplicate --packagePath ../../vsix/jsonvet-*-*.vsix
 
-  # Open VSX takes its first version of an extension only with a token, so the first release
-  # sets OVSX_PAT in the `open-vsx` environment. Once a trusted publisher is registered, the secret
-  # is deleted, and ovsx, given no token, exchanges the job's OIDC token instead. A token always
-  # wins over that. The registration does not check the ref, so the environment's v* tag rule and
-  # approval do. With neither a token nor a registration the job fails.
+  # The Open VSX extension trusts this workflow and the `open-vsx` environment. The registration
+  # does not check the ref, so the environment's v* tag rule and approval do.
+  # --trusted-publishing fails the job when no OIDC token can be exchanged, rather than falling
+  # back to a stored token.
   publish-open-vsx:
     needs: [build-vsix, github-release, publish-jsonvet, publish-crates]
     if: ${{ !contains(github.ref_name, '-') }}
@@ -406,9 +405,7 @@ jobs:
       - working-directory: editors/vscode
         run: pnpm install --frozen-lockfile --ignore-scripts
       - working-directory: editors/vscode
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: pnpm exec ovsx publish --skip-duplicate --packagePath ../../vsix/jsonvet-*.vsix
+        run: pnpm exec ovsx publish --trusted-publishing --skip-duplicate --packagePath ../../vsix/jsonvet-*.vsix
 
   # Publishes the draft once every package is up. Only the newest vX.Y.Z becomes the latest
   # release, so a patch to an older minor or a pre-release does not take over the release page.
