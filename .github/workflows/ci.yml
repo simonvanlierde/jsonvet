@@ -247,7 +247,8 @@ jobs:
 
   # Code paths that could turn quadratic stay linear, by valgrind's instruction counts at n and 10n:
   # crates/jsonvet-cli/tests/scaling.rs. The diff_json5 fuzz target builds on stable without
-  # cargo-fuzz, which is enough to time json5 in it.
+  # cargo-fuzz, which is enough to time json5 in it. Then jsonvet against check-json5 1.4.1, file
+  # by file (docs/design.md). One job, so both use one fat-LTO release build and its cache.
   scaling:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
@@ -257,17 +258,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: true # tests/json5-tests, which the differential test samples
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.PINNED_UV }}
+          save-cache: ${{ github.event_name != 'pull_request' }}
       - run: sudo apt-get update && sudo apt-get install -y valgrind
       - run: cargo build --release --manifest-path fuzz/Cargo.toml --bin diff_json5
       - run: cargo test --release --locked -p jsonvet-cli --test scaling -- --ignored
         env:
           JSONVET_DIFF_JSON5: ${{ github.workspace }}/fuzz/target/release/diff_json5
+      # This step and the next run after a failed scaling test too, so one cannot hide the other.
+      - if: ${{ !cancelled() }}
+        run: cargo build --release --locked -p jsonvet-cli
+      # A new sample each run; rerun a failure locally with the seed printed here.
+      - name: Compare with check-json5 on 5,000 cases
+        if: ${{ !cancelled() }}
+        env:
+          SEED: ${{ github.run_id }}
+        run: |
+          echo "seed: $SEED (uv run scripts/differential.py --cases 5000 --seed $SEED)"
+          uv run scripts/differential.py --cases 5000 --seed "$SEED"
 
   # Instruction counts under callgrind for `check` (crates/jsonvet/benches/check.rs) and for whole
   # `--schema` runs (crates/jsonvet-cli/benches/schema.rs). On a pull request the job counts the
@@ -320,36 +337,6 @@ jobs:
           cargo bench --locked -p jsonvet-cli --bench schema -- --baseline=base | tee -a counts.txt || status=$?
           { echo '```text'; sed 's/\x1b\[[0-9;]*m//g' counts.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
-
-  # jsonvet against check-json5 1.4.1, file by file; see docs/design.md.
-  differential:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          submodules: true
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.event_name != 'pull_request' }}
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: ${{ env.PINNED_UV }}
-          save-cache: ${{ github.event_name != 'pull_request' }}
-      - run: cargo build --release --locked -p jsonvet-cli
-      # A new sample each run; rerun a failure locally with the seed printed here.
-      - name: Compare on 5,000 cases
-        env:
-          SEED: ${{ github.run_id }}
-        run: |
-          echo "seed: $SEED (uv run scripts/differential.py --cases 5000 --seed $SEED)"
-          uv run scripts/differential.py --cases 5000 --seed "$SEED"
 
   # The wheel, built the way the release does, and the hook as users install it, on every OS:
   # pre-commit and prek install this repository, and its placeholder setup.py pins the jsonvet
@@ -553,7 +540,7 @@ jobs:
   # this one. `always()` and not `!cancelled()`, so a cancelled run fails here instead of leaving a
   # skipped check, which the ruleset counts as passed.
   ci-ok:
-    needs: [lint, vscode, test, msrv, python, attestation, scaling, bench, differential, hook, action, packaging]
+    needs: [lint, vscode, test, msrv, python, attestation, scaling, bench, hook, action, packaging]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

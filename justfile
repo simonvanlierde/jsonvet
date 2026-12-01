@@ -48,7 +48,7 @@ counts *ARGS:
     cargo bench --locked -p jsonvet --bench check -- {{ ARGS }}
     cargo bench --locked -p jsonvet-cli --bench schema -- {{ ARGS }}
 
-# ci.yml `differential`: jsonvet against check-json5 1.4.1 on generated files (CI samples 5,000).
+# ci.yml `scaling`, after the scaling test: jsonvet against check-json5 1.4.1 on generated files (CI samples 5,000).
 differential CASES="5000" SEED="7":
     cargo build --release --locked -p jsonvet-cli
     uv run scripts/differential.py --cases {{ CASES }} --seed {{ SEED }} --jsonvet {{ target }}/release/jsonvet

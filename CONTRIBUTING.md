@@ -42,8 +42,8 @@ where CI fails.
   `cfg(windows)` warns only on its own OS.
 - `scripts/test-action.sh`, the Action script's tests, which `test` runs on Linux and on macOS
   under bash 3.2. Run `bash scripts/test-action.sh` yourself when you change `scripts/action.sh`.
-- `msrv`, `python`, `scaling`, `bench` and `differential`: `just msrv`, `just python`,
-  `just scaling`, `just counts` and `just differential`.
+- `msrv`, `python`, `scaling` and `bench`: `just msrv`, `just python`, `just scaling` with
+  `just differential`, and `just counts`.
 - `vscode`, the extension in `editors/vscode`: `cd editors/vscode && pnpm install --frozen-lockfile
   && pnpm run check && pnpm test && pnpm run build`.
   The job also runs the docs pages' tests (`pnpm --dir scripts/docs-site test`), which build the

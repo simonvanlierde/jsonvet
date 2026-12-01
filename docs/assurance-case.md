@@ -102,4 +102,4 @@ Actions is reported upstream (SECURITY.md, "Scope").
   request and every Monday.
 - **Bugs not caught by review.** Every cargo-fuzz target runs for 30 seconds on each pull request
   that touches the library, and for 20 minutes each every week, weekly mutation testing, a differential test
-  against check-json5 1.4.1 on every pull request, and clippy's pedantic lints as errors.
+  against check-json5 1.4.1 on every pull request that changes code, and clippy's pedantic lints as errors.
