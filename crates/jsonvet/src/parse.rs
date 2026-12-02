@@ -1955,9 +1955,10 @@ mod tests {
     use super::{
         Key, Keys, LINEAR_KEYS, digit_run, plain_bytes, plain_run, short_hash, spread, string_stops,
     };
-    use super::{State, walk_scan};
     use crate::problem::{Detail, SyntaxError, SyntaxKind};
     use crate::{Config, Dialect, Problem, Severity};
+
+    use super::State;
 
     type Case = (&'static str, Dialect, Option<(State, usize)>);
 
@@ -2036,7 +2037,7 @@ mod tests {
         ] {
             let mut config = Config::new(dialect);
             config.max_syntax_errors = 1;
-            let walked = walk_scan::<false>(text, 0..text.len(), &config, None, None);
+            let walked = super::walk_scan::<false>(text, 0..text.len(), &config, None, None);
             assert_eq!(walked.problems, expected, "{text:?}");
         }
     }
@@ -2045,7 +2046,7 @@ mod tests {
     fn recovery_consumes_the_saved_state_of_a_failed_document() {
         for (text, dialect, failed) in MANY_ERRORS {
             let config = Config::new(dialect);
-            let walked = walk_scan::<false>(text, 0..text.len(), &config, None, None);
+            let walked = super::walk_scan::<false>(text, 0..text.len(), &config, None, None);
             assert_eq!(
                 walked.failed_before_and_after_recovery,
                 [failed, None],
