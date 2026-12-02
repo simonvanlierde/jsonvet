@@ -1225,7 +1225,8 @@ fn duplicate_keys_keep_their_order_when_sorted() {
 
 #[test]
 fn the_sort_keys_example_in_the_docs_is_what_the_formatter_writes() {
-    let docs = include_str!("../../../docs/format.md");
+    // A Windows checkout can have CRLF line ends.
+    let docs = include_str!("../../../docs/format.md").replace("\r\n", "\n");
     let section = &docs[docs.find("## sort-keys").expect("the section")..];
     let blocks: Vec<&str> = section
         .split("```jsonc\n")
