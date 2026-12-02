@@ -15,9 +15,9 @@ use jsonvet::{Config, Fixed, Problem, Severity, Utf16Index};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use serde_json::{Value, json};
 
-use crate::EditorSchema;
 use crate::args::ConfigSource;
 use crate::settings::{Resolver, Settings};
+use crate::{EditorSchema, Incomplete};
 use crate::{editorconfig, format, frame, messages, rules, sarif, settings};
 
 /// The code action kind of the action that applies every safe fix, which editors can run on save.
@@ -331,12 +331,19 @@ fn superseded(note: &Notification, queue: &VecDeque<Message>) -> bool {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HoverMarkup {
+    Plaintext,
+    Markdown,
+}
+
 /// The client's capabilities, settings and workspace folders.
 struct Client {
     /// The workspace folders, as paths: none when the client named none.
     roots: Vec<PathBuf>,
     /// Positions in UTF-8 bytes, not UTF-16 units.
     utf8: bool,
+    hover_markup: HoverMarkup,
     /// Workspace edits that name the version of the document they edit.
     versioned: bool,
     /// Code action data is preserved and the client resolves edits when it needs them.
@@ -369,6 +376,17 @@ impl Client {
         Self {
             roots,
             utf8,
+            hover_markup: params
+                .pointer("/capabilities/textDocument/hover/contentFormat")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find_map(|value| match value.as_str()? {
+                    "plaintext" => Some(HoverMarkup::Plaintext),
+                    "markdown" => Some(HoverMarkup::Markdown),
+                    _ => None,
+                })
+                .unwrap_or(HoverMarkup::Plaintext),
             resolve: flag("/capabilities/textDocument/codeAction/dataSupport")
                 && params
                     .pointer("/capabilities/textDocument/codeAction/resolveSupport/properties")
@@ -394,7 +412,8 @@ fn recheck_all<'a>(
     documents.iter_mut().filter_map(|(uri, document)| {
         let path = path_of(uri)?;
         let (diagnostics, schemas, editor) = diagnostics(uri, &path, &document.text, client);
-        document.scans.editor = OnceCell::from(editor);
+        document.scans.editor =
+            editor.map_or_else(OnceCell::new, |editor| OnceCell::from(Some(editor)));
         document.schemas = schemas;
         let version = document.version.clone();
         Some(Message::Notification(publish(uri, version, diagnostics)))
@@ -458,8 +477,8 @@ fn update(
             };
             *revision = revision.checked_add(1)?;
             let mut scans = Scans::default();
-            if !superseded {
-                scans.editor = OnceCell::from(editor);
+            if let Some(editor) = editor {
+                scans.editor = OnceCell::from(Some(editor));
             }
             let document = Document {
                 text,
@@ -571,9 +590,15 @@ fn diagnostics(
     let lines = Lines::new(text, client.utf8);
     let schemas = RefCell::new(BTreeSet::new());
     let checked = resolver(path, &client.roots).and_then(|r| {
-        crate::check_file(path, text, r, &|path| {
-            schemas.borrow_mut().insert(settings::lexical(path));
-        })
+        crate::check_file(
+            path,
+            text,
+            r,
+            &|path| {
+                schemas.borrow_mut().insert(settings::lexical(path));
+            },
+            Incomplete::Watch,
+        )
     });
     let schemas = schemas.into_inner();
     let ((report, schema_errors), editor) = match checked {
@@ -1144,6 +1169,7 @@ mod tests {
             roots: vec![dir.clone()],
             utf8: false,
             versioned: false,
+            hover_markup: super::HoverMarkup::Plaintext,
             resolve: false,
             max_problems: usize::MAX,
         };
@@ -1191,6 +1217,7 @@ mod tests {
             roots: vec![dir.clone()],
             utf8: false,
             versioned: false,
+            hover_markup: super::HoverMarkup::Plaintext,
             resolve: true,
             max_problems: usize::MAX,
         };
@@ -1259,6 +1286,7 @@ mod tests {
                         roots: vec![dir.clone()],
                         utf8,
                         versioned,
+                        hover_markup: super::HoverMarkup::Plaintext,
                         resolve: false,
                         max_problems: usize::MAX,
                     };
@@ -1729,6 +1757,121 @@ mod tests {
         client.diagnostics();
         assert_eq!(ask(&mut client), Value::Null);
         client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_review_keeps_edits_local_and_matches_bare_enum_values() {
+        let dir = folder("review-edits");
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{"properties":{"theme":{"enum":["dark","urn:one","urn:two"]},"field:kind":{},"note":{}}}"#,
+        )
+        .expect("schema");
+        let (mut client, _) = Client::start(&json!({}));
+        for (i, (marked, edit, trailing)) in [
+            ("'th|: ':dark'}", None, ""),
+            ("'th|: [':dark']}", None, ""),
+            ("theme:'d|, ',other':0}", None, ""),
+            ("'th|': ':dark'}", Some("\"theme\""), ": ':dark'}"),
+            ("theme:'d|', ',other':0}", Some("\"dark\""), ", ',other':0}"),
+            ("theme: da|}", Some("\"dark\""), "}"),
+            ("theme: 'urn|:one'}", Some("\"urn:one\""), "}"),
+            ("'fi|eld:kind': 1}", Some("\"field:kind\""), ": 1}"),
+            (
+                r#""th|":0,"note":"theme":1}"#,
+                Some("\"theme\""),
+                r#":0,"note":"theme":1}"#,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (before, after) = marked.split_once('|').expect("cursor");
+            let before = format!("{{$schema:'s.json', {before}");
+            let text = format!("{before}{after}");
+            let file = uri(&dir.join(format!("case-{i}.json5")));
+            client.open(&file, &text);
+            let result = client.request("textDocument/completion", json!({
+                "textDocument": {"uri": file}, "position": {"line": 0, "character": before.len()}
+            }));
+            assert_eq!(
+                result[0]["textEdit"]["newText"].as_str(),
+                edit,
+                "{marked}: {result}"
+            );
+            if marked.starts_with("theme:") && edit.is_some() {
+                assert_eq!(result[0]["kind"], 12);
+            }
+            if let Some(expected) = edit {
+                let span = Lines::new(&text, false).range(result[0]["textEdit"].get("range"));
+                assert_eq!(&text[span.end..], trailing, "{marked}: {expected}");
+            }
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_review_combines_enum_constraints_and_negotiates_coherent_hover() {
+        let dir = folder("review-combinators");
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{
+            "allOf":[{"properties":{"mode":{"enum":[1,"shared","alpha"]}}}],
+            "properties":{"mode":{"anyOf":[
+                {"title":"*Alpha*","enum":[1.0,"shared","beta"]},
+                {"description":"Only in the other branch","enum":["gamma"]}
+            ]}}
+        }"#,
+        )
+        .expect("schema");
+        let text = "{$schema:'s.json', mode: }";
+        let file = uri(&dir.join("a.json5"));
+        for (formats, kind, expected) in [
+            (
+                json!(["markdown"]),
+                "markdown",
+                "\\*Alpha\\*\n\n---\n\nOnly in the other branch",
+            ),
+            (
+                json!(["plaintext", "markdown"]),
+                "plaintext",
+                "*Alpha*\n\n---\n\nOnly in the other branch",
+            ),
+        ] {
+            let (mut client, _) = Client::start(&json!({
+                "textDocument": {"hover": {"contentFormat": formats}}
+            }));
+            client.open(&file, text);
+            let ask = |client: &mut Client, method: &str, at: usize| {
+                client.request(
+                    method,
+                    json!({
+                        "textDocument": {"uri": file}, "position": {"line": 0, "character": at}
+                    }),
+                )
+            };
+            let items = ask(&mut client, "textDocument/completion", text.len() - 1);
+            let labels: Vec<_> = items
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|v| &v["label"])
+                .collect();
+            assert!(
+                labels == [&json!("1"), &json!("\"shared\"")]
+                    || labels == [&json!("1.0"), &json!("\"shared\"")],
+                "{labels:?}"
+            );
+            let hover = ask(
+                &mut client,
+                "textDocument/hover",
+                text.find("mode").expect("key") + 1,
+            );
+            assert_eq!(hover["contents"], json!({"kind": kind, "value": expected}));
+            client.stop();
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -3170,9 +3313,15 @@ mod tests {
         let check = |text: &str| {
             let resolver =
                 super::resolver(&file, std::slice::from_ref(&workspace)).expect("settings");
-            let ((_, errors), _) = crate::check_file(&file, text, resolver, &|path| {
-                observed.borrow_mut().push(path.to_owned());
-            })
+            let ((_, errors), _) = crate::check_file(
+                &file,
+                text,
+                resolver,
+                &|path| {
+                    observed.borrow_mut().push(path.to_owned());
+                },
+                super::Incomplete::Watch,
+            )
             .expect("checked");
             assert!(!errors.is_empty(), "the outside schema is refused");
             assert!(
@@ -3260,6 +3409,7 @@ mod tests {
         let server = super::Client {
             roots: Vec::new(),
             utf8: false,
+            hover_markup: super::HoverMarkup::Plaintext,
             resolve: false,
             max_problems: usize::MAX,
             versioned: false,

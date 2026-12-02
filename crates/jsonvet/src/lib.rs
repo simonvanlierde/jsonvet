@@ -49,7 +49,9 @@ mod unicode;
 mod utf16;
 
 pub use dialect::{Dialect, UnknownDialect};
-pub use editor::{Cursor, CursorKind, EditorStep, editor_cursor, editor_schema};
+pub use editor::{
+    Cursor, CursorKind, EditorStep, editor_cursor, editor_existing_keys, editor_schema,
+};
 pub use event::{Event, EventKind};
 #[doc(hidden)]
 pub use fixes::{Fix, Fixed, try_fix};

@@ -1,6 +1,6 @@
 //! Cursor context for completion and hover, including in an unfinished document.
 
-use std::{borrow::Cow, collections::BTreeSet, ops::Range};
+use std::{borrow::Cow, collections::HashSet, ops::Range};
 
 use crate::parse::editor_key;
 use crate::tokens::{Kind, Lexer, Tok};
@@ -15,11 +15,8 @@ pub enum EditorStep<'a> {
 
 /// The kind of edit or lookup at the cursor.
 #[doc(hidden)]
-pub enum CursorKind<'a> {
-    Property {
-        existing: BTreeSet<Cow<'a, str>>,
-        has_colon: bool,
-    },
+pub enum CursorKind {
+    Property { object: usize, has_colon: bool },
     Value,
     Hover,
 }
@@ -29,7 +26,7 @@ pub enum CursorKind<'a> {
 pub struct Cursor<'a> {
     pub span: Range<usize>,
     pub path: Vec<EditorStep<'a>>,
-    pub kind: CursorKind<'a>,
+    pub kind: CursorKind,
     pub decoded_prefix: Option<Cow<'a, str>>,
 }
 
@@ -103,6 +100,9 @@ pub fn editor_cursor<'a>(
         if token.kind == Kind::Atom && at >= start && (at < end || at == end && !hover) {
             // An unclosed quote can lex the rest of the line as its content, including a
             // closing brace or another value. Do not remove anything after the caret.
+            if !hover && !token.unterminated && ambiguous_quote(text, config, start..end, at) {
+                return None;
+            }
             let end = if token.unterminated {
                 lexer.at = at;
                 at
@@ -144,15 +144,8 @@ pub fn editor_cursor<'a>(
             State::Key => {
                 let frame = stack.pop()?;
                 let has_colon = next.is_some_and(|t| t.kind == Kind::Colon);
-                let existing = object_keys(
-                    Lexer {
-                        at: frame.open + 1,
-                        ..lexer
-                    },
-                    span.start,
-                );
                 CursorKind::Property {
-                    existing,
+                    object: frame.open,
                     has_colon,
                 }
             }
@@ -173,6 +166,17 @@ pub fn editor_cursor<'a>(
         kind,
         decoded_prefix,
     })
+}
+
+/// A malformed document can make a later token's opening quote look like the end of this atom.
+fn ambiguous_quote(text: &str, config: &Config, span: Range<usize>, at: usize) -> bool {
+    at < span.end - 1
+        && text[span.start..].starts_with(['"', '\''])
+        && text[at..span.end - 1].contains([':', ',', '}', ']'])
+        && crate::check(text, config)
+            .problems()
+            .iter()
+            .any(|problem| problem.rule() == crate::Rule::Syntax)
 }
 
 fn advance<'a>(
@@ -253,42 +257,68 @@ pub fn editor_schema(text: &str, dialect: Dialect) -> Option<(usize, Cow<'_, str
         return None;
     }
     let raw = |token: Tok| &text[token.start as usize..token.end as usize];
-    let mut tokens = object_tokens(lexer).peekable();
-    let mut after_colon = false;
-    while let Some(token) = tokens.next() {
-        if !after_colon
-            && token.kind == Kind::Atom
-            && tokens.peek().is_some_and(|next| next.kind == Kind::Colon)
-            && editor_key(raw(token), dialect).as_deref() == Some("$schema")
-        {
-            tokens.next();
-            let value = tokens.next()?;
+    for (key, value) in object_members(lexer) {
+        if editor_key(raw(key), dialect).as_deref() == Some("$schema") {
+            let value = value?;
             let text = raw(value);
             if value.kind != Kind::Atom || !text.starts_with(['"', '\'']) {
                 return None;
             }
             return Some((value.start as usize, editor_key(text, dialect)?));
         }
-        after_colon = token.kind == Kind::Colon;
     }
     None
 }
 
-/// Include keys on both sides of the cursor, but not the key being replaced.
-fn object_keys(lexer: Lexer<'_>, replacing: usize) -> BTreeSet<Cow<'_, str>> {
-    let (text, dialect) = (lexer.text, lexer.dialect);
+/// Existing keys that can affect completion, except the key under edit.
+#[doc(hidden)]
+pub fn editor_existing_keys(
+    text: &str,
+    dialect: Dialect,
+    object: usize,
+    replacing: usize,
+    wanted: impl Fn(&str) -> bool,
+) -> HashSet<Cow<'_, str>> {
+    let Some(at) = object
+        .checked_add(1)
+        .filter(|&at| text.is_char_boundary(at))
+    else {
+        return HashSet::new();
+    };
+    let lexer = Lexer { text, at, dialect };
+    object_members(lexer)
+        .filter_map(|(key, _)| {
+            let start = key.start as usize;
+            if start == replacing {
+                return None;
+            }
+            let raw = text.get(start..key.end as usize)?;
+            // Most keys have no escapes. Skip irrelevant ones before invoking the key parser.
+            let bare = raw
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .or_else(|| raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+                .unwrap_or(raw);
+            if !raw.contains('\\') && !wanted(bare) {
+                return None;
+            }
+            editor_key(raw, dialect).filter(|key| wanted(key))
+        })
+        .collect()
+}
+
+/// Only keys belong in either the schema declaration search or the duplicate key check.
+fn object_members(lexer: Lexer<'_>) -> impl Iterator<Item = (Tok, Option<Tok>)> {
     let mut tokens = object_tokens(lexer).peekable();
-    let mut keys = BTreeSet::new();
-    while let Some(token) = tokens.next() {
-        if token.kind == Kind::Atom
-            && token.start as usize != replacing
-            && tokens.peek().is_some_and(|next| next.kind == Kind::Colon)
-            && let Some(key) = editor_key(&text[token.start as usize..token.end as usize], dialect)
-        {
-            keys.insert(key);
+    std::iter::from_fn(move || {
+        loop {
+            let key = tokens.next()?;
+            if key.kind == Kind::Atom && tokens.peek().is_some_and(|t| t.kind == Kind::Colon) {
+                tokens.next();
+                return Some((key, tokens.next()));
+            }
         }
-    }
-    keys
+    })
 }
 
 /// The direct tokens in an object, starting after its opening brace.

@@ -73,6 +73,14 @@ pub(crate) fn jobs(
 /// A schema, or why it cannot be used.
 pub(crate) type Loaded = Result<Arc<Schema>, String>;
 
+#[derive(Default, PartialEq, Eq)]
+pub(crate) enum Incomplete {
+    #[default]
+    Ignore,
+    Watch,
+    Read,
+}
+
 /// The schemas `--schema`, config files and `$schema` keys name, each read once, by canonical
 /// path and whether its errors are quiet.
 #[derive(Default)]
@@ -91,7 +99,7 @@ pub(crate) struct Schemas {
     /// `--require-schema-files`: a missing `$schema` file is an error, not a note.
     require_files: bool,
     /// Editor requests need the schema even when the document is not ready to validate.
-    incomplete: bool,
+    incomplete: Incomplete,
 }
 
 /// The schema a file's own `$schema` names: none if it is not there, or why it cannot be used.
@@ -112,9 +120,9 @@ impl Schemas {
         }
     }
 
-    pub(crate) fn for_editor() -> Self {
+    pub(crate) fn for_editor(incomplete: Incomplete) -> Self {
         Self {
-            incomplete: true,
+            incomplete,
             ..Self::default()
         }
     }
@@ -395,7 +403,7 @@ pub(crate) fn check_own_schema<'t>(
     settings: &Settings,
     schemas: &Schemas,
     root: &impl Fn(&Path) -> PathBuf,
-    load: &impl Fn(&Path, bool) -> Loaded,
+    load: &impl Fn(&Path, bool) -> Own,
     parts: usize,
 ) -> (Checked<'t>, Option<Arc<Schema>>) {
     let config = settings.config_for(name, text);
@@ -406,7 +414,7 @@ pub(crate) fn check_own_schema<'t>(
     let syntax_error = report.problems().iter().any(|p| p.rule() == Rule::Syntax);
     let found = if !syntax_error {
         own.found
-    } else if schemas.incomplete && (own.found.is_some() || !own.done) {
+    } else if schemas.incomplete != Incomplete::Ignore && (own.found.is_some() || !own.done) {
         own.found.or_else(|| {
             let (offset, path) = jsonvet::editor_schema(text, config.dialect())?;
             local_path(offset, &path)
@@ -429,7 +437,10 @@ pub(crate) fn check_own_schema<'t>(
                 .insert(settings::lexical(&folder.join(&path)));
             return Ok(None);
         }
-        load(&folder.join(&path), true).map(Some)
+        load(
+            &folder.join(&path),
+            !syntax_error || schemas.incomplete == Incomplete::Read,
+        )
     });
     if syntax_error {
         return ((report, Vec::new()), own.ok().flatten());
@@ -472,6 +483,41 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{Schema, Schemas, Settings};
+
+    #[test]
+    fn incomplete_schema_is_watched_without_compiling_for_diagnostics() {
+        let dir =
+            std::env::temp_dir().join(format!("jsonvet-incomplete-schema-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let schema = dir.join("s.json");
+        std::fs::write(&schema, "{}").expect("schema");
+        let name = dir.join("a.json");
+        let settings = Settings::default();
+        for (mode, expected_read) in [
+            (super::Incomplete::Watch, false),
+            (super::Incomplete::Read, true),
+        ] {
+            let schemas = Schemas::for_editor(mode);
+            let observed = std::cell::Cell::new(None);
+            let ((report, findings), _) = super::check_own_schema(
+                &name.to_string_lossy(),
+                r#"{"p": , "$schema":"s.json"}"#,
+                &settings,
+                &schemas,
+                &|_| dir.clone(),
+                &|path, read| {
+                    assert_eq!(path, schema);
+                    observed.set(Some(read));
+                    Ok(None)
+                },
+                1,
+            );
+            assert_eq!(observed.get(), Some(expected_read));
+            assert_eq!(report.problems()[0].rule(), jsonvet::Rule::Syntax);
+            assert_eq!(findings.len(), 0);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn every_spelling_of_a_schema_path_reads_it_once() {
@@ -622,7 +668,7 @@ mod tests {
             &settings,
             &schemas,
             &root,
-            &load,
+            &|path, _| load(path, true).map(Some),
             1,
         );
         assert_eq!(report.problems().len(), 1);

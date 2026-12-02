@@ -33,7 +33,7 @@ mod write;
 use args::{Command, STDIN};
 use output::{Format, Look, Printer};
 use schema::Schema;
-use schema::select::{Job, Schemas, check_own_schema, jobs, with_schema};
+use schema::select::{Incomplete, Job, Schemas, check_own_schema, jobs, with_schema};
 use settings::{Resolver, Settings};
 use write::write_atomically;
 
@@ -423,7 +423,16 @@ fn run_checked(
                 text.as_deref().map(|text| match schema {
                     Some(schema) => check(&name, text, settings, Some(schema), parts, None),
                     None if *with => {
-                        check_own_schema(&name, text, settings, &schemas, &root, &load, parts).0
+                        check_own_schema(
+                            &name,
+                            text,
+                            settings,
+                            &schemas,
+                            &root,
+                            &|path, _| load(path, true).map(Some),
+                            parts,
+                        )
+                        .0
                     }
                     None => check(&name, text, settings, None, parts, known.as_deref()),
                 })
@@ -1092,10 +1101,11 @@ fn check_file<'t>(
     text: &'t str,
     resolver: Resolver,
     on_schema: &impl Fn(&Path),
+    incomplete: Incomplete,
 ) -> Result<(Checked<'t>, Option<EditorSchema>), String> {
     let resolver = Mutex::new(resolver);
     let settings_for = |path: &Path| lock(&resolver).for_file(path);
-    let schemas = Schemas::for_editor();
+    let schemas = Schemas::for_editor(incomplete);
     let load = |path: &Path, quiet| {
         on_schema(path);
         schemas.get(path, quiet, |admit| {
@@ -1120,9 +1130,22 @@ fn check_file<'t>(
             check(&name, text, settings, Some(schema), 1, None),
             Some(Arc::clone(schema)),
         ),
-        None if with_schema(job, path.as_os_str(), text) => {
-            check_own_schema(&name, text, settings, &schemas, &root, &load, 1)
-        }
+        None if with_schema(job, path.as_os_str(), text) => check_own_schema(
+            &name,
+            text,
+            settings,
+            &schemas,
+            &root,
+            &|path, read| {
+                if read {
+                    load(path, true).map(Some)
+                } else {
+                    on_schema(path);
+                    Ok(None)
+                }
+            },
+            1,
+        ),
         None => (check(&name, text, settings, None, 1, None), None),
     };
     schemas.observe_missing(on_schema);
