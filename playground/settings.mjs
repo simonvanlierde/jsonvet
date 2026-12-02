@@ -30,6 +30,7 @@ export const SETTINGS = [
     toml: "normalize-json5", arg: (v) => v,
   },
   { tool: "format", key: "fill", label: "Fill number arrays", kind: "bool", default: false, toml: "fill-numbers", arg: (v) => v },
+  { tool: "format", key: "sort", label: "Sort keys", kind: "bool", default: false, toml: "sort-keys", arg: (v) => v },
 ];
 
 const rowsOf = (tool) => SETTINGS.filter((r) => r.tool === tool);
