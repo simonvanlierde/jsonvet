@@ -287,6 +287,83 @@ fn noncharacters_are_found_after_long_plain_runs() {
     assert_eq!(offsets, [44, 67]);
 }
 
+/// Under I-JSON the first byte past ASCII searches the rest of the input for raw noncharacters,
+/// and strings skip non-ASCII bytes when none is left. Every noncharacter, and characters that
+/// share their last bytes, must still be reported as a decoder that reads every character would:
+/// in keys and values, after other non-ASCII text, far past the first non-ASCII byte, and at each
+/// offset in and across the search's 256-byte blocks.
+#[test]
+fn noncharacters_are_found_wherever_the_first_non_ascii_byte_is() {
+    use jsonvet::{Rule, Severity};
+    let noncharacters = (0xFDD0..=0xFDEF)
+        .chain((0..=0x10).flat_map(|plane| [plane << 16 | 0xFFFE, plane << 16 | 0xFFFF]));
+    // Characters that end in the same byte pairs, and ones next to the noncharacters.
+    let neighbours = [
+        0x1FFE, 0x1FFF, 0xFDC0, 0xFDCF, 0xFDF0, 0xFFFD, 0x1_FFFD, 0x10_FFFD,
+    ];
+    let configs = [
+        Config::new(Dialect::IJson),
+        Config::new(Dialect::Json).rule(Rule::InvalidCodePoint, Severity::Error),
+        Config::new(Dialect::Json5).rule(Rule::InvalidCodePoint, Severity::Error),
+        Config::new(Dialect::JsonLines).rule(Rule::InvalidCodePoint, Severity::Error),
+    ];
+    // Decodes every character: each noncharacter in the text is one problem.
+    let reference = |text: &str| -> Vec<(usize, String)> {
+        text.char_indices()
+            .map(|(at, c)| (at, u32::from(c)))
+            .filter(|&(_, cp)| (0xFDD0..=0xFDEF).contains(&cp) || cp & 0xFFFE == 0xFFFE)
+            .map(|(at, cp)| (at, format!("noncharacter U+{cp:04X}")))
+            .collect()
+    };
+    let filler = "x".repeat(300);
+    let far = format!("\"{filler}\",");
+    let digits = "1".repeat(300);
+    for config in &configs {
+        for code_point in noncharacters.clone().chain(neighbours) {
+            let c = char::from_u32(code_point).expect("a scalar value");
+            for before in 0..=260 {
+                let run = "a".repeat(before);
+                // The first non-ASCII byte in an earlier string, the noncharacter far after it at
+                // each offset in a block, and only digits after it: bytes that, ORed with the
+                // noncharacter's last two, stay below a lead byte.
+                let mut texts = vec![format!("[\"😀\", {far} {far} \"{run}{c}\", \"{digits}\"]")];
+                if before <= 70 {
+                    texts.extend([
+                        // The noncharacter is the first byte past ASCII.
+                        format!("[\"{run}{c}é\"]"),
+                        // Earlier and later non-ASCII text in the same string, in a value and a key.
+                        format!("[\"é{run}{c}中😀\"]"),
+                        format!("{{\"中{run}{c}😀\": \"é\"}}"),
+                        format!("{{\"k😀\": \"{run}{c}é\", \"{c}\": 1}}"),
+                        // The first non-ASCII byte in an earlier string, and non-ASCII text after.
+                        format!("[\"😀{run}\", {far} {far} \"{run}{c}\", {far} \"中\"]"),
+                        // Two- and three-byte characters before it shift it inside the blocks.
+                        format!("[\"{}{c}{run}{c}\"]", "é".repeat(before)),
+                        format!("[\"{}\", \"{run}{c}\"]", "中".repeat(before)),
+                    ]);
+                }
+                if config.dialect() == Dialect::JsonLines {
+                    // The first non-ASCII byte in an earlier record.
+                    texts.push(format!(
+                        "[\"😀{run}\"]\n\"{filler}\"\n[\"{run}{c}\", \"中\"]"
+                    ));
+                    for text in &mut texts {
+                        text.push('\n');
+                    }
+                }
+                for text in texts {
+                    let found: Vec<(usize, String)> = check(&text, config)
+                        .problems()
+                        .iter()
+                        .map(|p| (p.offset(), p.to_string()))
+                        .collect();
+                    assert_eq!(found, reference(&text), "{:?} {text:?}", config.dialect());
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn hex_numbers_overflow_exactly_where_a_double_does() {
     use jsonvet::{Rule, Severity};

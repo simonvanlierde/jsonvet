@@ -164,6 +164,11 @@ fn walk_scan<'a, 's, const SCAN: bool>(
         duplicate_key: config.severity(Rule::DuplicateKey),
         invalid_number: config.severity(Rule::InvalidNumber),
         invalid_code_point: config.severity(Rule::InvalidCodePoint),
+        next_noncharacter: if config.severity(Rule::InvalidCodePoint).is_on() {
+            0
+        } else {
+            usize::MAX
+        },
         max_depth: config.max_depth,
         problems: Vec::new(),
         stack: Vec::new(),
@@ -340,6 +345,10 @@ struct Parser<'a, 's, const SCAN: bool> {
     duplicate_key: Severity,
     invalid_number: Severity,
     invalid_code_point: Severity,
+    /// Where the next raw noncharacter may be: strings stop at each byte past ASCII while this is
+    /// below `usize::MAX`, and search again once they pass it. `usize::MAX` when the
+    /// invalid-code-point check is off or no noncharacter is left.
+    next_noncharacter: usize,
     max_depth: usize,
     problems: Vec<Problem>,
     /// The open containers are `stack[..depth]`. Frames past `depth` are closed ones kept for
@@ -1169,7 +1178,7 @@ impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
         self.pos += 1;
         let mut decoded: Option<Vec<u8>> = None;
         let mut run_start = self.pos;
-        let ascii_only = self.invalid_code_point.is_on();
+        let ascii_only = self.next_noncharacter != usize::MAX;
         let stops = string_stops(quote, self.json5, ascii_only);
         loop {
             self.pos += plain_bytes(&self.bytes[self.pos..], stops, quote, ascii_only);
@@ -1218,6 +1227,12 @@ impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
                 // Past ASCII: string_stops stops there only with the invalid-code-point check on.
                 _ => {
                     debug_assert!(b >= 0x80 && self.invalid_code_point.is_on());
+                    // Past the last noncharacter found: find the next one. Without one, the
+                    // strings after this one pass bytes past ASCII as plain JSON does.
+                    if self.pos >= self.next_noncharacter {
+                        self.next_noncharacter = find_noncharacter(&self.text[self.pos..])
+                            .map_or(usize::MAX, |at| self.pos + at);
+                    }
                     let c = self.char_at(self.pos);
                     if is_noncharacter(u32::from(c)) {
                         self.report(
@@ -1799,6 +1814,53 @@ fn string_stops(quote: u8, json5: bool, ascii_only: bool) -> u8 {
     let control = if json5 { 0 } else { CONTROL };
     let high = if ascii_only { NON_ASCII } else { 0 };
     quote | BACKSLASH | LINE_BREAK | control | high
+}
+
+/// Where the first noncharacter in `text` starts. Each one is U+FDD0 to U+FDEF (`EF B7 90` to
+/// `EF B7 AF`) or ends in `BF BE` or `BF BF`, so 256-byte blocks past ASCII are first searched for
+/// those byte pairs with branchless folds that compile to vector compares; a block with a pair is
+/// then decoded, since other characters such as U+1FFE share the pairs.
+#[cold]
+#[inline(never)]
+#[expect(
+    clippy::needless_bitwise_bool,
+    reason = "no branch per byte, so the fold compiles to vector compares"
+)]
+fn find_noncharacter(text: &str) -> Option<usize> {
+    const BLOCK: usize = 256;
+    let pair = |a: u8, b: u8| (a == 0xEF) & (b == 0xB7) | (a == 0xBF) & (b | 1 == 0xBF);
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    // The pairs that start in the block need one byte past it.
+    while let Some(window) = bytes.get(at..=at + BLOCK) {
+        let block = &window[..BLOCK];
+        // A pair that starts with an ASCII byte is none, so mostly ASCII text skips the pairs.
+        let found = block.iter().fold(0, |any, &b| any | b) >= 0x80
+            && block
+                .iter()
+                .zip(&window[1..])
+                .fold(false, |found, (&a, &b)| found | pair(a, b));
+        if found && let Some(at) = decode_noncharacter(text, at, at + BLOCK) {
+            return Some(at);
+        }
+        at += BLOCK;
+    }
+    decode_noncharacter(text, at, bytes.len())
+}
+
+/// Where the first noncharacter starts among the characters that start in `text[from..to]` and
+/// the one running into it.
+fn decode_noncharacter(text: &str, from: usize, to: usize) -> Option<usize> {
+    let start = (0..=from)
+        .rev()
+        .find(|&i| text.is_char_boundary(i))
+        .unwrap_or(0);
+    text.get(start..)
+        .unwrap_or_default()
+        .char_indices()
+        .take_while(|&(i, _)| start + i < to)
+        .find(|&(_, c)| is_noncharacter(u32::from(c)))
+        .map(|(i, _)| start + i)
 }
 
 /// How many bytes at the start of `bytes` a string can pass without a decision: none of them is
