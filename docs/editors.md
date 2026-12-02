@@ -28,8 +28,10 @@ input and output.
 
 Suggestions follow named properties, array items, local `$ref`s, and `allOf`, `anyOf` and
 `oneOf` branches. They also follow `additionalProperties` in maps without `patternProperties`.
-Enum suggestions must satisfy the explicit enum constraints in every `allOf` branch. The
-server pools candidates across alternatives instead of using document values to choose a branch.
+Enum suggestions combine explicit enum constraints on the value being edited and on its
+containing object. For an object enum, complete scalar sibling values near the edit can narrow the
+suggestions. If none remain, the server tries again without those siblings. It pools candidates
+across alternatives and does not validate the whole document for each suggestion.
 
 The server checks documents with a `file:` URI so it can pick settings by path. This includes a
 new file that has a path before its first save. A file with a syntax error is not formatted.

@@ -1,18 +1,21 @@
 //! Schema annotations and completion candidates for one document path.
 
 use std::{
+    cell::OnceCell,
     collections::{HashMap, HashSet},
     hash::{Hash, Hasher},
+    ops::Range,
     sync::{Arc, OnceLock},
 };
 
 use jsonschema_value::cmp::equal;
-use jsonvet::EditorStep;
+use jsonvet::{Config, EditorStep, EventKind, Rule, Severity};
 use referencing::{Draft, Registry, Resolver, ResourceRef};
 use serde_json::{Map, Value};
 
 use super::{
     Schema,
+    fold::number,
     limits::{DEFAULT_BASE, offline_registry, schema_resource},
 };
 
@@ -195,11 +198,82 @@ impl Assistance {
     }
 
     /// Combine explicit enum constraints without guessing which alternative matches the document.
-    pub(crate) fn enum_values<'a>(&'a self, path: &[EditorStep<'_>]) -> Vec<&'a Value> {
-        self.root()
-            .and_then(|root| EnumWalk::default().at(&root, path, 0))
-            .map_or_else(Vec::new, |result| Arc::unwrap_or_clone(result.values))
+    pub(crate) fn enum_values<'a>(
+        &'a self,
+        path: &[EditorStep<'_>],
+        read_siblings: impl Fn() -> Map<String, Value>,
+    ) -> Vec<&'a Value> {
+        let Some(root) = self.root() else {
+            return Vec::new();
+        };
+        let siblings = OnceCell::new();
+        let mut result =
+            EnumWalk::new(&|| Some(siblings.get_or_init(&read_siblings))).at(&root, path, 0);
+        if result.as_ref().is_none_or(|set| set.values.is_empty())
+            && siblings.get().is_some_and(|known| !known.is_empty())
+        {
+            result = EnumWalk::new(&|| None).at(&root, path, 0);
+        }
+        result.map_or_else(Vec::new, |set| Arc::unwrap_or_clone(set.values))
     }
+}
+
+/// Read complete scalar members near the edit, without treating its old value as evidence.
+pub(crate) fn scalar_siblings(
+    text: &str,
+    config: &Config,
+    object: Option<usize>,
+    edit: Range<usize>,
+) -> Map<String, Value> {
+    const CONTEXT_BYTES: usize = 16 * 1024;
+    let Some(open) = object else {
+        return Map::new();
+    };
+    if edit.end - open > CONTEXT_BYTES {
+        return Map::new();
+    }
+    let before = &text[open..edit.start];
+    // On large files, keep only the prefix so a clipped token cannot become evidence.
+    let after = if text.len() - open <= CONTEXT_BYTES {
+        &text[edit.end..]
+    } else {
+        ""
+    };
+    let local = [before, "null", after].concat();
+    let mut depth = 0usize;
+    let mut key = None;
+    let mut known = Map::new();
+    let config = Config::new(config.dialect()).rule(Rule::DuplicateKey, Severity::Warning);
+    let report = jsonvet::parse_with(&local, &config, &mut |event| match event.kind {
+        EventKind::ObjectStart | EventKind::ArrayStart => depth += 1,
+        EventKind::End => depth = depth.saturating_sub(1),
+        EventKind::Key(raw) if depth == 1 => key = Some(jsonvet::key_text(&raw).into_owned()),
+        kind if depth == 1 && event.offset != before.len() => {
+            let value = match kind {
+                EventKind::Null => Some(Value::Null),
+                EventKind::Bool(value) => Some(Value::Bool(value)),
+                EventKind::String(value) if !value.contains('\u{FFFD}') => {
+                    Some(Value::String(value.into_owned()))
+                }
+                EventKind::Number(text) => number(text),
+                _ => None,
+            };
+            if let Some((key, value)) = key.take().zip(value)
+                && !key.contains('\u{FFFD}')
+            {
+                known.insert(key, value);
+            }
+        }
+        _ => {}
+    });
+    if report
+        .problems()
+        .iter()
+        .any(|problem| problem.rule() == Rule::DuplicateKey)
+    {
+        known.clear();
+    }
+    known
 }
 
 /// Follow each branch once at this document path. A recursive ref may still be followed again
@@ -295,14 +369,22 @@ fn charge(work: &mut usize, values: usize) -> Option<()> {
 
 type EnumKey = (*const Value, Arc<referencing::Uri<String>>, usize);
 
-#[derive(Default)]
-struct EnumWalk<'a> {
+struct EnumWalk<'a, 's> {
     // None marks a ref cycle at the same document path. A ref that consumes a path step is new.
     memo: HashMap<EnumKey, Option<Enums<'a>>>,
     work: usize,
+    siblings: &'s dyn Fn() -> Option<&'s Map<String, Value>>,
 }
 
-impl<'a> EnumWalk<'a> {
+impl<'a, 's> EnumWalk<'a, 's> {
+    fn new(siblings: &'s dyn Fn() -> Option<&'s Map<String, Value>>) -> Self {
+        Self {
+            memo: HashMap::new(),
+            work: 0,
+            siblings,
+        }
+    }
+
     fn at(&mut self, node: &Node<'a>, path: &[EditorStep<'_>], depth: usize) -> Option<Enums<'a>> {
         let key = (
             std::ptr::from_ref(node.value),
@@ -345,6 +427,33 @@ impl<'a> EnumWalk<'a> {
         if let Some((step, rest)) = path.split_first() {
             if let Some(child) = node.at(step) {
                 required.push(self.at(&child, rest, depth)?);
+            }
+            if let (EditorStep::Key(name), [], Some(values)) =
+                (step, rest, node.value.get("enum").and_then(Value::as_array))
+            {
+                let known = (self.siblings)();
+                charge(
+                    &mut self.work,
+                    values.len().saturating_mul(1 + known.map_or(0, Map::len)),
+                )?;
+                let projected = values.iter().filter_map(|value| {
+                    let object = value.as_object()?;
+                    if known.is_some_and(|known| {
+                        known.iter().any(|(key, value)| {
+                            key != name.as_ref()
+                                && !object
+                                    .get(key)
+                                    .is_some_and(|candidate| equal(candidate, value))
+                        })
+                    }) {
+                        return None;
+                    }
+                    object.get(name.as_ref())
+                });
+                required.push(Enums {
+                    open: false,
+                    values: Arc::new(projected.collect()),
+                });
             }
         } else if let Some(values) = node.value.get("enum").and_then(Value::as_array) {
             required.push(Enums {

@@ -4,7 +4,7 @@ use jsonvet::{CursorKind, editor_cursor, editor_existing_keys};
 use serde_json::{Value, json};
 
 use super::{Client, Document, HoverMarkup, Lines, resolver};
-use crate::schema::assistance::Annotation;
+use crate::schema::assistance::{Annotation, scalar_siblings};
 
 const REPLY_BYTES: usize = 256 * 1024;
 const PROPERTY: u8 = 10;
@@ -84,14 +84,16 @@ fn request(
                     .map(Candidate::Property),
             )
         }
-        CursorKind::Value => completions(
+        CursorKind::Value { object } => completions(
             source,
             cursor.decoded_prefix.as_deref(),
             &range,
             "",
             VALUE,
             schema
-                .enum_values(&cursor.path)
+                .enum_values(&cursor.path, || {
+                    scalar_siblings(text, &editor.config, object, cursor.span.clone())
+                })
                 .into_iter()
                 .map(Candidate::Enum),
         ),

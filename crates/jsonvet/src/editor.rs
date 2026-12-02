@@ -17,7 +17,7 @@ pub enum EditorStep<'a> {
 #[doc(hidden)]
 pub enum CursorKind {
     Property { object: usize, has_colon: bool },
-    Value,
+    Value { object: Option<usize> },
     Hover,
 }
 
@@ -46,6 +46,10 @@ struct Frame<'a> {
 }
 
 impl<'a> Frame<'a> {
+    fn object_start(&self) -> Option<usize> {
+        self.object.then_some(self.open)
+    }
+
     fn step(&self, dialect: Dialect) -> Option<EditorStep<'a>> {
         if self.object {
             editor_key(self.key?, dialect).map(EditorStep::Key)
@@ -152,7 +156,9 @@ pub fn editor_cursor<'a>(
                     has_colon,
                 }
             }
-            State::Value => CursorKind::Value,
+            State::Value => CursorKind::Value {
+                object: stack.last().and_then(Frame::object_start),
+            },
             _ => return None,
         }
     };

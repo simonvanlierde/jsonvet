@@ -2042,6 +2042,53 @@ mod tests {
     }
 
     #[test]
+    fn object_enum_completion_uses_known_siblings_and_keeps_a_fallback() {
+        let dir = folder("schema-object-enum");
+        std::fs::write(
+            dir.join("jsonvet.toml"),
+            "schemas = [{ files = '*.json5', schema = 's.json' }]\n",
+        )
+        .expect("config");
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{
+                "allOf": [{"enum": [{"tier":16,"mode":"remote"},{"tier":1,"mode":"local"}]}],
+                "properties": {"mode": {"enum": ["local", "remote", "other"]}}
+            }"#,
+        )
+        .expect("schema");
+        let (mut client, _) = Client::start(&json!({}));
+        for (index, (marked, expected)) in [
+            ("{mode: |}", &["local", "remote"][..]),
+            ("{tier: 0x10, mode: |}", &["remote"]),
+            ("{mode: |, tier: 1}", &["local"]),
+            ("{tier: 1, mode: |'remote'}", &["local"]),
+            ("{mode: |, tier: }", &["local", "remote"]),
+            ("{tier: 9, mode: |}", &["local", "remote"]),
+            ("{tier: 1, tier: 16, mode: |}", &["local", "remote"]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (before, after) = marked.split_once('|').expect("cursor");
+            let file = uri(&dir.join(format!("case-{index}.json5")));
+            client.open(&file, &format!("{before}{after}"));
+            let result = client.request("textDocument/completion", json!({
+                "textDocument": {"uri": file}, "position": {"line": 0, "character": before.len()},
+            }));
+            let values: Vec<_> = result
+                .as_array()
+                .expect("completions")
+                .iter()
+                .map(|item| item["label"].as_str().expect("label").trim_matches('"'))
+                .collect();
+            assert_eq!(values, expected, "{marked}: {result}");
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn schema_review_combines_enum_constraints_and_negotiates_coherent_hover() {
         let dir = folder("review-combinators");
         std::fs::write(
