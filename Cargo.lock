@@ -844,6 +844,7 @@ dependencies = [
  "annotate-snippets",
  "codspeed-divan-compat",
  "dhat",
+ "globset",
  "gungraun",
  "ignore",
  "insta",

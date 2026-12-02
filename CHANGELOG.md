@@ -38,6 +38,11 @@ breaking public contract.
 - `jsonvet fmt` piped into a reader that closes early, such as `| head`, no longer fails with
   "cannot write output: broken pipe" and exit code 2. It returns the verdict so far, as `check`
   does.
+- `--schema-catalog` reads SchemaStore's `fileMatch` patterns as SchemaStore writes them. `*` and
+  `?` no longer match `/`, so `**/manifests/?/*/*.yaml` no longer picks a schema for a file
+  deeper than the pattern. `{a,b}` alternates, and `**` inside a name, as in `bucket/**.json`,
+  means `*`. Patterns without `/` still match the file name at any depth, and the first matching
+  entry still wins ([SchemaStore catalog](docs/usage.md#schemastore-catalog)).
 
 ## [4.1.1] - 2026-12-01
 
