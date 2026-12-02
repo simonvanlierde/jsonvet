@@ -129,7 +129,7 @@ bench *ARGS:
     uv run scripts/bench.py --jsonvet {{ target }}/release/jsonvet {{ ARGS }}
 
 # One input per scanner path plus three real-world files (doc-pretty.json is 88.5 MB).
-[doc("Write bench.py's files and 13 large inputs into DIR, for the profiling recipes.")]
+[doc("Write bench.py's files and 15 large inputs into DIR, for the profiling recipes.")]
 profile-files DIR=(target / "profile-files"):
     uv run scripts/bench.py --files {{ DIR }}
 

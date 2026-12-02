@@ -20,7 +20,7 @@ installed into its own virtual environment and run from there, so uvx's start-up
 Every case passes in both tools, apart from the `dup` files, which hold a duplicate key. The last
 row times jsonvet alone with `--format jsonl` on the config files, which check-json5 does not have.
 
-`--files DIR` only writes the files, plus 13 large ones for `just profile` and `just counters`
+`--files DIR` only writes the files, plus 15 large ones for `just profile` and `just counters`
 (three downloaded from serde-rs/json-benchmark), and times nothing.
 """
 
@@ -112,6 +112,8 @@ def profile_files(out: Path) -> list[str]:
         "rows.json": json.dumps(rows, indent=2),
         "strings.json": json.dumps(paras, ensure_ascii=False, indent=1),
         "strings-ascii.json": json.dumps(paras, ensure_ascii=True, indent=1),
+        "string-cjk.json": json.dumps("中文한글" * 2_500_000, ensure_ascii=False),
+        "early-syntax-error.json": '["café", ?,"' + "x" * 30_000_000 + '"]',
         "numbers.json": json.dumps([[i, i * 0.001 - 7.25, -i * 1e-7, 12345678901 + i] for i in range(1_000_000)]),
         # Opening and closing dominate.
         "deep.json": "[" + ",".join("[" * 200 + "1" + "]" * 200 for _ in range(50_000)) + "]",
