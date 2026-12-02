@@ -252,6 +252,12 @@ mod tests {
             None
         );
         assert_eq!(style("a.json", "[*]\nmax_line_length = off\n").width, None);
+        assert_eq!(style("a.json", "[*]\nmax_line_length = 0\n").width, None);
+        assert_eq!(style("a.json", "[*]\nindent_size = 17\n").indent, None);
+        assert_eq!(
+            style("a.json", "[*]\nindent_style = bogus\nindent_size = 4\n").indent,
+            None
+        );
         assert_eq!(
             style(
                 "a.json",
