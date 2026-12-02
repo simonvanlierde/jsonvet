@@ -1,0 +1,345 @@
+//! Cursor context for completion and hover, including in an unfinished document.
+
+use std::{borrow::Cow, collections::BTreeSet, ops::Range};
+
+use crate::parse::editor_key;
+use crate::tokens::{Kind, Lexer, Tok};
+use crate::{Config, Dialect};
+
+/// One step from the document root to the cursor's object or value.
+#[doc(hidden)]
+pub enum EditorStep<'a> {
+    Key(Cow<'a, str>),
+    Index(usize),
+}
+
+/// The kind of edit or lookup at the cursor.
+#[doc(hidden)]
+pub enum CursorKind<'a> {
+    Property {
+        existing: BTreeSet<Cow<'a, str>>,
+        has_colon: bool,
+    },
+    Value,
+    Hover,
+}
+
+/// A replacement or hover span and the document path relevant to it.
+#[doc(hidden)]
+pub struct Cursor<'a> {
+    pub span: Range<usize>,
+    pub path: Vec<EditorStep<'a>>,
+    pub kind: CursorKind<'a>,
+    pub decoded_prefix: Option<Cow<'a, str>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Key,
+    Colon,
+    Value,
+    After,
+}
+
+struct Frame<'a> {
+    open: usize,
+    object: bool,
+    key: Option<&'a str>,
+    index: usize,
+}
+
+impl<'a> Frame<'a> {
+    fn step(&self, dialect: Dialect) -> Option<EditorStep<'a>> {
+        if self.object {
+            editor_key(self.key?, dialect).map(EditorStep::Key)
+        } else {
+            Some(EditorStep::Index(self.index))
+        }
+    }
+}
+
+fn next_code(lexer: &mut Lexer<'_>) -> Option<Tok> {
+    std::iter::from_fn(|| lexer.next()).find(|t| !matches!(t.kind, Kind::Line | Kind::Block))
+}
+
+/// Find the slot or key at a byte offset. An unfinished token can be replaced without parsing
+/// it as a valid key or value. Punctuation inside strings and comments never changes the path.
+#[doc(hidden)]
+pub fn editor_cursor<'a>(
+    text: &'a str,
+    config: &Config,
+    at: usize,
+    hover: bool,
+) -> Option<Cursor<'a>> {
+    let dialect = config.dialect();
+    if dialect == Dialect::JsonLines
+        || !text.is_char_boundary(at)
+        || u32::try_from(text.len()).is_err()
+    {
+        return None;
+    }
+    let mut lexer = Lexer {
+        text,
+        at: 0,
+        dialect,
+    };
+    let mut stack = Vec::<Frame>::new();
+    let mut state = State::Value;
+    let (span, next) = loop {
+        let Some(token) = lexer.next() else {
+            break (at..at, None);
+        };
+        let (start, end) = (token.start as usize, lexer.at);
+        if matches!(token.kind, Kind::Line | Kind::Block) {
+            let open = token.kind == Kind::Line || !text[start + 2..end].ends_with("*/");
+            if at >= start && (at < end || at == end && open) {
+                return None;
+            }
+            if at < start {
+                break (at..at, next_code(&mut lexer));
+            }
+            continue;
+        }
+        if token.kind == Kind::Atom && at >= start && (at < end || at == end && !hover) {
+            // An unclosed quote can lex the rest of the line as its content, including a
+            // closing brace or another value. Do not remove anything after the caret.
+            let end = if token.unterminated {
+                lexer.at = at;
+                at
+            } else {
+                end
+            };
+            break (start..end, next_code(&mut lexer));
+        }
+        if at <= start {
+            break (at..at, Some(token));
+        }
+        state = advance(
+            state,
+            token.kind,
+            &text[start..end],
+            start,
+            &mut stack,
+            config.max_depth,
+        )?;
+    };
+    let kind = if hover {
+        if state != State::Key || span.is_empty() || next.is_none_or(|t| t.kind != Kind::Colon) {
+            return None;
+        }
+        stack.last_mut()?.key = Some(&text[span.clone()]);
+        CursorKind::Hover
+    } else {
+        // Whitespace before an existing key or value is not a blank slot.
+        if span.is_empty() && next.is_some_and(|t| !matches!(t.kind, Kind::Close | Kind::Comma)) {
+            return None;
+        }
+        match state {
+            State::Key => {
+                let frame = stack.pop()?;
+                let has_colon = next.is_some_and(|t| t.kind == Kind::Colon);
+                let existing = object_keys(
+                    Lexer {
+                        at: frame.open + 1,
+                        ..lexer
+                    },
+                    span.start,
+                );
+                CursorKind::Property {
+                    existing,
+                    has_colon,
+                }
+            }
+            State::Value => CursorKind::Value,
+            _ => return None,
+        }
+    };
+    let path = stack
+        .iter()
+        .map(|frame| frame.step(dialect))
+        .collect::<Option<_>>()?;
+    let decoded_prefix = (!hover)
+        .then(|| decode_prefix(&text[span.start..at], dialect))
+        .flatten();
+    Some(Cursor {
+        span,
+        path,
+        kind,
+        decoded_prefix,
+    })
+}
+
+fn advance<'a>(
+    state: State,
+    kind: Kind,
+    raw: &'a str,
+    open: usize,
+    stack: &mut Vec<Frame<'a>>,
+    max_depth: usize,
+) -> Option<State> {
+    Some(match (state, kind) {
+        (State::Key, Kind::Atom) => {
+            stack.last_mut()?.key = Some(raw);
+            State::Colon
+        }
+        (State::Colon, Kind::Colon) => State::Value,
+        (State::Value, Kind::Atom) => State::After,
+        (State::Value, Kind::Open) if stack.len() < max_depth => {
+            let object = raw.as_bytes()[0] == b'{';
+            stack.push(Frame {
+                open,
+                object,
+                key: None,
+                index: 0,
+            });
+            if object { State::Key } else { State::Value }
+        }
+        (_, Kind::Close) => {
+            let frame = stack.pop()?;
+            if frame.object != (raw.as_bytes()[0] == b'}') {
+                return None;
+            }
+            State::After
+        }
+        (_, Kind::Comma) => {
+            let frame = stack.last_mut()?;
+            frame.index += 1;
+            if frame.object {
+                State::Key
+            } else {
+                State::Value
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// Decode the typed part of an escape without requiring a closing quote at the cursor.
+fn decode_prefix(text: &str, dialect: Dialect) -> Option<Cow<'_, str>> {
+    if let Some(quote @ ('"' | '\'')) = text.chars().next() {
+        if let Some(decoded) = editor_key(text, dialect) {
+            return Some(decoded);
+        }
+        let mut closed = text.to_owned();
+        closed.push(quote);
+        editor_key(&closed, dialect).map(|key| Cow::Owned(key.into_owned()))
+    } else if text.contains('\\') {
+        editor_key(text, dialect)
+    } else {
+        None
+    }
+}
+
+/// Read the first root `$schema` declaration even if an earlier key or value is unfinished.
+/// The caller still applies the usual file selection and confinement checks.
+#[doc(hidden)]
+pub fn editor_schema(text: &str, dialect: Dialect) -> Option<(usize, Cow<'_, str>)> {
+    if u32::try_from(text.len()).is_err() {
+        return None;
+    }
+    let mut lexer = Lexer {
+        text,
+        at: 0,
+        dialect,
+    };
+    let open = next_code(&mut lexer)?;
+    if open.kind != Kind::Open || text.as_bytes()[open.start as usize] != b'{' {
+        return None;
+    }
+    let raw = |token: Tok| &text[token.start as usize..token.end as usize];
+    let mut tokens = object_tokens(lexer).peekable();
+    let mut after_colon = false;
+    while let Some(token) = tokens.next() {
+        if !after_colon
+            && token.kind == Kind::Atom
+            && tokens.peek().is_some_and(|next| next.kind == Kind::Colon)
+            && editor_key(raw(token), dialect).as_deref() == Some("$schema")
+        {
+            tokens.next();
+            let value = tokens.next()?;
+            let text = raw(value);
+            if value.kind != Kind::Atom || !text.starts_with(['"', '\'']) {
+                return None;
+            }
+            return Some((value.start as usize, editor_key(text, dialect)?));
+        }
+        after_colon = token.kind == Kind::Colon;
+    }
+    None
+}
+
+/// Include keys on both sides of the cursor, but not the key being replaced.
+fn object_keys(lexer: Lexer<'_>, replacing: usize) -> BTreeSet<Cow<'_, str>> {
+    let (text, dialect) = (lexer.text, lexer.dialect);
+    let mut tokens = object_tokens(lexer).peekable();
+    let mut keys = BTreeSet::new();
+    while let Some(token) = tokens.next() {
+        if token.kind == Kind::Atom
+            && token.start as usize != replacing
+            && tokens.peek().is_some_and(|next| next.kind == Kind::Colon)
+            && let Some(key) = editor_key(&text[token.start as usize..token.end as usize], dialect)
+        {
+            keys.insert(key);
+        }
+    }
+    keys
+}
+
+/// The direct tokens in an object, starting after its opening brace.
+fn object_tokens(mut lexer: Lexer<'_>) -> impl Iterator<Item = Tok> {
+    let mut depth = 0usize;
+    std::iter::from_fn(move || {
+        loop {
+            let token = next_code(&mut lexer)?;
+            match token.kind {
+                Kind::Open => {
+                    depth += 1;
+                    if depth == 1 {
+                        return Some(token);
+                    }
+                }
+                Kind::Close if depth == 0 => return None,
+                Kind::Close => depth -= 1,
+                _ if depth == 0 => return Some(token),
+                _ => {}
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::{Config, Dialect, editor_cursor, editor_schema};
+
+    proptest! {
+        #[test]
+        fn cursor_spans_are_character_boundaries_and_contain_the_cursor(
+            body in prop::collection::vec(
+                prop_oneof![
+                    Just('{'), Just('}'), Just('['), Just(']'), Just(':'),
+                    Just(','), Just('"'), Just('\''), Just('/'), Just('*'),
+                    Just('\\'), Just('\r'), Just('\n'), any::<char>(),
+                ],
+                0..64,
+            ),
+        ) {
+            let text = format!("{{{}}}", body.iter().collect::<String>());
+            for dialect in [Dialect::Jsonc, Dialect::Json5] {
+                let config = Config::new(dialect);
+                for at in text.char_indices().map(|(at, _)| at).chain([text.len()]) {
+                    for hover in [false, true] {
+                        if let Some(cursor) = editor_cursor(&text, &config, at, hover) {
+                            prop_assert!(cursor.span.start <= at && at <= cursor.span.end);
+                            prop_assert!(text.get(cursor.span).is_some());
+                        }
+                    }
+                }
+                if let Some((at, _)) = editor_schema(&text, dialect) {
+                    prop_assert!(text.is_char_boundary(at) && at < text.len());
+                }
+            }
+        }
+    }
+}

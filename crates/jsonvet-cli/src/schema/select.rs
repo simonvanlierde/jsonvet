@@ -9,14 +9,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use jsonvet::{Dialect, Event, EventKind, Report, Rule};
+use jsonvet::{Dialect, Event, EventKind, Rule};
 
 use memchr::memmem;
 
 use super::limits::{PATTERN_BYTES, RUN_PATTERNS};
 use super::{Diagnostic, Schema};
 use crate::settings::{self, Settings};
-use crate::{check, messages, output};
+use crate::{Checked, check, messages, output};
 
 /// Whether the file of `job`, shown as `name`, with `text`, is checked against a schema: the one
 /// given, or one its own `$schema` may name.
@@ -90,6 +90,8 @@ pub(crate) struct Schemas {
     missing: Mutex<BTreeSet<PathBuf>>,
     /// `--require-schema-files`: a missing `$schema` file is an error, not a note.
     require_files: bool,
+    /// Editor requests need the schema even when the document is not ready to validate.
+    incomplete: bool,
 }
 
 /// The schema a file's own `$schema` names: none if it is not there, or why it cannot be used.
@@ -106,6 +108,13 @@ impl Schemas {
     pub(crate) fn requiring_files(require_files: bool) -> Self {
         Self {
             require_files,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn for_editor() -> Self {
+        Self {
+            incomplete: true,
             ..Self::default()
         }
     }
@@ -290,9 +299,7 @@ impl OwnSchema {
             self.done = true;
             if let EventKind::String(path) = &event.kind {
                 // A fragment points into the schema, as in `s.json#`; the file is the same.
-                let path = path.split_once('#').map_or(&**path, |(path, _)| path);
-                self.found =
-                    (!path.is_empty() && !is_url(path)).then(|| (event.offset, path.to_owned()));
+                self.found = local_path(event.offset, path);
             }
             return;
         }
@@ -309,6 +316,11 @@ impl OwnSchema {
             _ => {}
         }
     }
+}
+
+fn local_path(offset: usize, path: &str) -> Option<(usize, String)> {
+    let path = path.split_once('#').map_or(path, |(path, _)| path);
+    (!path.is_empty() && !is_url(path)).then(|| (offset, path.to_owned()))
 }
 
 /// Whether some `$schema` in `text` may hold a path rather than a URL, so the text is worth
@@ -385,15 +397,25 @@ pub(crate) fn check_own_schema<'t>(
     root: &impl Fn(&Path) -> PathBuf,
     load: &impl Fn(&Path, bool) -> Loaded,
     parts: usize,
-) -> (Report<'t>, Vec<Diagnostic>) {
+) -> (Checked<'t>, Option<Arc<Schema>>) {
     let config = settings.config_for(name, text);
     // With the file's own depth limit, so a file with no usable `$schema` gets the report a
     // plain check gives, without a second parse.
     let mut own = OwnSchema::default();
     let report = jsonvet::parse_with(text, &config, &mut |event| own.event(&event));
     let syntax_error = report.problems().iter().any(|p| p.rule() == Rule::Syntax);
-    let Some((offset, path)) = own.found.filter(|_| !syntax_error) else {
-        return (report, Vec::new());
+    let found = if !syntax_error {
+        own.found
+    } else if schemas.incomplete && (own.found.is_some() || !own.done) {
+        own.found.or_else(|| {
+            let (offset, path) = jsonvet::editor_schema(text, config.dialect())?;
+            local_path(offset, &path)
+        })
+    } else {
+        None
+    };
+    let Some((offset, path)) = found else {
+        return ((report, Vec::new()), None);
     };
     let folder = Path::new(name).parent().unwrap_or(Path::new(""));
     let own = schemas.own(folder, &path, || {
@@ -409,7 +431,10 @@ pub(crate) fn check_own_schema<'t>(
         }
         load(&folder.join(&path), true).map(Some)
     });
-    match own {
+    if syntax_error {
+        return ((report, Vec::new()), own.ok().flatten());
+    }
+    let checked = match own {
         // With `require_files`, a schema that is not there is an error at the `$schema` value.
         Ok(None) if schemas.require_files => (
             report,
@@ -425,7 +450,10 @@ pub(crate) fn check_own_schema<'t>(
         ),
         Ok(None) => (report, Vec::new()),
         // As with `--schema`.
-        Ok(Some(schema)) => check(name, text, settings, Some(&schema), parts, None),
+        Ok(Some(schema)) => {
+            let checked = check(name, text, settings, Some(&schema), parts, None);
+            return (checked, Some(schema));
+        }
         Err(error) => (
             report,
             vec![Diagnostic {
@@ -435,7 +463,8 @@ pub(crate) fn check_own_schema<'t>(
                 path: None,
             }],
         ),
-    }
+    };
+    (checked, None)
 }
 
 #[cfg(test)]
@@ -587,7 +616,7 @@ mod tests {
         };
         let file = dir.join("test.json");
         let text = r#"{"$schema": "s.json", "k": 1, "k": 2, "b": "bad"}"#;
-        let (report, errors) = super::check_own_schema(
+        let ((report, errors), _) = super::check_own_schema(
             &file.to_string_lossy(),
             text,
             &settings,

@@ -59,7 +59,7 @@ const IN_PLACE: [&str; 7] = [
 ];
 
 /// The base URI jsonschema gives a schema without an `$id`.
-const DEFAULT_BASE: &str = "json-schema:///";
+pub(super) const DEFAULT_BASE: &str = "json-schema:///";
 
 /// The registry jsonschema builds for `schema`, with every resource and anchor in it by its
 /// absolute URI, and no way to fetch another.

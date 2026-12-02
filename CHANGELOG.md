@@ -14,6 +14,9 @@ breaking public contract.
 - Color follows `CLICOLOR_FORCE` (on unless it is `0`), `CLICOLOR=0` and `TERM=dumb` (off). The
   order is `--color`, `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR_FORCE`, then `CLICOLOR=0` and
   `TERM=dumb` ([Output](docs/usage.md#output)).
+- `jsonvet lsp` completes property names and enum values from local schemas as you type. Hover
+  over a property name to see its title and description. Both work offline
+  ([Editors](docs/editors.md)).
 
 ### Changed
 

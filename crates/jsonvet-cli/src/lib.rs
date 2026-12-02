@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use jsonvet::{Dialect, Problem, Report, Severity};
+use jsonvet::{Config, Dialect, Problem, Report, Severity};
 
 mod args;
 mod catalog;
@@ -423,7 +423,7 @@ fn run_checked(
                 text.as_deref().map(|text| match schema {
                     Some(schema) => check(&name, text, settings, Some(schema), parts, None),
                     None if *with => {
-                        check_own_schema(&name, text, settings, &schemas, &root, &load, parts)
+                        check_own_schema(&name, text, settings, &schemas, &root, &load, parts).0
                     }
                     None => check(&name, text, settings, None, parts, known.as_deref()),
                 })
@@ -1078,7 +1078,13 @@ fn check<'t>(
     }
 }
 
-/// Check `text` as a run checks the file at `path`: with its settings and its schema, if any.
+/// The schema and dialect the editor uses for the current text.
+struct EditorSchema {
+    config: Config,
+    schema: schema::assistance::Assistance,
+}
+
+/// Check `text` as a run checks the file at `path`, and keep the schema for editor requests.
 /// `Err` is what ends such a run: a config file or schema that cannot be used.
 /// `on_schema` receives local schema dependencies, including missing ones and failed loads.
 fn check_file<'t>(
@@ -1086,10 +1092,10 @@ fn check_file<'t>(
     text: &'t str,
     resolver: Resolver,
     on_schema: &impl Fn(&Path),
-) -> Result<Checked<'t>, String> {
+) -> Result<(Checked<'t>, Option<EditorSchema>), String> {
     let resolver = Mutex::new(resolver);
     let settings_for = |path: &Path| lock(&resolver).for_file(path);
-    let schemas = Schemas::default();
+    let schemas = Schemas::for_editor();
     let load = |path: &Path, quiet| {
         on_schema(path);
         schemas.get(path, quiet, |admit| {
@@ -1109,16 +1115,23 @@ fn check_file<'t>(
         return Err(String::new());
     };
     let name = path.to_string_lossy();
-    let checked = match schema {
-        Some(schema) => check(&name, text, settings, Some(schema), 1, None),
+    let (checked, selected) = match schema {
+        Some(schema) => (
+            check(&name, text, settings, Some(schema), 1, None),
+            Some(Arc::clone(schema)),
+        ),
         None if with_schema(job, path.as_os_str(), text) => {
             check_own_schema(&name, text, settings, &schemas, &root, &load, 1)
         }
-        None => check(&name, text, settings, None, 1, None),
+        None => (check(&name, text, settings, None, 1, None), None),
     };
     schemas.observe_missing(on_schema);
     schemas.over()?;
-    Ok(checked)
+    let editor = selected.map(|schema| EditorSchema {
+        config: settings.config_for(&name, text),
+        schema: schema.assistance(),
+    });
+    Ok((checked, editor))
 }
 
 /// How text output looks: code frames on a terminal and lines otherwise, so tools reading a pipe

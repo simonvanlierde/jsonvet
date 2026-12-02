@@ -154,31 +154,7 @@ fn walk_scan<'a, 's, const SCAN: bool>(
 ) -> Walked {
     let dialect = config.dialect();
     let text = &text[..lines.end];
-    let mut parser = Parser::<SCAN> {
-        text,
-        bytes: text.as_bytes(),
-        pos: lines.start,
-        dialect,
-        json5: dialect.json5(),
-        json_lines: dialect == Dialect::JsonLines,
-        duplicate_key: config.severity(Rule::DuplicateKey),
-        invalid_number: config.severity(Rule::InvalidNumber),
-        invalid_code_point: config.severity(Rule::InvalidCodePoint),
-        max_depth: config.max_depth,
-        problems: Vec::new(),
-        stack: Vec::new(),
-        depth: 0,
-        events: sink,
-        scan,
-        endings: Endings {
-            severity: config.severity(Rule::MixedLineEndings),
-            first: None,
-            reported: false,
-        },
-        cr_mask: 0,
-        lf_fast: dialect != Dialect::JsonLines,
-        suppressions: Vec::new(),
-    };
+    let mut parser = Parser::<SCAN>::new(text, lines.start, config, sink, scan);
     if parser.endings.severity.is_on() {
         if parser.json_lines {
             // The ending of the first line, which a chunk of lines does not start with.
@@ -498,7 +474,56 @@ enum State {
     Done,
 }
 
-impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
+/// Decode exactly one object key, using the same escape rules as the checker.
+pub(crate) fn editor_key(text: &str, dialect: Dialect) -> Option<Cow<'_, str>> {
+    let config = Config::new(dialect).rule(Rule::InvalidCodePoint, Severity::Off);
+    let mut parser = Parser::<false>::new(text, 0, &config, None, None);
+    let key = parser.read_key(true).ok()??;
+    if parser.pos != text.len() {
+        return None;
+    }
+    match key {
+        Cow::Borrowed(bytes) => std::str::from_utf8(bytes).ok().map(Cow::Borrowed),
+        Cow::Owned(bytes) => String::from_utf8(bytes).ok().map(Cow::Owned),
+    }
+}
+
+impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
+    fn new(
+        text: &'a str,
+        pos: usize,
+        config: &Config,
+        sink: Option<&'s mut dyn FnMut(Event<'a>)>,
+        scan: Option<&'s mut Scan>,
+    ) -> Self {
+        let dialect = config.dialect();
+        Self {
+            text,
+            bytes: text.as_bytes(),
+            pos,
+            dialect,
+            json5: dialect.json5(),
+            json_lines: dialect == Dialect::JsonLines,
+            duplicate_key: config.severity(Rule::DuplicateKey),
+            invalid_number: config.severity(Rule::InvalidNumber),
+            invalid_code_point: config.severity(Rule::InvalidCodePoint),
+            max_depth: config.max_depth,
+            problems: Vec::new(),
+            stack: Vec::new(),
+            depth: 0,
+            events: sink,
+            scan,
+            endings: Endings {
+                severity: config.severity(Rule::MixedLineEndings),
+                first: None,
+                reported: false,
+            },
+            cr_mask: 0,
+            lf_fast: dialect != Dialect::JsonLines,
+            suppressions: Vec::new(),
+        }
+    }
+
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.pos).copied()
     }

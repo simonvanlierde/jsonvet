@@ -5276,7 +5276,13 @@ fn lsp_message(body: &serde_json::Value) -> Vec<u8> {
 fn lsp_checks_a_document_over_stdio_and_exits_0_after_shutdown() {
     use serde_json::json;
     use std::io::{BufRead, BufReader, Read, Write};
-    let dir = workdir(&[("jsonvet.toml", "")]);
+    let dir = workdir(&[
+        ("jsonvet.toml", ""),
+        (
+            "s.json",
+            r#"{"properties":{"a":{"title":"Level","enum":[1,2]}}}"#,
+        ),
+    ]);
     let path = dir.join("a.json").to_string_lossy().replace('\\', "/");
     let uri = format!("file:///{}", path.trim_start_matches('/'));
     let mut child = command(env!("CARGO_BIN_EXE_jsonvet"))
@@ -5289,14 +5295,19 @@ fn lsp_checks_a_document_over_stdio_and_exits_0_after_shutdown() {
         .spawn()
         .expect("run jsonvet lsp");
     let mut input = child.stdin.take().expect("stdin");
-    let text = "{\"a\": 1, \"a\": 2}";
+    let text = r#"{"$schema":"s.json", "a": 1, "a": 2}"#;
+    let key = text.find(r#""a""#).expect("a key") + 1;
+    let value = text.find(": 1").expect("a value") + 2;
+    let at = |character| json!({"textDocument": {"uri": uri}, "position": {"line": 0, "character": character}});
     let messages = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}}),
         json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
         json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {
             "uri": uri, "languageId": "json", "version": 1, "text": text,
         }}}),
-        json!({"jsonrpc": "2.0", "id": 2, "method": "shutdown"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/completion", "params": at(value)}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/hover", "params": at(key)}),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "shutdown"}),
         json!({"jsonrpc": "2.0", "method": "exit"}),
     ];
     for message in &messages {
@@ -5340,7 +5351,9 @@ fn lsp_checks_a_document_over_stdio_and_exits_0_after_shutdown() {
     assert_eq!(published["method"], "textDocument/publishDiagnostics");
     let diagnostic = &published["params"]["diagnostics"][0];
     assert_eq!(diagnostic["code"], "duplicate-key");
-    assert_eq!(read()["id"], 2);
+    assert_eq!(read()["result"][0]["textEdit"]["newText"], "1");
+    assert_eq!(read()["result"]["contents"]["value"], "Level");
+    assert_eq!(read()["id"], 4);
     drop(input);
     assert_eq!(child.wait().expect("an exit").code(), Some(0));
     no_hang(start);
