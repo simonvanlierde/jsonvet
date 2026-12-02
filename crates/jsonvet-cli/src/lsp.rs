@@ -1,6 +1,8 @@
 //! `jsonvet lsp`: a language server on standard input and output. It checks each open document
-//! as a run checks the file at its path, offers the safe fixes as code actions, and formats as
-//! `jsonvet fmt` does, all of a document or a range of it.
+//! as a run checks the file at its path, offers schema completion and hover, and applies the same
+//! fixes and formatting as the command line.
+
+mod assistance;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -13,6 +15,7 @@ use jsonvet::{Config, Fixed, Problem, Severity, Utf16Index};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use serde_json::{Value, json};
 
+use crate::EditorSchema;
 use crate::args::ConfigSource;
 use crate::settings::{Resolver, Settings};
 use crate::{editorconfig, format, frame, messages, rules, sarif, settings};
@@ -61,6 +64,8 @@ fn initialize(connection: &Connection) -> Result<Option<(Value, bool)>, String> 
         // Full: every change is checked against the whole text anyway.
         "textDocumentSync": { "openClose": true, "change": 1 },
         "codeActionProvider": { "codeActionKinds": ["quickfix", FIX_ALL], "resolveProvider": true },
+        "completionProvider": { "triggerCharacters": ["\"", "'", ":", ","] },
+        "hoverProvider": true,
         "documentFormattingProvider": true,
         "documentRangeFormattingProvider": true,
         "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
@@ -326,12 +331,19 @@ fn superseded(note: &Notification, queue: &VecDeque<Message>) -> bool {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HoverMarkup {
+    Plaintext,
+    Markdown,
+}
+
 /// The client's capabilities, settings and workspace folders.
 struct Client {
     /// The workspace folders, as paths: none when the client named none.
     roots: Vec<PathBuf>,
     /// Positions in UTF-8 bytes, not UTF-16 units.
     utf8: bool,
+    hover_markup: HoverMarkup,
     /// Workspace edits that name the version of the document they edit.
     versioned: bool,
     /// Code action data is preserved and the client resolves edits when it needs them.
@@ -364,6 +376,17 @@ impl Client {
         Self {
             roots,
             utf8,
+            hover_markup: params
+                .pointer("/capabilities/textDocument/hover/contentFormat")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find_map(|value| match value.as_str()? {
+                    "plaintext" => Some(HoverMarkup::Plaintext),
+                    "markdown" => Some(HoverMarkup::Markdown),
+                    _ => None,
+                })
+                .unwrap_or(HoverMarkup::Plaintext),
             resolve: flag("/capabilities/textDocument/codeAction/dataSupport")
                 && params
                     .pointer("/capabilities/textDocument/codeAction/resolveSupport/properties")
@@ -388,7 +411,8 @@ fn recheck_all<'a>(
 ) -> impl Iterator<Item = Message> + 'a {
     documents.iter_mut().filter_map(|(uri, document)| {
         let path = path_of(uri)?;
-        let (diagnostics, schemas) = diagnostics(uri, &path, &document.text, client);
+        let (diagnostics, schemas, editor) = diagnostics(uri, &path, &document.text, client);
+        document.scans.editor = OnceCell::from(editor);
         document.schemas = schemas;
         let version = document.version.clone();
         Some(Message::Notification(publish(uri, version, diagnostics)))
@@ -405,15 +429,13 @@ struct Document {
     scans: Scans,
 }
 
-/// What code actions on one revision share, found by the first that needs it: the fixes with
-/// the config they were found under, `None` when the config cannot be read or nothing can be
-/// fixed, and the problems that place quick fixes. A settings or folder change empties it.
-/// A client that does not watch files never sends that change, so the fixes stay as built until
-/// the text changes, as `docs/editors.md` says of the diagnostics.
+/// Data shared by requests on one document revision. A settings, schema or workspace folder
+/// change empties it. Without file watches it stays as built until the document text changes.
 #[derive(Default)]
 struct Scans {
     fixes: OnceCell<Option<(Config, Fixed)>>,
     problems: OnceCell<Vec<Problem>>,
+    editor: OnceCell<Option<EditorSchema>>,
 }
 
 /// Keep `documents` in step with an open, change or close, and return the document's new
@@ -445,20 +467,24 @@ fn update(
             .as_str()?
             .to_owned();
             let path = path_of(&uri)?;
-            let (diagnostics, schemas) = if superseded {
+            let (diagnostics, schemas, editor) = if superseded {
                 // Keep the last check's schemas, so their watches stay until the next check.
                 let schemas = documents.get(&uri).map(|document| document.schemas.clone());
-                (Vec::new(), schemas.unwrap_or_default())
+                (Vec::new(), schemas.unwrap_or_default(), None)
             } else {
                 diagnostics(&uri, &path, &text, client)
             };
             *revision = revision.checked_add(1)?;
+            let mut scans = Scans::default();
+            if !superseded {
+                scans.editor = OnceCell::from(editor);
+            }
             let document = Document {
                 text,
                 version: version.clone(),
                 revision: *revision,
                 schemas,
-                scans: Scans::default(),
+                scans,
             };
             documents.insert(uri.clone(), document);
             if superseded {
@@ -513,6 +539,16 @@ fn answer(request: &Request, documents: &HashMap<String, Document>, client: &Cli
             };
             code_actions((uri, document), &path, &lines, range, &wants, client)
         }
+        (
+            method @ ("textDocument/completion" | "textDocument/hover"),
+            Some((_, document, path)),
+        ) => assistance::answer(
+            document,
+            &path,
+            params,
+            client,
+            method == "textDocument/hover",
+        ),
         ("textDocument/formatting", Some((_, document, path))) => {
             let lines = Lines::new(&document.text, utf8);
             formatting(&path, &lines, None, &client.roots)
@@ -524,7 +560,11 @@ fn answer(request: &Request, documents: &HashMap<String, Document>, client: &Cli
         }
         // A document the server does not have, or one that is not a file, gets nothing.
         (
-            "textDocument/codeAction" | "textDocument/formatting" | "textDocument/rangeFormatting",
+            "textDocument/codeAction"
+            | "textDocument/completion"
+            | "textDocument/hover"
+            | "textDocument/formatting"
+            | "textDocument/rangeFormatting",
             None,
         ) => Value::Null,
         (method, _) => {
@@ -545,7 +585,7 @@ fn diagnostics(
     path: &Path,
     text: &str,
     client: &Client,
-) -> (Vec<Value>, BTreeSet<PathBuf>) {
+) -> (Vec<Value>, BTreeSet<PathBuf>, Option<EditorSchema>) {
     let lines = Lines::new(text, client.utf8);
     let schemas = RefCell::new(BTreeSet::new());
     let checked = resolver(path, &client.roots).and_then(|r| {
@@ -554,7 +594,7 @@ fn diagnostics(
         })
     });
     let schemas = schemas.into_inner();
-    let (report, schema_errors) = match checked {
+    let ((report, schema_errors), editor) = match checked {
         Ok(checked) => checked,
         Err(error) => {
             return (
@@ -565,6 +605,7 @@ fn diagnostics(
                     "message": error,
                 })],
                 schemas,
+                None,
             );
         }
     };
@@ -604,7 +645,7 @@ fn diagnostics(
         }
         diagnostics.push(diagnostic);
     }
-    (diagnostics, schemas)
+    (diagnostics, schemas, editor)
 }
 
 /// A resolver for the file at `path` that stops its config search at the workspace folder
@@ -1123,6 +1164,7 @@ mod tests {
             roots: vec![dir.clone()],
             utf8: false,
             versioned: false,
+            hover_markup: super::HoverMarkup::Plaintext,
             resolve: false,
             max_problems: usize::MAX,
         };
@@ -1170,6 +1212,7 @@ mod tests {
             roots: vec![dir.clone()],
             utf8: false,
             versioned: false,
+            hover_markup: super::HoverMarkup::Plaintext,
             resolve: true,
             max_problems: usize::MAX,
         };
@@ -1238,6 +1281,7 @@ mod tests {
                         roots: vec![dir.clone()],
                         utf8,
                         versioned,
+                        hover_markup: super::HoverMarkup::Plaintext,
                         resolve: false,
                         max_problems: usize::MAX,
                     };
@@ -1423,6 +1467,797 @@ mod tests {
             "start": { "line": start.0, "character": start.1 },
             "end": { "line": end.0, "character": end.1 },
         })
+    }
+
+    #[test]
+    fn local_schema_assistance_works_while_json5_is_incomplete() {
+        let dir = folder("schema-assistance");
+        let file = uri(&dir.join("a.json5"));
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{"properties":{"theme":{"title":"Theme","description":"Colour scheme","enum":["dark","light"]}}}"#,
+        )
+        .expect("written");
+        let (mut client, result) = Client::start(&json!({}));
+        assert_eq!(result["capabilities"]["hoverProvider"], true);
+        let text = "{$schema: 's.json', theme: 'da";
+        client.open(&file, text);
+        let ask = |client: &mut Client, method: &str, character: usize| {
+            client.request(
+                method,
+                json!({"textDocument": {"uri": file}, "position": {"line": 0, "character": character}}),
+            )
+        };
+        let items = ask(&mut client, "textDocument/completion", text.len());
+        assert_eq!(items[0]["label"], r#""dark""#);
+        assert_eq!(items[0]["textEdit"]["newText"], r#""dark""#);
+        assert_eq!(items[0]["textEdit"]["range"], range((0, 27), (0, 30)));
+        let hover = ask(&mut client, "textDocument/hover", 21);
+        assert_eq!(hover["contents"]["value"], "Theme\n\nColour scheme");
+        assert_eq!(hover["range"], range((0, 20), (0, 25)));
+        client.stop();
+        std::fs::remove_dir_all(dir).expect("removed");
+    }
+
+    #[test]
+    fn schema_completion_preserves_surrounding_text_and_uses_the_mapped_schema() {
+        let dir = folder("schema-completion");
+        std::fs::write(
+            dir.join("jsonvet.toml"),
+            "schemas = [{ files = '*.jsonc', schema = 's.json' }]\n",
+        )
+        .expect("config");
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{"properties":{"theme":{},"taken":{},"accent":{}}}"#,
+        )
+        .expect("schema");
+        std::fs::write(dir.join("other.json"), r#"{"properties":{"unused":{}}}"#).expect("schema");
+        for utf8 in [false, true] {
+            let capabilities = if utf8 {
+                json!({"general": {"positionEncodings": ["utf-8"]}})
+            } else {
+                json!({})
+            };
+            let (mut client, result) = Client::start(&capabilities);
+            assert_eq!(
+                result["capabilities"]["completionProvider"]["triggerCharacters"],
+                json!(["\"", "'", ":", ","])
+            );
+            for (index, (marked, expected)) in [
+                (
+                    r#"{"$schema":"other.json","😀":0,"\u0074h|":false,"taken":0}"#,
+                    Some(r#"{"$schema":"other.json","😀":0,"theme":false,"taken":0}"#),
+                ),
+                (r#"{ "the|}"#, Some(r#"{ "theme": }"#)),
+                (r#"{ "the|: 0}"#, Some(r#"{ "theme": 0}"#)),
+                (
+                    r#"{ "taken": 0, "theme": 1, |: false}"#,
+                    Some(r#"{ "taken": 0, "theme": 1, "accent": false}"#),
+                ),
+                (r#"{ "taken": 0, "tak|": false}"#, None),
+                (r#"{ "tak|", "taken": 0 }"#, None),
+                (r#"{ /* "the|" */ }"#, None),
+                (r#"{ // "the|"  "#, None),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let (before, after) = marked.split_once('|').expect("cursor");
+                let text = format!("{before}{after}");
+                let file = uri(&dir.join(format!("case-{index}.jsonc")));
+                client.open(&file, &text);
+                let lines = Lines::new(&text, utf8);
+                let items = client.request(
+                    "textDocument/completion",
+                    json!({
+                        "textDocument": {"uri": file}, "position": lines.position(before.len())
+                    }),
+                );
+                if let Some(expected) = expected {
+                    assert_eq!(items.as_array().map(Vec::len), Some(1), "{marked}: {items}");
+                    let edit = &items[0]["textEdit"];
+                    let span = lines.range(edit.get("range"));
+                    assert!(span.start <= before.len() && before.len() <= span.end);
+                    let mut edited = text;
+                    edited.replace_range(span, edit["newText"].as_str().expect("edit"));
+                    assert_eq!(edited, expected, "{marked}");
+                } else {
+                    assert!(items.is_null() || items == json!([]), "{marked}: {items}");
+                }
+            }
+            client.stop();
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    const NESTED_ASSISTANCE_SCHEMA: &str = r##"{
+        "$defs":{"setting":{"$anchor":"setting","title":"Setting","description":"An option",
+            "enum":["say \"hello\"","dark",false,4,null,{"a":1}]}},
+        "properties":{
+            "targets":{"additionalProperties":{"items":{"allOf":[
+                {"properties":{"theme":{"$ref":"#setting"}}}
+            ]}}}
+        }
+    }"##;
+
+    #[test]
+    fn schema_assistance_recovers_and_follows_local_refs_into_nested_maps() {
+        let dir = folder("schema-completion-nested");
+        let schema = dir.join("s.json");
+        std::fs::write(&schema, NESTED_ASSISTANCE_SCHEMA).expect("schema");
+        let (mut client, _) = Client::start(&json!({}));
+        for (index, (marked, method, expected)) in [
+            (
+                "{$schema:'s.json', 'tar|: 'dark'}",
+                "completion",
+                Value::Null,
+            ),
+            (
+                "{$schema:'s.json', targets:{dev:[{theme:'d|, 'other':0}]}}",
+                "completion",
+                Value::Null,
+            ),
+            ("{tar|, $schema:'s.json'}", "completion", json!(["targets"])),
+            ("{ |, $schema:'s.json'}", "completion", json!(["targets"])),
+            (
+                "{targets:{dev:[{absent: , th|:false}]}, $schema:'s.json'}",
+                "completion",
+                json!(["theme"]),
+            ),
+            (
+                "{targets:{dev:[{the|me:false}]}, $schema:'s.json'}",
+                "hover",
+                json!("Setting\n\nAn option"),
+            ),
+            (
+                "{$schema:'s.json', targets:{dev:[{theme:'say \"he|'}]}}",
+                "completion",
+                json!([r#""say \"hello\"""#]),
+            ),
+            (
+                "{$schema:'s.json', targets:{dev:[{theme: |}]}}",
+                "completion",
+                json!([
+                    r#""say \"hello\"""#,
+                    r#""dark""#,
+                    "false",
+                    "4",
+                    "null",
+                    r#"{"a":1}"#
+                ]),
+            ),
+            (
+                "{$schema:'s.json', targets:{dev:[{theme:'d|\\\nark'}]}}",
+                "completion",
+                Value::Null,
+            ),
+            (
+                "{$schema:'https://example.invalid/s.json', targets:{dev:[{th|:false}]}}",
+                "completion",
+                Value::Null,
+            ),
+            (
+                "{$schema:'../outside.json', targets:{dev:[{th|:false}]}}",
+                "completion",
+                Value::Null,
+            ),
+            (
+                "{nested:{$schema:'s.json'}, tar|}",
+                "completion",
+                Value::Null,
+            ),
+            (
+                "{$schema:'https://example.invalid/s.json', $schema:'s.json', tar|}",
+                "completion",
+                Value::Null,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (before, after) = marked.split_once('|').expect("cursor");
+            let text = format!("{before}{after}");
+            let file = uri(&dir.join(format!("case-{index}.json5")));
+            client.open(&file, &text);
+            let result = client.request(
+                &format!("textDocument/{method}"),
+                json!({
+                    "textDocument": {"uri": file},
+                    "position": Lines::new(&text, false).position(before.len())
+                }),
+            );
+            let actual = if method == "hover" {
+                result["contents"]["value"].clone()
+            } else if let Some(items) = result.as_array() {
+                json!(items.iter().map(|item| &item["label"]).collect::<Vec<_>>())
+            } else {
+                result
+            };
+            assert_eq!(actual, expected, "{marked}");
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_completion_uses_the_array_index_for_tuple_schemas() {
+        let dir = folder("schema-tuple");
+        let (mut client, _) = Client::start(&json!({}));
+        for (dialect, slots) in [
+            (
+                "https://json-schema.org/draft/2020-12/schema",
+                json!({"prefixItems":[{"enum":["first"]},{"enum":["second"]}], "items":{"enum":[3]}}),
+            ),
+            (
+                "http://json-schema.org/draft-07/schema#",
+                json!({"items":[{"enum":["first"]},{"enum":["second"]}], "additionalItems":{"enum":[3]}}),
+            ),
+        ] {
+            let schema = json!({"$schema": dialect, "properties":{"array": slots}});
+            std::fs::write(dir.join("s.json"), schema.to_string()).expect("schema");
+            for (index, (prefix, expected)) in [
+                ("[", r#""first""#),
+                (r#"["first","#, r#""second""#),
+                (r#"["first","second","#, "3"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let draft = if dialect.ends_with('#') { "old" } else { "new" };
+                let file = uri(&dir.join(format!("{draft}-{index}.jsonc")));
+                let prefix = format!(r#"{{"$schema":"s.json","array":{prefix}"#);
+                let text = format!("{prefix}]}}");
+                client.open(&file, &text);
+                let items = client.request("textDocument/completion", json!({
+                    "textDocument": {"uri": file}, "position": {"line": 0, "character": prefix.len()}
+                }));
+                assert_eq!(items[0]["label"], expected, "{dialect}: {text}");
+            }
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_assistance_refreshes_when_the_schema_changes_on_disk() {
+        let dir = folder("schema-completion-refresh");
+        let schema = dir.join("s.json");
+        let file = uri(&dir.join("a.jsonc"));
+        let (mut client, _) = Client::start(&json!({}));
+        let ask = |client: &mut Client| {
+            client.request(
+                "textDocument/completion",
+                json!({
+                    "textDocument": {"uri": file}, "position": {"line": 0, "character": 23}
+                }),
+            )
+        };
+        std::fs::write(&schema, r#"{"properties":{"old":{}}}"#).expect("schema");
+        client.open(&file, r#"{"$schema":"s.json",   }"#);
+        assert_eq!(ask(&mut client)[0]["label"], "old");
+        std::fs::write(&schema, r#"{"properties":{"new":{}}}"#).expect("schema edited");
+        client.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({
+                "changes": [{"uri": uri(&schema), "type": 2}]
+            }),
+        );
+        client.diagnostics();
+        assert_eq!(ask(&mut client)[0]["label"], "new");
+        client.notify(
+            "textDocument/didClose",
+            json!({"textDocument": {"uri": file}}),
+        );
+        client.diagnostics();
+        assert_eq!(ask(&mut client), Value::Null);
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn incomplete_document_reuses_its_selection_and_loads_it_once() {
+        let dir = folder("schema-completion-lazy");
+        let schema = dir.join("s.json");
+        let config = dir.join("jsonvet.toml");
+        let file = uri(&dir.join("a.json"));
+        let text = r#"{"$schema":"s.json","mode": }"#;
+        let (mut client, _) = Client::start(&json!({}));
+        std::fs::write(&schema, "not yet a schema").expect("schema");
+        let diagnostics = client.open(&file, text);
+        assert_eq!(
+            diagnostics["diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .len(),
+            1
+        );
+        assert_eq!(diagnostics["diagnostics"][0]["code"], "syntax");
+
+        std::fs::write(
+            &config,
+            "schemas = [{ files = '*.json', schema = 'other.json' }]\n",
+        )
+        .expect("config changed but not reported yet");
+        std::fs::write(
+            dir.join("other.json"),
+            r#"{"properties":{"mode":{"enum":["other"]}}}"#,
+        )
+        .expect("configured schema");
+        std::fs::write(
+            &schema,
+            r#"{"properties":{"mode":{"enum":["first"],"title":"First"}}}"#,
+        )
+        .expect("schema becomes usable before the first request");
+        let ask =
+            |client: &mut Client, method: &str, at: usize| {
+                client.request(method, json!({
+                "textDocument": {"uri": file}, "position": Lines::new(text, false).position(at),
+            }))
+            };
+        assert_eq!(
+            ask(&mut client, "textDocument/completion", text.len() - 1)[0]["label"],
+            r#""first""#
+        );
+        std::fs::write(
+            &schema,
+            r#"{"properties":{"mode":{"enum":["second"],"title":"Second"}}}"#,
+        )
+        .expect("schema edit not reported yet");
+        let key = text.find("mode").expect("key");
+        assert_eq!(
+            ask(&mut client, "textDocument/hover", key)["contents"]["value"],
+            "First"
+        );
+
+        client.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({
+                "changes": [{"uri": uri(&config), "type": 1}],
+            }),
+        );
+        client.diagnostics();
+        assert_eq!(
+            ask(&mut client, "textDocument/completion", text.len() - 1)[0]["label"],
+            r#""other""#
+        );
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_deferred_schema_must_still_be_inside_the_workspace_when_it_loads() {
+        let dir = folder("schema-deferred-confinement");
+        let workspace = dir.join("workspace");
+        std::fs::create_dir(&workspace).expect("workspace");
+        let schema = workspace.join("s.json");
+        let outside = dir.join("other.json");
+        std::fs::write(&schema, "{}").expect("schema");
+        std::fs::write(&outside, r#"{"properties":{"mode":{"enum":["other"]}}}"#)
+            .expect("outside schema");
+        let (mut client, _) = Client::start_with(json!({
+            "rootUri": uri_of(&workspace),
+            "capabilities": {}
+        }));
+        let file = uri(&workspace.join("a.json"));
+        let text = r#"{"$schema":"s.json","mode": }"#;
+        client.open(&file, text);
+        std::fs::remove_file(&schema).expect("remove original schema");
+        std::os::unix::fs::symlink(&outside, &schema).expect("retarget schema path");
+        let result = client.request(
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": file}, "position": {"line": 0, "character": text.len() - 1},
+            }),
+        );
+        assert_eq!(result, Value::Null);
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_queries_agree_on_ref_siblings_by_draft() {
+        let dir = folder("schema-ref-siblings");
+        let (mut client, _) = Client::start(&json!({}));
+        for (draft, expected_title, expected_values) in [
+            (
+                "http://json-schema.org/draft-07/schema#",
+                "Referenced",
+                json!(["\"a\"", "\"b\""]),
+            ),
+            (
+                "https://json-schema.org/draft/2020-12/schema",
+                "Sibling\n\n---\n\nReferenced",
+                json!(["\"b\""]),
+            ),
+        ] {
+            let schema = json!({
+                "$schema": draft,
+                "definitions": {"options": {"title": "Referenced", "enum": ["a", "b"]}},
+                "properties": {"mode": {"$ref": "#/definitions/options", "title": "Sibling", "enum": ["b"]}}
+            });
+            std::fs::write(dir.join("s.json"), schema.to_string()).expect("schema");
+            let file = uri(&dir.join(if draft.ends_with('#') {
+                "old.json"
+            } else {
+                "new.json"
+            }));
+            let text = r#"{"$schema":"s.json","mode": }"#;
+            client.open(&file, text);
+            let ask = |client: &mut Client, method: &str, character: usize| {
+                client.request(method, json!({
+                    "textDocument": {"uri": file}, "position": {"line": 0, "character": character},
+                }))
+            };
+            let hover = ask(
+                &mut client,
+                "textDocument/hover",
+                text.find("mode").expect("key"),
+            );
+            assert_eq!(hover["contents"]["value"], expected_title, "{draft}");
+            let completions = ask(&mut client, "textDocument/completion", text.len() - 1);
+            let items = completions.as_array().expect("completions");
+            assert_eq!(
+                json!(items.iter().map(|item| &item["label"]).collect::<Vec<_>>()),
+                expected_values,
+                "{draft}"
+            );
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_review_keeps_edits_local_and_matches_bare_enum_values() {
+        let dir = folder("review-edits");
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{"properties":{"theme":{"enum":["dark","urn:one","urn:two"]},"field:kind":{},"note":{}}}"#,
+        )
+        .expect("schema");
+        let (mut client, _) = Client::start(&json!({}));
+        for (i, (marked, edit, trailing)) in [
+            ("'th|: ':dark'}", None, ""),
+            ("'th|: [':dark']}", None, ""),
+            ("theme:'d|, ',other':0}", None, ""),
+            ("'th|': ':dark'}", Some("\"theme\""), ": ':dark'}"),
+            ("theme:'d|', ',other':0}", Some("\"dark\""), ", ',other':0}"),
+            ("theme: da|}", Some("\"dark\""), "}"),
+            ("theme: 'urn|:one'}", Some("\"urn:one\""), "}"),
+            ("'fi|eld:kind': 1}", Some("\"field:kind\""), ": 1}"),
+            (
+                "'fi|eld:old': 1, note:}",
+                Some("\"field:kind\""),
+                ": 1, note:}",
+            ),
+            ("theme:'urn|:ol', note:}", Some("\"urn:one\""), ", note:}"),
+            (
+                r#""th|":0,"note":"theme":1}"#,
+                Some("\"theme\""),
+                r#":0,"note":"theme":1}"#,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (before, after) = marked.split_once('|').expect("cursor");
+            let before = format!("{{$schema:'s.json', {before}");
+            let text = format!("{before}{after}");
+            let file = uri(&dir.join(format!("case-{i}.json5")));
+            client.open(&file, &text);
+            let result = client.request("textDocument/completion", json!({
+                "textDocument": {"uri": file}, "position": {"line": 0, "character": before.len()}
+            }));
+            assert_eq!(
+                result[0]["textEdit"]["newText"].as_str(),
+                edit,
+                "{marked}: {result}"
+            );
+            if marked.starts_with("theme:") && edit.is_some() {
+                assert_eq!(result[0]["kind"], 12);
+            }
+            if let Some(expected) = edit {
+                let span = Lines::new(&text, false).range(result[0]["textEdit"].get("range"));
+                assert_eq!(&text[span.end..], trailing, "{marked}: {expected}");
+            }
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_completion_inserts_a_key_before_an_existing_member() {
+        let dir = folder("schema-key-insertion");
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{"properties":{"theme":{},"size":{}}}"#,
+        )
+        .expect("schema");
+        let (mut client, _) = Client::start(&json!({}));
+        for (extension, key, newline) in [
+            ("json", "\"th|\"", "\n"),
+            ("jsonc", "\"th|\"", "\r\n"),
+            ("jwcc", "\"th|\"", "\n"),
+            ("json5", "th|", "\n"),
+        ] {
+            let (before, after) = key.split_once('|').expect("cursor");
+            let opening = format!("{{\"$schema\":\"s.json\",{newline}  ");
+            let rest = format!("{newline}  \"size\": 1{newline}}}");
+            let mut text = format!("{opening}{before}{after}{rest}");
+            let file = uri(&dir.join(format!("a.{extension}")));
+            client.open(&file, &text);
+            let lines = Lines::new(&text, false);
+            let result = client.request(
+                "textDocument/completion",
+                json!({
+                    "textDocument": {"uri": file},
+                    "position": lines.position(opening.len() + before.len())
+                }),
+            );
+            assert_eq!(result[0]["label"], "theme", "{extension}: {result}");
+            let edit = &result[0]["textEdit"];
+            let span = lines.range(edit.get("range"));
+            text.replace_range(span, edit["newText"].as_str().expect("edit"));
+            assert_eq!(text, format!("{opening}\"theme\": {rest}"));
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_completion_does_not_treat_false_alternatives_as_unconstrained() {
+        let dir = folder("schema-false-alternative");
+        let mut client = Client::start(&json!({})).0;
+        for keyword in ["anyOf", "oneOf"] {
+            std::fs::write(
+                dir.join("s.json"),
+                json!({"properties":{"mode":{"allOf":[
+                    {"enum":["a","b"]},
+                    {(keyword):[false,{"enum":["b"]}]}
+                ]}}})
+                .to_string(),
+            )
+            .expect("schema");
+            let text = r#"{"$schema":"s.json","mode": }"#;
+            let file = uri(&dir.join(format!("{keyword}.json")));
+            client.open(&file, text);
+            let items = client.request(
+                "textDocument/completion",
+                json!({
+                    "textDocument": {"uri": file},
+                    "position": Lines::new(text, false).position(text.len() - 1)
+                }),
+            );
+            let labels: Vec<_> = items
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|item| &item["label"])
+                .collect();
+            assert_eq!(labels, [&json!("\"b\"")], "{keyword}");
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn object_enum_completion_ranks_values_by_known_siblings_without_hiding_any() {
+        let dir = folder("schema-object-enum");
+        std::fs::write(
+            dir.join("jsonvet.toml"),
+            "schemas = [{ files = '*.json5', schema = 's.json' }]\n",
+        )
+        .expect("config");
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{
+                "allOf": [{"enum": [
+                    {"tier": 16, "mode": "remote", "v": 1},
+                    {"tier": 1, "mode": "local", "v": 1},
+                    {"tier": 1, "mode": "other", "v": 1}
+                ]}],
+                "properties": {"mode": {"enum": ["local", "remote", "other"]}}
+            }"#,
+        )
+        .expect("schema");
+        let (mut client, _) = Client::start(&json!({}));
+        // `*` marks the preselected value, `-` a value the other members rule out.
+        let pad = format!("pad: ['{}']", "x".repeat(17_000));
+        let all = &["local", "remote", "other"][..];
+        let tier_1 = &["local*", "other", "remote-"][..];
+        for (index, (marked, expected)) in [
+            ("{mode: |}".to_owned(), all),
+            (
+                "{tier: 0x10, mode: |}".to_owned(),
+                &["remote*", "local-", "other-"],
+            ),
+            ("{mode: |, tier: 1}".to_owned(), tier_1),
+            ("{tier: 1, mode: |'remote'}".to_owned(), tier_1),
+            ("{tier: 1.0, mode: |}".to_owned(), tier_1),
+            ("{mode: |, tier: }".to_owned(), all),
+            ("{tier: 9, mode: |}".to_owned(), all),
+            ("{v: 1, mode: |}".to_owned(), all),
+            ("{tier: 1, tier: 16, mode: |}".to_owned(), all),
+            // A typed prefix still reaches a value the siblings rule out.
+            ("{tier: 1, mode: 'rem|'}".to_owned(), &["remote-"]),
+            // Only direct scalar members count, and lossy text is no evidence.
+            ("{x: {tier: 1}, mode: |}".to_owned(), all),
+            (r"{tier: 1, v: '\uD800', mode: |}".to_owned(), tier_1),
+            (r"{tier: 1, '\uD800': 2, mode: |}".to_owned(), tier_1),
+            // Text a syntax error or the context window hides can only reorder, never hide.
+            ("{tier: 1, x: , tier: 16, mode: |}".to_owned(), tier_1),
+            (format!("{{mode: |, tier: 1, {pad}}}"), all),
+            (format!("{{tier: 1, {pad}, mode: |}}"), all),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (before, after) = marked.split_once('|').expect("cursor");
+            let file = uri(&dir.join(format!("case-{index}.json5")));
+            client.open(&file, &format!("{before}{after}"));
+            let result = client.request("textDocument/completion", json!({
+                "textDocument": {"uri": file}, "position": {"line": 0, "character": before.len()},
+            }));
+            let items = result.as_array().expect("completions");
+            let values: Vec<_> = items
+                .iter()
+                .map(|item| {
+                    let label = item["label"].as_str().expect("label").trim_matches('"');
+                    let mark = match (&item["preselect"], &item["detail"]) {
+                        (Value::Bool(true), Value::Null) => "*",
+                        (Value::Null, Value::String(_)) => "-",
+                        (Value::Null, Value::Null) => "",
+                        _ => panic!("{item}"),
+                    };
+                    format!("{label}{mark}")
+                })
+                .collect();
+            assert_eq!(values, expected, "{marked:.60}: {result:.300}");
+            let order: Vec<_> = items.iter().map(|item| item["sortText"].as_str()).collect();
+            assert!(
+                order.windows(2).all(|pair| pair[0] < pair[1]),
+                "{marked:.60}"
+            );
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn object_enum_ranking_stops_at_the_work_budget_and_keeps_every_value() {
+        let dir = folder("schema-object-enum-budget");
+        std::fs::write(
+            dir.join("jsonvet.toml"),
+            "schemas = [{ files = '*.json5', schema = 's.json' }]\n",
+        )
+        .expect("config");
+        // 1,000 entries checked against 1,000 siblings exceed the 1,000,000 work units.
+        let keys: serde_json::Map<_, _> = (0..1000).map(|i| (format!("k{i}"), json!(0))).collect();
+        let mut fitting = keys.clone();
+        fitting.insert("mode".into(), json!("a"));
+        let mut entries = vec![Value::Object(fitting)];
+        entries.extend((1..1000).map(|_| json!({"mode": "b"})));
+        std::fs::write(dir.join("s.json"), json!({"enum": entries}).to_string()).expect("schema");
+        let members: Vec<_> = keys.keys().map(|key| format!("{key}: 0")).collect();
+        let before = format!("{{{}, mode: ", members.join(", "));
+        let (mut client, _) = Client::start(&json!({}));
+        let file = uri(&dir.join("a.json5"));
+        client.open(&file, &format!("{before}}}"));
+        let result = client.request(
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": file}, "position": {"line": 0, "character": before.len()},
+            }),
+        );
+        let items = result.as_array().expect("completions");
+        let labels: Vec<_> = items.iter().map(|item| &item["label"]).collect();
+        assert_eq!(labels, [&json!("\"a\""), &json!("\"b\"")]);
+        assert!(
+            items.iter().all(|item| item.get("preselect").is_none()),
+            "{result}"
+        );
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn enum_completion_works_outside_any_object() {
+        let dir = folder("schema-root-enum");
+        std::fs::write(
+            dir.join("jsonvet.toml"),
+            "schemas = [{ files = '*.json5', schema = 's.json' }]\n",
+        )
+        .expect("config");
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{"anyOf": [{"enum": ["x", "y"]}, {"items": {"enum": [1, 2]}}]}"#,
+        )
+        .expect("schema");
+        let (mut client, _) = Client::start(&json!({}));
+        for (index, (marked, expected)) in [("|", &["\"x\"", "\"y\""][..]), ("[1, |]", &["1", "2"])]
+            .into_iter()
+            .enumerate()
+        {
+            let (before, after) = marked.split_once('|').expect("cursor");
+            let file = uri(&dir.join(format!("case-{index}.json5")));
+            client.open(&file, &format!("{before}{after}"));
+            let result = client.request("textDocument/completion", json!({
+                "textDocument": {"uri": file}, "position": {"line": 0, "character": before.len()},
+            }));
+            let labels: Vec<_> = result
+                .as_array()
+                .expect("completions")
+                .iter()
+                .map(|item| item["label"].as_str().expect("label"))
+                .collect();
+            assert_eq!(labels, expected, "{marked}: {result}");
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_review_combines_enum_constraints_and_negotiates_coherent_hover() {
+        let dir = folder("review-combinators");
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{
+            "allOf":[{"properties":{"mode":{"enum":[1,"shared","alpha"]}}}],
+            "properties":{"mode":{"anyOf":[
+                {"title":"*Alpha*","enum":[1.0,"shared","beta"]},
+                {"description":"Only in the other branch","enum":["gamma"]}
+            ]}}
+        }"#,
+        )
+        .expect("schema");
+        let text = "{$schema:'s.json', mode: }";
+        let file = uri(&dir.join("a.json5"));
+        for (formats, kind, expected) in [
+            (
+                json!(["markdown"]),
+                "markdown",
+                "\\*Alpha\\*\n\n---\n\nOnly in the other branch",
+            ),
+            (
+                json!(["plaintext", "markdown"]),
+                "plaintext",
+                "*Alpha*\n\n---\n\nOnly in the other branch",
+            ),
+        ] {
+            let (mut client, _) = Client::start(&json!({
+                "textDocument": {"hover": {"contentFormat": formats}}
+            }));
+            client.open(&file, text);
+            let ask = |client: &mut Client, method: &str, at: usize| {
+                client.request(
+                    method,
+                    json!({
+                        "textDocument": {"uri": file}, "position": {"line": 0, "character": at}
+                    }),
+                )
+            };
+            let items = ask(&mut client, "textDocument/completion", text.len() - 1);
+            let labels: Vec<_> = items
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|v| &v["label"])
+                .collect();
+            assert!(
+                labels == [&json!("1"), &json!("\"shared\"")]
+                    || labels == [&json!("1.0"), &json!("\"shared\"")],
+                "{labels:?}"
+            );
+            let hover = ask(
+                &mut client,
+                "textDocument/hover",
+                text.find("mode").expect("key") + 1,
+            );
+            assert_eq!(hover["contents"], json!({"kind": kind, "value": expected}));
+            client.stop();
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2891,7 +3726,7 @@ mod tests {
         let check = |text: &str| {
             let resolver =
                 super::resolver(&file, std::slice::from_ref(&workspace)).expect("settings");
-            let (_, errors) = crate::check_file(&file, text, resolver, &|path| {
+            let ((_, errors), _) = crate::check_file(&file, text, resolver, &|path| {
                 observed.borrow_mut().push(path.to_owned());
             })
             .expect("checked");
@@ -2981,6 +3816,7 @@ mod tests {
         let server = super::Client {
             roots: Vec::new(),
             utf8: false,
+            hover_markup: super::HoverMarkup::Plaintext,
             resolve: false,
             max_problems: usize::MAX,
             versioned: false,

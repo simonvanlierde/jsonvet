@@ -14,6 +14,9 @@ breaking public contract.
 - Color follows `CLICOLOR_FORCE` (on unless it is `0`), `CLICOLOR=0` and `TERM=dumb` (off). The
   order is `--color`, `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR_FORCE`, then `CLICOLOR=0` and
   `TERM=dumb` ([Output](docs/usage.md#output)).
+- `jsonvet lsp` completes property names and enum values from local schemas as you type. Hover
+  over a property name to see its title and description. Both work offline
+  ([Editors](docs/editors.md)).
 - `jsonvet fmt` sorts object keys with `sort-keys = true` in `[format]` or a `per-file-format`
   entry. Keys at every depth sort by code point. A comment above a key or at the end of its line
   moves with it, and the comments before the first key and after the last stay where they are.

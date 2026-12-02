@@ -32,6 +32,7 @@
 //! `unused-suppression` problem.
 
 mod dialect;
+mod editor;
 mod event;
 mod fixes;
 mod format;
@@ -43,10 +44,14 @@ mod report;
 mod rule;
 mod suggest;
 mod suppress;
+mod tokens;
 mod unicode;
 mod utf16;
 
 pub use dialect::{Dialect, UnknownDialect};
+pub use editor::{
+    Cursor, CursorKind, EditorStep, editor_cursor, editor_existing_keys, editor_schema,
+};
 pub use event::{Event, EventKind};
 #[doc(hidden)]
 pub use fixes::{Fix, Fixed, try_fix};

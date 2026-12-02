@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use jsonschema::{Draft, ReferencingError, Registry};
-use referencing::{Resolver, ResourceRef};
+use referencing::{IntoRegistryResource, RegistryBuilder, Resolver, ResourceRef};
 use serde_json::Value;
 
 use super::{NOT_CHECKS, children};
@@ -59,21 +59,32 @@ const IN_PLACE: [&str; 7] = [
 ];
 
 /// The base URI jsonschema gives a schema without an `$id`.
-const DEFAULT_BASE: &str = "json-schema:///";
+pub(super) const DEFAULT_BASE: &str = "json-schema:///";
+
+pub(super) fn schema_resource(schema: &Value) -> ResourceRef<'_> {
+    ResourceRef::new(schema, Draft::default().detect(schema))
+}
+
+pub(super) fn offline_registry<'a>(
+    root: ResourceRef<'_>,
+    resource: impl IntoRegistryResource<'a>,
+) -> Result<RegistryBuilder<'a>, ReferencingError> {
+    Registry::new()
+        .draft(root.draft())
+        .add(root.id().unwrap_or(DEFAULT_BASE), resource)
+}
 
 /// The registry jsonschema builds for `schema`, with every resource and anchor in it by its
 /// absolute URI, and no way to fetch another.
 pub(super) fn registry(schema: &Value) -> Result<Registry<'_>, ReferencingError> {
-    let resource = ResourceRef::new(schema, Draft::default().detect(schema));
+    let resource = schema_resource(schema);
     let build = |recording: Option<Recording>| {
-        let options = Registry::new().draft(resource.draft());
+        let options = offline_registry(resource, resource)?;
         let options = match recording {
             Some(recording) => options.retriever(recording),
             None => options,
         };
-        options
-            .add(resource.id().unwrap_or(DEFAULT_BASE), resource)?
-            .prepare()
+        options.prepare()
     };
     let error = match build(None) {
         Err(error @ ReferencingError::Unretrievable { .. }) => error,
@@ -116,7 +127,7 @@ impl referencing::Retrieve for Recording {
 
 /// The base URI jsonschema resolves `schema`'s root against, without a fragment.
 pub(super) fn base(schema: &Value) -> Option<String> {
-    let resource = ResourceRef::new(schema, Draft::default().detect(schema));
+    let resource = schema_resource(schema);
     let uri = referencing::uri::from_str(resource.id().unwrap_or(DEFAULT_BASE)).ok()?;
     uri.as_str().split('#').next().map(str::to_owned)
 }
@@ -189,8 +200,8 @@ impl<'r> Reach<'r> {
     /// Whether every `$ref` points into one of [`NOT_CHECKS`] at the root, or where a `$ref`
     /// leads past [`MAX_SCHEMA_DEPTH`] levels or [`MAX_SCHEMA_SIZE`], or cannot be resolved.
     pub(super) fn measure(mut self, registry: &'r Registry<'r>) -> Result<bool, Over> {
-        let draft = Draft::default().detect(self.root);
-        let resource = ResourceRef::new(self.root, draft);
+        let resource = schema_resource(self.root);
+        let draft = resource.draft();
         let base = referencing::uri::from_str(resource.id().unwrap_or(DEFAULT_BASE))
             .map_err(|error| self.over_at(None, Problem::Unresolved(error.to_string())))?;
         let resolver = registry

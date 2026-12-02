@@ -9,6 +9,10 @@ input and output.
   ([configuration](usage.md#configuration-file)), but the config search stops at the workspace
   folder (below). A config file or schema that cannot be used is one error at the start of the
   file.
+- **Schema completion and hover** in JSON, JSONC, JWCC and JSON5. Completion suggests property
+  names and enum values as you type. Hover over a property name to see its schema's title and
+  description. Both use the same local schema as diagnostics, with `jsonvet.toml` taking
+  precedence over the file's `$schema`. They work offline and do not fetch schemas or references.
 - **Quick fixes** for the problems that have a safe fix, as `--fix` makes it
   ([fixing](usage.md#fixing)), and one action that applies them all, of the kind
   `source.fixAll.jsonvet`. Duplicate keys get no fix: dropping one changes what the file means.
@@ -21,6 +25,14 @@ input and output.
   for byte as it was. An edit that would break the file without one outside the selection, such as
   a comma the formatter moves to the other side of a comment, is left out. Range formatting never
   sorts keys.
+
+Suggestions follow named properties, array items, local `$ref`s, and `allOf`, `anyOf` and
+`oneOf` branches. They also follow `additionalProperties` in maps without `patternProperties`.
+Enum suggestions combine explicit enum constraints on the value being edited and on its
+containing object. If some but not all values fit the complete scalar members near the edit,
+those values come first and the server marks the first match as preferred. The other values
+stay in the list, marked "Doesn't match the other members". The server pools candidates across
+alternatives and does not validate the whole document for each suggestion.
 
 The server checks documents with a `file:` URI so it can pick settings by path. This includes a
 new file that has a path before its first save. A file with a syntax error is not formatted.
@@ -132,9 +144,9 @@ Zed starts only the language servers that it or an extension registers, so keep 
 }
 ```
 
-This replaces Zed's JSON server, so problems do not show twice, and Zed's schema completion and
-hover for JSON go with it. The `formatter` lines make Format Document use `jsonvet fmt` instead of
-Prettier. If Zed cannot find `jsonvet`, give the full path. JSON5 and JSON Lines files are not
+This replaces Zed's JSON server, so problems do not show twice. Schema completion and hover
+come from jsonvet's local schemas. The `formatter` lines make Format Document use `jsonvet fmt`
+instead of Prettier. If Zed cannot find `jsonvet`, give the full path. JSON5 and JSON Lines files are not
 covered, as only the JSON and JSONC languages use that server.
 
 ## Other editors

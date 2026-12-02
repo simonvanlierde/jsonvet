@@ -14,6 +14,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 use crate::parse::check_ending;
+use crate::tokens::{Kind, Lexer, Tok};
 use crate::{Config, Dialect, Problem, Report, Rule};
 
 /// How one level of nesting is indented.
@@ -396,134 +397,6 @@ fn column(text: &str, at: usize) -> usize {
 
 fn narrow(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
-}
-
-// ---- tokens ----
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Open,
-    Close,
-    Comma,
-    Colon,
-    Atom,
-    Line,
-    Block,
-}
-
-#[derive(Clone, Copy)]
-struct Tok {
-    kind: Kind,
-    start: u32,
-    end: u32,
-    /// Line breaks in the white space before the token.
-    nl: u32,
-}
-
-/// Splits valid text into tokens, one at a time. Strings, numbers, literals and bare keys are
-/// all atoms. On text that is not valid it still ends, with tokens the parser ignores.
-struct Lexer<'a> {
-    text: &'a str,
-    at: usize,
-    dialect: Dialect,
-}
-
-impl Lexer<'_> {
-    fn next(&mut self) -> Option<Tok> {
-        let (text, dialect) = (self.text, self.dialect);
-        let bytes = text.as_bytes();
-        let mut i = self.at;
-        let mut nl = 0;
-        loop {
-            let c = text.get(i..)?.chars().next()?;
-            let start = i;
-            let kind = match c {
-                '\r' if bytes.get(i + 1) == Some(&b'\n') => {
-                    i += 2;
-                    nl += 1;
-                    continue;
-                }
-                '\n' | '\r' => {
-                    i += 1;
-                    nl += 1;
-                    continue;
-                }
-                '\u{2028}' | '\u{2029}' if dialect == Dialect::Json5 => {
-                    i += c.len_utf8();
-                    nl += 1;
-                    continue;
-                }
-                c if c.is_whitespace() || c == '\u{feff}' => {
-                    i += c.len_utf8();
-                    continue;
-                }
-                '{' | '[' => {
-                    i += 1;
-                    Kind::Open
-                }
-                '}' | ']' => {
-                    i += 1;
-                    Kind::Close
-                }
-                ',' => {
-                    i += 1;
-                    Kind::Comma
-                }
-                ':' => {
-                    i += 1;
-                    Kind::Colon
-                }
-                '/' if bytes.get(i + 1) == Some(&b'/') => {
-                    let line_end = |c: char| match c {
-                        '\n' => true,
-                        '\r' => dialect != Dialect::Jwcc,
-                        '\u{2028}' | '\u{2029}' => dialect == Dialect::Json5,
-                        _ => false,
-                    };
-                    i = text[i..].find(line_end).map_or(text.len(), |at| i + at);
-                    Kind::Line
-                }
-                '/' if bytes.get(i + 1) == Some(&b'*') => {
-                    i = text[i + 2..]
-                        .find("*/")
-                        .map_or(text.len(), |at| i + 2 + at + 2);
-                    Kind::Block
-                }
-                '"' | '\'' => {
-                    let mut chars = text[i + 1..].char_indices();
-                    i = text.len();
-                    while let Some((at, ch)) = chars.next() {
-                        if ch == '\\' {
-                            chars.next();
-                        } else if ch == c {
-                            i = start + 1 + at + 1;
-                            break;
-                        }
-                    }
-                    Kind::Atom
-                }
-                _ => {
-                    i += c.len_utf8();
-                    let stop =
-                        |c: char| c.is_whitespace() || c == '\u{feff}' || ",:[]{}\"'/".contains(c);
-                    i = text[i..].find(stop).map_or(text.len(), |at| i + at);
-                    Kind::Atom
-                }
-            };
-            self.at = i;
-            let end = if kind == Kind::Line {
-                start + text[start..i].trim_end().len()
-            } else {
-                i
-            };
-            return Some(Tok {
-                kind,
-                start: narrow(start),
-                end: narrow(end),
-                nl,
-            });
-        }
-    }
 }
 
 // ---- tree ----

@@ -1,6 +1,6 @@
 //! The jsonvet command line.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufWriter, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use jsonvet::{Dialect, Problem, Report, Severity};
+use jsonvet::{Config, Dialect, Problem, Report, Severity};
 
 mod args;
 mod catalog;
@@ -33,7 +33,9 @@ mod write;
 use args::{Command, STDIN};
 use output::{Format, Look, Printer};
 use schema::Schema;
-use schema::select::{Job, Schemas, check_own_schema, jobs, with_schema};
+use schema::select::{
+    Job, OwnSchemaFile, Schemas, SelectedSchema, check_own_schema, jobs, with_schema,
+};
 use settings::{Resolver, Settings};
 use write::write_atomically;
 
@@ -423,7 +425,16 @@ fn run_checked(
                 text.as_deref().map(|text| match schema {
                     Some(schema) => check(&name, text, settings, Some(schema), parts, None),
                     None if *with => {
-                        check_own_schema(&name, text, settings, &schemas, &root, &load, parts)
+                        check_own_schema(
+                            &name,
+                            text,
+                            settings,
+                            &schemas,
+                            &root,
+                            &|path| load(path, true),
+                            parts,
+                        )
+                        .0
                     }
                     None => check(&name, text, settings, None, parts, known.as_deref()),
                 })
@@ -1078,7 +1089,49 @@ fn check<'t>(
     }
 }
 
-/// Check `text` as a run checks the file at `path`: with its settings and its schema, if any.
+/// The schema and dialect the editor uses for the current text.
+struct EditorSchema {
+    config: Config,
+    source: EditorSource,
+}
+
+enum EditorSource {
+    Ready(schema::assistance::Assistance),
+    Deferred {
+        file: OwnSchemaFile,
+        settings: Arc<Settings>,
+        schema: OnceCell<Option<schema::assistance::Assistance>>,
+    },
+}
+
+impl EditorSchema {
+    fn assistance(&self) -> Option<&schema::assistance::Assistance> {
+        match &self.source {
+            EditorSource::Ready(schema) => Some(schema),
+            EditorSource::Deferred {
+                file,
+                settings,
+                schema,
+            } => schema
+                .get_or_init(|| {
+                    // The watched path may have changed since we selected it.
+                    if !file.exists().ok()? {
+                        return None;
+                    }
+                    let path = file.path();
+                    Schemas::default()
+                        .get(&path, true, |admit| {
+                            Schema::load(&path, settings, true, admit)
+                        })
+                        .ok()
+                        .map(|schema| schema.assistance())
+                })
+                .as_ref(),
+        }
+    }
+}
+
+/// Check `text` as a run checks the file at `path`, and keep the schema for editor requests.
 /// `Err` is what ends such a run: a config file or schema that cannot be used.
 /// `on_schema` receives local schema dependencies, including missing ones and failed loads.
 fn check_file<'t>(
@@ -1086,10 +1139,10 @@ fn check_file<'t>(
     text: &'t str,
     resolver: Resolver,
     on_schema: &impl Fn(&Path),
-) -> Result<Checked<'t>, String> {
+) -> Result<(Checked<'t>, Option<EditorSchema>), String> {
     let resolver = Mutex::new(resolver);
     let settings_for = |path: &Path| lock(&resolver).for_file(path);
-    let schemas = Schemas::default();
+    let schemas = Schemas::for_editor();
     let load = |path: &Path, quiet| {
         on_schema(path);
         schemas.get(path, quiet, |admit| {
@@ -1109,16 +1162,43 @@ fn check_file<'t>(
         return Err(String::new());
     };
     let name = path.to_string_lossy();
-    let checked = match schema {
-        Some(schema) => check(&name, text, settings, Some(schema), 1, None),
-        None if with_schema(job, path.as_os_str(), text) => {
-            check_own_schema(&name, text, settings, &schemas, &root, &load, 1)
-        }
-        None => check(&name, text, settings, None, 1, None),
+    let (checked, selected) = match schema {
+        Some(schema) => (
+            check(&name, text, settings, Some(schema), 1, None),
+            Some(SelectedSchema::Ready(Arc::clone(schema))),
+        ),
+        None if with_schema(job, path.as_os_str(), text) => check_own_schema(
+            &name,
+            text,
+            settings,
+            &schemas,
+            &root,
+            &|path| load(path, true),
+            1,
+        ),
+        None => (check(&name, text, settings, None, 1, None), None),
     };
     schemas.observe_missing(on_schema);
     schemas.over()?;
-    Ok(checked)
+    let editor = selected.and_then(|selected| {
+        let source = match selected {
+            SelectedSchema::Ready(schema) => EditorSource::Ready(schema.assistance()),
+            SelectedSchema::Deferred(file) => {
+                let path = file.path();
+                on_schema(&path);
+                EditorSource::Deferred {
+                    file,
+                    settings: settings_for(&path).ok()?,
+                    schema: OnceCell::new(),
+                }
+            }
+        };
+        Some(EditorSchema {
+            config: settings.config_for(&name, text),
+            source,
+        })
+    });
+    Ok((checked, editor))
 }
 
 /// How text output looks: code frames on a terminal and lines otherwise, so tools reading a pipe
@@ -1822,6 +1902,26 @@ mod tests {
         assert_eq!(taken.len(), 1);
         assert_eq!(ahead, []);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_schema_files_count_toward_the_chunk_after_they_are_read() {
+        let job: Job = ((Arc::new(Settings::default()), None), "a.json".into());
+        let rest = [job.clone(), job.clone(), job];
+        let text = format!(
+            r#"{{"$schema":"s.json"}}{}"#,
+            " ".repeat(CHUNK_BYTES / (2 * SCHEMA_BYTES))
+        );
+        let with_schema = |job: &Job, text: &str| super::with_schema(job, &job.1, text);
+        // Parallel readers can finish more files than one chunk can check.
+        let mut ahead = rest
+            .iter()
+            .map(|job| (Ok(text.clone()), with_schema(job, &text)))
+            .collect();
+
+        let taken = take_chunk(&mut ahead, &rest, None, 1, &with_schema);
+        assert_eq!(taken.len(), 2);
+        assert_eq!(ahead.len(), 1);
     }
 
     #[test]
