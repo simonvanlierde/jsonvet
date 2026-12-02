@@ -35,6 +35,10 @@ breaking public contract.
 
 ### Fixed
 
+- `jsonvet fmt` and the language server now read `.editorconfig` sections whose glob holds a
+  path, such as `[src/**.json]` or `[docs/*.json]`. They were skipped, so their settings did not
+  apply. `indent_size = tab` with `indent_style = space` takes `tab_width`
+  ([Formatting](docs/format.md)).
 - `jsonvet fmt` piped into a reader that closes early, such as `| head`, no longer fails with
   "cannot write output: broken pipe" and exit code 2. It returns the verdict so far, as `check`
   does.

@@ -690,6 +690,26 @@ fn an_editorconfig_stops_the_search_only_with_root_set_to_true() {
 }
 
 #[test]
+fn an_editorconfig_section_with_a_path_applies_below_that_path_only() {
+    // A narrow width shows the indent.
+    let dir = workdir(&[(
+        ".editorconfig",
+        "root = true\n[*]\nindent_size = 2\nmax_line_length = 5\n\
+         [src/**.json]\nindent_size = 4\n",
+    )]);
+    let format = |name: &str| {
+        let (code, out, err) = run(&dir, &["fmt", "--stdin-filename", name], "{\"a\":[1]}");
+        assert_eq!((code, err.as_str()), (0, ""), "{name}");
+        out
+    };
+    assert_eq!(
+        format("src/deep/a.json"),
+        "{\n    \"a\": [\n        1\n    ]\n}\n"
+    );
+    assert_eq!(format("lib/a.json"), "{\n  \"a\": [\n    1\n  ]\n}\n");
+}
+
+#[test]
 fn an_editorconfig_section_with_braces_the_wrong_way_round_is_one_glob() {
     let dir = workdir(&[(".editorconfig", "[}x{]\nindent_size = 8\n")]);
     let (code, out, err) = run(&dir, &["fmt", "--stdin-filename", "a.json"], "{\"a\":1}");

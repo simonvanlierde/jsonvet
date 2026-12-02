@@ -106,9 +106,10 @@ sets, so later entries win for those keys. In `pyproject.toml`, use
 `[[tool.jsonvet.per-file-format]]`. In your own config, globs are relative to the working directory.
 The same overrides apply in the editor and with `--stdin-filename`.
 
-`.editorconfig` is read in part: `indent_style`, `indent_size` and `max_line_length`, in sections
-with the glob `*`, `*.json` or `*.{json,jsonc}`, and `root = true`. Sections with a path in the
-glob are skipped. A tab counts as four columns when jsonvet measures a line.
+`.editorconfig` is read in part: `indent_style`, `indent_size` (and `tab_width` for
+`indent_size = tab`), `max_line_length` and `root = true`. Section globs follow the EditorConfig
+spec, paths included: `[src/**.json]` applies to the JSON files below `src` next to that
+`.editorconfig`. A tab counts as four columns when jsonvet measures a line.
 
 Each kind of file is looked up on its own:
 
