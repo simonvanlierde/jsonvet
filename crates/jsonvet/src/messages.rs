@@ -268,7 +268,8 @@ mod tests {
     /// not reach it.
     #[test]
     fn every_part_the_parser_names_has_an_id() {
-        let source = include_str!("parse.rs");
+        // A Windows checkout has CRLF line endings.
+        let source = include_str!("parse.rs").replace("\r\n", "\n");
         let (code, _) = source
             .split_once("#[cfg(test)]\nmod tests")
             .expect("parser test module");
