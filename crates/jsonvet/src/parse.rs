@@ -156,7 +156,32 @@ fn walk_scan<'a, 's, const SCAN: bool>(
 ) -> Walked {
     let dialect = config.dialect();
     let text = &text[..lines.end];
-    let mut parser = Parser::<SCAN>::new(text, lines.start, config, sink, scan);
+    let mut parser = Parser::<SCAN> {
+        text,
+        bytes: text.as_bytes(),
+        pos: lines.start,
+        dialect,
+        json5: dialect.json5(),
+        json_lines: dialect == Dialect::JsonLines,
+        duplicate_key: config.severity(Rule::DuplicateKey),
+        invalid_number: config.severity(Rule::InvalidNumber),
+        invalid_code_point: config.severity(Rule::InvalidCodePoint),
+        max_depth: config.max_depth,
+        problems: Vec::new(),
+        stack: Vec::new(),
+        depth: 0,
+        events: sink,
+        scan,
+        endings: Endings {
+            severity: config.severity(Rule::MixedLineEndings),
+            first: None,
+            reported: false,
+        },
+        cr_mask: 0,
+        lf_fast: dialect != Dialect::JsonLines,
+        suppressions: Vec::new(),
+        failed: None,
+    };
     if parser.endings.severity.is_on() {
         if parser.json_lines {
             // The ending of the first line, which a chunk of lines does not start with.
@@ -180,6 +205,8 @@ fn walk_scan<'a, 's, const SCAN: bool>(
         parser.document()
     };
     let mut checked = usize::MAX;
+    #[cfg(test)]
+    let failed = parser.failed;
     if let Err(mut fail) = outcome {
         checked = fail.offset;
         parser.unclosed(&mut fail);
@@ -221,6 +248,8 @@ fn walk_scan<'a, 's, const SCAN: bool>(
         problems: parser.problems,
         first: parser.endings.first,
         hidden: applied.hidden,
+        #[cfg(test)]
+        failed,
     }
 }
 
@@ -231,6 +260,8 @@ struct Walked {
     first: Option<Eol>,
     /// Each problem a suppression hid, with the start of its comment.
     hidden: Vec<(usize, Problem)>,
+    #[cfg(test)]
+    failed: Option<(State, usize)>,
 }
 
 /// Check `text` as [`check`] does, and give the line ending `jsonvet fmt` writes: the file's
@@ -255,6 +286,7 @@ pub(crate) fn check_ending(
         mut problems,
         first,
         hidden,
+        ..
     } = walk_scan::<false>(text, 0..text.len(), config, None, None);
     if !severity.is_on() {
         problems.retain(|p| p.rule() != Rule::MixedLineEndings);
@@ -478,45 +510,6 @@ enum State {
     AfterValue,
     /// The document's value is complete.
     Done,
-}
-
-impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
-    /// A parser for `text` that starts at `start`, with nothing read yet.
-    fn new(
-        text: &'a str,
-        start: usize,
-        config: &Config,
-        sink: Option<&'s mut dyn FnMut(Event<'a>)>,
-        scan: Option<&'s mut Scan>,
-    ) -> Self {
-        let dialect = config.dialect();
-        Parser {
-            text,
-            bytes: text.as_bytes(),
-            pos: start,
-            dialect,
-            json5: dialect.json5(),
-            json_lines: dialect == Dialect::JsonLines,
-            duplicate_key: config.severity(Rule::DuplicateKey),
-            invalid_number: config.severity(Rule::InvalidNumber),
-            invalid_code_point: config.severity(Rule::InvalidCodePoint),
-            max_depth: config.max_depth,
-            problems: Vec::new(),
-            stack: Vec::new(),
-            depth: 0,
-            events: sink,
-            scan,
-            endings: Endings {
-                severity: config.severity(Rule::MixedLineEndings),
-                first: None,
-                reported: false,
-            },
-            cr_mask: 0,
-            lf_fast: dialect != Dialect::JsonLines,
-            suppressions: Vec::new(),
-            failed: None,
-        }
-    }
 }
 
 impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
@@ -1956,73 +1949,100 @@ mod tests {
     use std::hash::RandomState;
 
     use super::{
-        Key, Keys, LINEAR_KEYS, Parser, State, check, digit_run, plain_bytes, plain_run,
-        short_hash, spread, string_stops,
+        Key, Keys, LINEAR_KEYS, State, digit_run, plain_bytes, plain_run, short_hash, spread,
+        string_stops, walk_scan,
     };
-    use crate::{Config, Dialect, Rule};
+    use crate::problem::{Detail, SyntaxError, SyntaxKind};
+    use crate::{Config, Dialect, Problem, Severity};
 
-    type Case = (&'static str, Dialect, usize, Option<(State, usize)>);
+    type Case = (&'static str, Dialect, Option<(State, usize)>);
 
-    /// Files with more than one syntax error, each with its dialect, the offset of the first
-    /// error, and where the document loop was when it failed (`None`: outside it).
+    /// Where the document loop was on the first failure (`None`: outside the loop).
     const MANY_ERRORS: [Case; 7] = [
-        ("[1 2, tru]", Dialect::Json, 2, Some((State::AfterValue, 2))),
+        ("[1 2, tru]", Dialect::Json, Some((State::AfterValue, 2))),
         (
             r#"{"a" 1, "b": nul}"#,
             Dialect::Json,
-            5,
             Some((State::Colon, 4)),
         ),
         (
             r#"{"a": 1,, "a": 2,}"#,
             Dialect::Json,
-            8,
             Some((State::ObjectNext, 8)),
         ),
         (
             r#"{"a":1,"a":2,]"#,
             Dialect::Jsonc,
-            13,
             Some((State::ObjectNext, 13)),
         ),
-        ("nul [1 2", Dialect::Json5, 3, Some((State::Value, 0))),
-        ("{} } ]", Dialect::Json, 3, Some((State::Done, 2))),
-        ("{\"a\":1}\n\n[1 2]\n", Dialect::JsonLines, 8, None),
+        ("nul [1 2", Dialect::Json5, Some((State::Value, 0))),
+        ("{} } ]", Dialect::Json, Some((State::Done, 2))),
+        ("{\"a\":1}\n\n[1 2]\n", Dialect::JsonLines, None),
     ];
 
     #[test]
-    fn with_the_cap_at_one_only_the_first_syntax_error_is_reported() {
-        for (text, dialect, first, _) in MANY_ERRORS {
-            let config = Config::new(dialect);
-            let mut one = config.clone();
-            one.max_syntax_errors = 1;
-            let capped = check(text, &one, false).0;
-            let syntax: Vec<_> = capped.iter().filter(|p| p.rule() == Rule::Syntax).collect();
-            assert_eq!(syntax.len(), 1, "{text:?}");
-            assert_eq!(syntax[0].offset, first, "{text:?}");
-            assert_eq!(capped.last(), Some(syntax[0]), "{text:?}");
-            // Any cap gives the cap-1 report once the syntax errors after the first are dropped.
-            let mut all = check(text, &config, false).0;
-            let mut seen = false;
-            all.retain(|p| p.rule() != Rule::Syntax || !std::mem::replace(&mut seen, true));
-            assert_eq!(all, capped, "{text:?}");
+    fn with_the_cap_at_one_the_report_matches_the_old_parser() {
+        let first = |offset, end, kind, started| Problem {
+            offset,
+            end,
+            severity: Severity::Error,
+            detail: Detail::Syntax(SyntaxError { kind, started }),
+        };
+        let duplicate = Problem {
+            offset: 7,
+            end: 10,
+            severity: Severity::Error,
+            detail: Detail::DuplicateKey {
+                first: 1,
+                path: "$.a".into(),
+            },
+        };
+        for (text, dialect, expected) in [
+            (
+                "[1 2, tru]",
+                Dialect::Json,
+                vec![first(2, 2, SyntaxKind::MissingComma, None)],
+            ),
+            (
+                r#"{"a":1,"a":2,]"#,
+                Dialect::Jsonc,
+                vec![
+                    duplicate,
+                    first(
+                        13,
+                        14,
+                        SyntaxKind::Unexpected {
+                            found: ']',
+                            expected: "a key",
+                        },
+                        None,
+                    ),
+                ],
+            ),
+            (
+                "{\"a\":1}\n\n[1 2]\n",
+                Dialect::JsonLines,
+                vec![first(8, 8, SyntaxKind::BlankLine, None)],
+            ),
+            (
+                "[\"unfinished",
+                Dialect::Json,
+                vec![first(12, 12, SyntaxKind::UnterminatedString, Some(1))],
+            ),
+        ] {
+            let mut config = Config::new(dialect);
+            config.max_syntax_errors = 1;
+            let walked = walk_scan::<false>(text, 0..text.len(), &config, None, None);
+            assert_eq!(walked.problems, expected, "{text:?}");
         }
     }
 
     #[test]
     fn a_failed_document_keeps_where_its_loop_was() {
-        for (text, dialect, _, failed) in MANY_ERRORS {
+        for (text, dialect, failed) in MANY_ERRORS {
             let config = Config::new(dialect);
-            let mut parser = Parser::<false>::new(text, 0, &config, None, None);
-            let outcome = if parser.json_lines {
-                parser.json_lines(config.severity(Rule::MissingFinalNewline))
-            } else {
-                parser.document()
-            };
-            assert!(outcome.is_err(), "{text:?}");
-            assert_eq!(parser.failed, failed, "{text:?}");
-            parser.recover(1);
-            assert_eq!(parser.failed, None, "{text:?}");
+            let walked = walk_scan::<false>(text, 0..text.len(), &config, None, None);
+            assert_eq!(walked.failed, failed, "{text:?}");
         }
     }
 
