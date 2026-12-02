@@ -14,11 +14,9 @@ The list covers the year to October 2027 in rough order, with no release dates. 
    ([#353](https://github.com/simonvanlierde/jsonvet/issues/353)).
 3. **Sorting keys** in `jsonvet fmt`, opt-in, with comments kept with their keys
    ([#352](https://github.com/simonvanlierde/jsonvet/issues/352)).
-4. **Zed setup** for the language server
-   ([#355](https://github.com/simonvanlierde/jsonvet/issues/355)).
-5. **Completion and hover from the schema** in `jsonvet lsp`
+4. **Completion and hover from the schema** in `jsonvet lsp`
    ([#354](https://github.com/simonvanlierde/jsonvet/issues/354)).
-6. **More ways to install.** A Homebrew tap
+5. **More ways to install.** A Homebrew tap
    ([#209](https://github.com/simonvanlierde/jsonvet/issues/209)), then conda-forge, winget,
    nixpkgs, AUR and mise ([#210](https://github.com/simonvanlierde/jsonvet/issues/210)). Each
    channel installs the release archives or wheels, so it follows a release.
