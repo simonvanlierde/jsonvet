@@ -2042,7 +2042,7 @@ mod tests {
     }
 
     #[test]
-    fn object_enum_completion_uses_known_siblings_and_keeps_a_fallback() {
+    fn object_enum_completion_ranks_values_by_known_siblings_without_hiding_any() {
         let dir = folder("schema-object-enum");
         std::fs::write(
             dir.join("jsonvet.toml"),
@@ -2052,20 +2052,43 @@ mod tests {
         std::fs::write(
             dir.join("s.json"),
             r#"{
-                "allOf": [{"enum": [{"tier":16,"mode":"remote"},{"tier":1,"mode":"local"}]}],
+                "allOf": [{"enum": [
+                    {"tier": 16, "mode": "remote", "v": 1},
+                    {"tier": 1, "mode": "local", "v": 1},
+                    {"tier": 1, "mode": "other", "v": 1}
+                ]}],
                 "properties": {"mode": {"enum": ["local", "remote", "other"]}}
             }"#,
         )
         .expect("schema");
         let (mut client, _) = Client::start(&json!({}));
+        // `*` marks the preselected value, `-` a value the other members rule out.
+        let pad = format!("pad: ['{}']", "x".repeat(17_000));
+        let all = &["local", "remote", "other"][..];
+        let tier_1 = &["local*", "other", "remote-"][..];
         for (index, (marked, expected)) in [
-            ("{mode: |}", &["local", "remote"][..]),
-            ("{tier: 0x10, mode: |}", &["remote"]),
-            ("{mode: |, tier: 1}", &["local"]),
-            ("{tier: 1, mode: |'remote'}", &["local"]),
-            ("{mode: |, tier: }", &["local", "remote"]),
-            ("{tier: 9, mode: |}", &["local", "remote"]),
-            ("{tier: 1, tier: 16, mode: |}", &["local", "remote"]),
+            ("{mode: |}".to_owned(), all),
+            (
+                "{tier: 0x10, mode: |}".to_owned(),
+                &["remote*", "local-", "other-"],
+            ),
+            ("{mode: |, tier: 1}".to_owned(), tier_1),
+            ("{tier: 1, mode: |'remote'}".to_owned(), tier_1),
+            ("{tier: 1.0, mode: |}".to_owned(), tier_1),
+            ("{mode: |, tier: }".to_owned(), all),
+            ("{tier: 9, mode: |}".to_owned(), all),
+            ("{v: 1, mode: |}".to_owned(), all),
+            ("{tier: 1, tier: 16, mode: |}".to_owned(), all),
+            // A typed prefix still reaches a value the siblings rule out.
+            ("{tier: 1, mode: 'rem|'}".to_owned(), &["remote-"]),
+            // Only direct scalar members count, and lossy text is no evidence.
+            ("{x: {tier: 1}, mode: |}".to_owned(), all),
+            (r"{tier: 1, v: '\uD800', mode: |}".to_owned(), tier_1),
+            (r"{tier: 1, '\uD800': 2, mode: |}".to_owned(), tier_1),
+            // Text a syntax error or the context window hides can only reorder, never hide.
+            ("{tier: 1, x: , tier: 16, mode: |}".to_owned(), tier_1),
+            (format!("{{mode: |, tier: 1, {pad}}}"), all),
+            (format!("{{tier: 1, {pad}, mode: |}}"), all),
         ]
         .into_iter()
         .enumerate()
@@ -2076,13 +2099,99 @@ mod tests {
             let result = client.request("textDocument/completion", json!({
                 "textDocument": {"uri": file}, "position": {"line": 0, "character": before.len()},
             }));
-            let values: Vec<_> = result
+            let items = result.as_array().expect("completions");
+            let values: Vec<_> = items
+                .iter()
+                .map(|item| {
+                    let label = item["label"].as_str().expect("label").trim_matches('"');
+                    let mark = match (&item["preselect"], &item["detail"]) {
+                        (Value::Bool(true), Value::Null) => "*",
+                        (Value::Null, Value::String(_)) => "-",
+                        (Value::Null, Value::Null) => "",
+                        _ => panic!("{item}"),
+                    };
+                    format!("{label}{mark}")
+                })
+                .collect();
+            assert_eq!(values, expected, "{marked:.60}: {result:.300}");
+            let order: Vec<_> = items.iter().map(|item| item["sortText"].as_str()).collect();
+            assert!(
+                order.windows(2).all(|pair| pair[0] < pair[1]),
+                "{marked:.60}"
+            );
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn object_enum_ranking_stops_at_the_work_budget_and_keeps_every_value() {
+        let dir = folder("schema-object-enum-budget");
+        std::fs::write(
+            dir.join("jsonvet.toml"),
+            "schemas = [{ files = '*.json5', schema = 's.json' }]\n",
+        )
+        .expect("config");
+        // 1,000 entries checked against 1,000 siblings exceed the 1,000,000 work units.
+        let keys: serde_json::Map<_, _> = (0..1000).map(|i| (format!("k{i}"), json!(0))).collect();
+        let mut fitting = keys.clone();
+        fitting.insert("mode".into(), json!("a"));
+        let mut entries = vec![Value::Object(fitting)];
+        entries.extend((1..1000).map(|_| json!({"mode": "b"})));
+        std::fs::write(dir.join("s.json"), json!({"enum": entries}).to_string()).expect("schema");
+        let members: Vec<_> = keys.keys().map(|key| format!("{key}: 0")).collect();
+        let before = format!("{{{}, mode: ", members.join(", "));
+        let (mut client, _) = Client::start(&json!({}));
+        let file = uri(&dir.join("a.json5"));
+        client.open(&file, &format!("{before}}}"));
+        let result = client.request(
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": file}, "position": {"line": 0, "character": before.len()},
+            }),
+        );
+        let items = result.as_array().expect("completions");
+        let labels: Vec<_> = items.iter().map(|item| &item["label"]).collect();
+        assert_eq!(labels, [&json!("\"a\""), &json!("\"b\"")]);
+        assert!(
+            items.iter().all(|item| item.get("preselect").is_none()),
+            "{result}"
+        );
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn enum_completion_works_outside_any_object() {
+        let dir = folder("schema-root-enum");
+        std::fs::write(
+            dir.join("jsonvet.toml"),
+            "schemas = [{ files = '*.json5', schema = 's.json' }]\n",
+        )
+        .expect("config");
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{"anyOf": [{"enum": ["x", "y"]}, {"items": {"enum": [1, 2]}}]}"#,
+        )
+        .expect("schema");
+        let (mut client, _) = Client::start(&json!({}));
+        for (index, (marked, expected)) in [("|", &["\"x\"", "\"y\""][..]), ("[1, |]", &["1", "2"])]
+            .into_iter()
+            .enumerate()
+        {
+            let (before, after) = marked.split_once('|').expect("cursor");
+            let file = uri(&dir.join(format!("case-{index}.json5")));
+            client.open(&file, &format!("{before}{after}"));
+            let result = client.request("textDocument/completion", json!({
+                "textDocument": {"uri": file}, "position": {"line": 0, "character": before.len()},
+            }));
+            let labels: Vec<_> = result
                 .as_array()
                 .expect("completions")
                 .iter()
-                .map(|item| item["label"].as_str().expect("label").trim_matches('"'))
+                .map(|item| item["label"].as_str().expect("label"))
                 .collect();
-            assert_eq!(values, expected, "{marked}: {result}");
+            assert_eq!(labels, expected, "{marked}: {result}");
         }
         client.stop();
         let _ = std::fs::remove_dir_all(dir);

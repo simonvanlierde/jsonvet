@@ -198,24 +198,47 @@ impl Assistance {
     }
 
     /// Combine explicit enum constraints without guessing which alternative matches the document.
+    /// Sibling members only rank the values: a stale or missed sibling must never hide one.
     pub(crate) fn enum_values<'a>(
         &'a self,
         path: &[EditorStep<'_>],
         read_siblings: impl Fn() -> Map<String, Value>,
-    ) -> Vec<&'a Value> {
+    ) -> RankedEnums<'a> {
         let Some(root) = self.root() else {
-            return Vec::new();
+            return RankedEnums::default();
+        };
+        let all = |walk: Option<Enums<'a>>| {
+            walk.map_or_else(Vec::new, |set| Arc::unwrap_or_clone(set.values))
         };
         let siblings = OnceCell::new();
-        let mut result =
+        let narrowed =
             EnumWalk::new(&|| Some(siblings.get_or_init(&read_siblings))).at(&root, path, 0);
-        if result.as_ref().is_none_or(|set| set.values.is_empty())
-            && siblings.get().is_some_and(|known| !known.is_empty())
-        {
-            result = EnumWalk::new(&|| None).at(&root, path, 0);
+        if siblings.get().is_none_or(Map::is_empty) {
+            return RankedEnums {
+                values: all(narrowed),
+                preferred: 0,
+            };
         }
-        result.map_or_else(Vec::new, |set| Arc::unwrap_or_clone(set.values))
+        let fits: HashSet<_> = narrowed
+            .iter()
+            .flat_map(|set| set.values.iter().map(|&value| EnumValue(value)))
+            .collect();
+        let (mut values, others): (Vec<_>, Vec<_>) =
+            all(EnumWalk::new(&|| None).at(&root, path, 0))
+                .into_iter()
+                .partition(|&value| fits.contains(&EnumValue(value)));
+        // All or none agreeing carries no ranking signal.
+        let preferred = if others.is_empty() { 0 } else { values.len() };
+        values.extend(others);
+        RankedEnums { values, preferred }
     }
+}
+
+/// Enum suggestions, with the first `preferred` agreeing with the complete sibling members.
+#[derive(Default)]
+pub(crate) struct RankedEnums<'a> {
+    pub(crate) values: Vec<&'a Value>,
+    pub(crate) preferred: usize,
 }
 
 /// Read complete scalar members near the edit, without treating its old value as evidence.

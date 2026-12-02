@@ -84,19 +84,28 @@ fn request(
                     .map(Candidate::Property),
             )
         }
-        CursorKind::Value { object } => completions(
-            source,
-            cursor.decoded_prefix.as_deref(),
-            &range,
-            "",
-            VALUE,
-            schema
-                .enum_values(&cursor.path, || {
-                    scalar_siblings(text, &editor.config, object, cursor.span.clone())
-                })
-                .into_iter()
-                .map(Candidate::Enum),
-        ),
+        CursorKind::Value { object } => {
+            let ranked = schema.enum_values(&cursor.path, || {
+                scalar_siblings(text, &editor.config, object, cursor.span.clone())
+            });
+            let rank = |index| match ranked.preferred {
+                0 => Rank::Plain,
+                preferred if index < preferred => Rank::Preferred,
+                _ => Rank::Other,
+            };
+            completions(
+                source,
+                cursor.decoded_prefix.as_deref(),
+                &range,
+                "",
+                VALUE,
+                ranked
+                    .values
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &value)| Candidate::Enum(value, rank(index), index)),
+            )
+        }
     })
 }
 
@@ -137,14 +146,22 @@ fn annotation<'a>(
 
 enum Candidate<'a> {
     Property(&'a str),
-    Enum(&'a Value),
+    /// The index keeps the ranked order, which clients otherwise replace with label order.
+    Enum(&'a Value, Rank, usize),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Rank {
+    Plain,
+    Preferred,
+    Other,
 }
 
 impl<'a> Candidate<'a> {
     fn name(&self) -> Option<&'a str> {
         match self {
             Self::Property(name) => Some(name),
-            Self::Enum(value) => value.as_str(),
+            Self::Enum(value, ..) => value.as_str(),
         }
     }
 
@@ -152,7 +169,7 @@ impl<'a> Candidate<'a> {
         let mut bytes = Limited::new(Vec::new(), REPLY_BYTES);
         match self {
             Self::Property(name) => serde_json::to_writer(&mut bytes, name),
-            Self::Enum(value) => serde_json::to_writer(&mut bytes, value),
+            Self::Enum(value, ..) => serde_json::to_writer(&mut bytes, value),
         }
         .ok()?;
         String::from_utf8(bytes.output).ok()
@@ -254,12 +271,23 @@ fn completions<'a>(
             &literal
         };
         let edit = format!("{literal}{suffix}");
-        let item = json!({
+        let mut item = json!({
             "label": label,
             "kind": kind,
             "filterText": filter,
             "textEdit": { "range": range, "newText": edit },
         });
+        if let Candidate::Enum(_, rank, index) = candidate {
+            // Fixed-width hex sorts as text in numeric order for any enum size.
+            item["sortText"] = json!(format!("{index:08x}"));
+            // Preferred values come first, so the first item sent is the best guess.
+            if rank == Rank::Preferred && items.is_empty() {
+                item["preselect"] = json!(true);
+            }
+            if rank == Rank::Other {
+                item["detail"] = json!("Doesn't match the other members");
+            }
+        }
         let mut wire = Limited::new(io::sink(), ITEMS_BYTES - 1);
         if serde_json::to_writer(&mut wire, &item).is_err() {
             continue;
@@ -279,7 +307,72 @@ fn completions<'a>(
 mod tests {
     use serde_json::json;
 
-    use super::{Annotation, Candidate, PROPERTY, REPLY_BYTES, annotation, completions};
+    use super::{
+        Annotation, Candidate, PROPERTY, REPLY_BYTES, Rank, VALUE, annotation, completions,
+    };
+
+    fn property_items(names: &[&str]) -> serde_json::Value {
+        let candidates = names.iter().map(|&name| Candidate::Property(name));
+        completions("", None, &json!({}), ": ", PROPERTY, candidates)
+    }
+
+    /// Each item costs its serialized length plus one byte for the separating comma.
+    #[test]
+    fn completion_items_fill_the_reply_budget_exactly() {
+        const ITEMS_BYTES: usize = REPLY_BYTES - 256;
+        let length = |name: &str| {
+            serde_json::to_vec(&property_items(&[name])[0])
+                .expect("item")
+                .len()
+        };
+        // A plain character adds 3 bytes to an item and a quote adds 8, so any length is reachable.
+        let sized = |target: usize| {
+            (0..3)
+                .map(|quotes| "\"".repeat(quotes))
+                .find_map(|quotes| {
+                    let rest = target.checked_sub(length(&quotes))?;
+                    (rest % 3 == 0).then(|| format!("{quotes}{}", "a".repeat(rest / 3)))
+                })
+                .expect("reachable length")
+        };
+        let fits = sized(ITEMS_BYTES - 1);
+        assert_eq!(length(&fits), ITEMS_BYTES - 1);
+        assert_eq!(property_items(&[&fits]).as_array().map(Vec::len), Some(1));
+        assert_eq!(property_items(&[&sized(ITEMS_BYTES)]), json!([]));
+        let (first, second) = (sized(1000), sized(ITEMS_BYTES - 1001 - 1));
+        let both = property_items(&[&first, &second]);
+        assert_eq!(
+            both.as_array().map(Vec::len),
+            Some(2),
+            "budget spent exactly"
+        );
+        let over = property_items(&[&first, &sized(ITEMS_BYTES - 1001)]);
+        assert_eq!(over["isIncomplete"], true);
+        assert_eq!(over["items"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn completion_sends_each_enum_value_once() {
+        let (a, b) = (json!("a"), json!("b"));
+        let items = completions(
+            "",
+            None,
+            &json!({}),
+            "",
+            VALUE,
+            [&a, &b, &a]
+                .into_iter()
+                .enumerate()
+                .map(|(index, value)| Candidate::Enum(value, Rank::Plain, index)),
+        );
+        let labels: Vec<_> = items
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| &item["label"])
+            .collect();
+        assert_eq!(labels, [&json!("\"a\""), &json!("\"b\"")]);
+    }
 
     #[test]
     fn schema_review_keeps_escaped_replies_within_the_wire_budget() {

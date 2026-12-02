@@ -397,6 +397,31 @@ mod tests {
 
     use super::{Config, Dialect, editor_cursor, editor_schema};
 
+    /// A quoted token holding a delimiter after the caret may have swallowed the next token's
+    /// quote. Completion replaces it only when later text proves the syntax error lies beyond it.
+    #[test]
+    fn a_quoted_token_is_replaced_only_when_the_syntax_error_is_later() {
+        for (marked, replaced) in [
+            (r#"{"a": "d|, "b": 1}"#, false),
+            (r#"{"a": "x|:y", "b": }"#, true),
+            (r#"{"a": "x|:y", b: 1}"#, false),
+            (r#"{"a": "x|:y", 2}"#, false),
+            (r#"{"a": ["x|:y", 1 2]}"#, true),
+            (r#"{"a": ["x|:y", "b": 1]}"#, true),
+            (r#"{"a": "x|:y"} x"#, true),
+            (r#"{"a": "x|:y", "b": [1] 2}"#, true),
+            (r#"{"a": "x|}y" 1}"#, false),
+        ] {
+            let (before, after) = marked.split_once('|').expect("cursor");
+            let text = format!("{before}{after}");
+            let cursor = editor_cursor(&text, &Config::new(Dialect::Jsonc), before.len(), false);
+            assert_eq!(cursor.is_some(), replaced, "{marked}");
+            if let Some(cursor) = cursor {
+                assert!(text[cursor.span].ends_with("y\""), "{marked}");
+            }
+        }
+    }
+
     proptest! {
         #[test]
         fn cursor_spans_are_character_boundaries_and_contain_the_cursor(

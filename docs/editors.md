@@ -29,8 +29,9 @@ input and output.
 Suggestions follow named properties, array items, local `$ref`s, and `allOf`, `anyOf` and
 `oneOf` branches. They also follow `additionalProperties` in maps without `patternProperties`.
 Enum suggestions combine explicit enum constraints on the value being edited and on its
-containing object. For an object enum, complete scalar sibling values near the edit can narrow the
-suggestions. If none remain, the server tries again without those siblings. It pools candidates
+containing object. For an object enum, complete scalar sibling values near the edit rank the
+suggestions: values that fit them come first, and the editor selects the first one. Values that
+don't fit stay in the list, marked "Doesn't match the other members". The server pools candidates
 across alternatives and does not validate the whole document for each suggestion.
 
 The server checks documents with a `file:` URI so it can pick settings by path. This includes a
