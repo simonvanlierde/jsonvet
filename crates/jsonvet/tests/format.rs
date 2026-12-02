@@ -8,7 +8,7 @@
 
 use std::fmt::Write as _;
 
-use jsonvet::{Config, Dialect, FormatOptions, Indent, Rule, check, format, parse};
+use jsonvet::{Config, Dialect, EventKind, FormatOptions, Indent, Rule, check, format, parse};
 use proptest::prelude::*;
 
 #[test]
@@ -631,6 +631,24 @@ proptest! {
         let before: serde_json::Value = serde_json::from_str(&text).unwrap();
         let after: serde_json::Value = serde_json::from_str(&out).unwrap();
         prop_assert_eq!(before, after);
+        // serde_json's maps ignore order, so check it: WTF-8 bytes order as code points do.
+        if sort_keys {
+            let mut last: Vec<Option<Vec<u8>>> = Vec::new();
+            for event in parse(&out, &Config::new(Dialect::Json)).1.unwrap() {
+                match event.kind {
+                    EventKind::ObjectStart | EventKind::ArrayStart => last.push(None),
+                    EventKind::End => {
+                        last.pop();
+                    }
+                    EventKind::Key(key) => {
+                        let previous = last.last_mut().unwrap();
+                        prop_assert!(previous.as_deref() <= Some(&key[..]), "keys out of order: {}", out);
+                        *previous = Some(key.into_owned());
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     #[test]
