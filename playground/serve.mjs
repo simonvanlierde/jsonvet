@@ -7,27 +7,35 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export async function serve(port = 20000 + Math.floor(Math.random() * 20000)) {
+// Port 0 lets the OS pick a free one, so a clash cannot reach a foreign server; the bound port is
+// read from python's "Serving HTTP on ... port N" line. A python that exits first (port taken)
+// rejects with its stderr.
+export async function serve(port = 0) {
   const root = mkdtempSync(join(tmpdir(), "site-"));
   symlinkSync(resolve("site"), join(root, "jsonvet"));
-  const child = spawn("python3", ["-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", root], { stdio: "ignore" });
-  const base = `http://127.0.0.1:${port}/jsonvet/`;
+  const child = spawn("python3", ["-u", "-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", root], { stdio: ["ignore", "pipe", "pipe"] });
   const close = () => {
     child.kill();
-    rmSync(root, { recursive: true });
+    rmSync(root, { recursive: true, force: true });
   };
-  // http.server takes a moment to listen; wait up to 5 s rather than race it.
-  for (let i = 0; ; i++) {
-    try {
-      await fetch(base);
-      return { base, close };
-    } catch (e) {
-      if (i === 50) {
-        close();
-        throw e;
-      }
-      await new Promise((done) => setTimeout(done, 100));
-    }
+  let out = "";
+  let err = "";
+  child.stderr.on("data", (d) => {
+    err += d;
+  });
+  try {
+    const bound = await new Promise((done, fail) => {
+      child.once("close", (code) => fail(new Error(`http.server exited (${code}) before listening: ${err.trim()}`)));
+      child.stdout.on("data", (d) => {
+        out += d;
+        const m = out.match(/Serving HTTP on \S+ port (\d+)/);
+        if (m) done(m[1]);
+      });
+    });
+    return { base: `http://127.0.0.1:${bound}/jsonvet/`, close };
+  } catch (e) {
+    close();
+    throw e;
   }
 }
 
