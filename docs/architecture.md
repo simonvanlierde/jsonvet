@@ -1,6 +1,6 @@
 # jsonvet architecture
 
-Follow a check from the CLI, editor, playground or Python through the parser to its diagnostics.
+Follow a check from the CLI, editor or playground through the parser to its diagnostics.
 See the [design](design.md) and [decisions](decisions/README.md) for why each part works this way.
 
 Last reviewed 2026-11-28.
@@ -8,16 +8,15 @@ Last reviewed 2026-11-28.
 ## How a check runs
 
 The library in `crates/jsonvet/` parses text in one pass and returns a report of problems with
-their positions. It works in memory. The command line and language server in `crates/jsonvet-cli/`,
-the playground's WebAssembly build and the [Python bindings](../crates/jsonvet-python/README.md)
-all use the library. The hook and GitHub Action install the CLI wheel.
+their positions. It works in memory. The command line and language server in `crates/jsonvet-cli/`
+and the playground's WebAssembly build both use the library. The hook and GitHub Action install
+the CLI wheel.
 
 ```mermaid
 flowchart LR
   files["files and stdin"] --> cli["jsonvet CLI: args, settings, walk"]
   vscode["VS Code extension"] -- "LSP over stdio" --> lsp["jsonvet lsp"]
   playground["playground page"] --> wasm["jsonvet-wasm"]
-  python["Python check()"] --> bindings["jsonvet-python"]
   subgraph library ["crates/jsonvet"]
     parse["parse: events"] --> rules["rules and suppressions"] --> report["report"]
     parse --> fixes["fix and format"]
@@ -25,7 +24,6 @@ flowchart LR
   cli --> parse
   lsp --> parse
   wasm --> parse
-  bindings --> parse
   cli --> schema["--schema: jsonschema"]
   report --> out["text, JSON, JSON Lines, SARIF, GitLab Code Quality"]
   schema --> out
@@ -51,7 +49,6 @@ crates/jsonvet-cli/    jsonvet CLI: arguments, config, output, --schema
                        (jsonschema, serde_json) and the language server, `jsonvet lsp`
                        (lsp-server). Built into the PyPI wheels by maturin.
 crates/jsonvet-wasm/   the library as WebAssembly for the playground: `check`, `fix`, `format` and `version`
-crates/jsonvet-python/ Python bindings for in-memory checks, built from their own Cargo workspace
 editors/vscode/        the VS Code extension: a thin client for `jsonvet lsp`, in TypeScript
 playground/            the browser playground: a static page around the wasm. Deployed by pages.yml.
 setup.py               placeholder that pre-commit installs: pins the jsonvet wheel
