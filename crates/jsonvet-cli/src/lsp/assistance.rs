@@ -380,11 +380,14 @@ mod tests {
         assert_eq!(properties[0]["label"], "alpha");
         assert_eq!(properties[0]["filterText"], "alpha");
 
-        let value = json!("alpha");
-        for (source, decoded, filter) in [
-            ("", None, r#""alpha""#),
-            (r#""al"#, Some("al"), r#""alpha"#),
+        for (value, source, decoded, filter) in [
+            ("alpha", "", None, r#""alpha""#),
+            ("alpha", r#""al"#, Some("al"), r#""alpha"#),
+            ("\u{7}", r#""\u000"#, None, r#""\u0007""#),
+            ("\u{7}", r"'\u000", None, r"'\u0007'"),
         ] {
+            let value = json!(value);
+            let literal = value.to_string();
             let items = completions(
                 source,
                 decoded,
@@ -393,9 +396,9 @@ mod tests {
                 VALUE,
                 std::iter::once(Candidate::Enum(&value, Rank::Plain, 0)),
             );
-            assert_eq!(items[0]["label"], r#""alpha""#);
+            assert_eq!(items[0]["label"], literal);
             assert_eq!(items[0]["filterText"], filter);
-            assert_eq!(items[0]["textEdit"]["newText"], r#""alpha""#);
+            assert_eq!(items[0]["textEdit"]["newText"], literal);
         }
     }
 
