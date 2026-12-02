@@ -33,6 +33,11 @@ breaking public contract.
   a second request on a large file costs about a quarter less, or almost nothing when the editor
   resolves fixing everything on demand.
 
+### Removed
+
+- The Python bindings, which were built from source only and never published. To check text
+  from Python, run `jsonvet --format json` and read its [JSON output](docs/usage.md#json).
+
 ### Fixed
 
 - `jsonvet fmt` piped into a reader that closes early, such as `| head`, no longer fails with
@@ -164,7 +169,7 @@ Replace the `check-json5` package, command and hook ID with `jsonvet`. Replace
   ([example](docs/usage.md#gitlab-code-quality)).
 - Set `jsonvet.maxProblems` in VS Code to limit diagnostics sent per file. Quick fixes remain
   available for findings above the limit ([editor guide](docs/editors.md)).
-- Build the separate [Python bindings](crates/jsonvet-python/README.md) from source to check
+- Build the separate [Python bindings](https://github.com/simonvanlierde/jsonvet/blob/v4.0.0/crates/jsonvet-python/README.md) from source to check
   strings in Python with the Rust parser.
 - The docs show [where JSON parsers disagree](docs/parser-disagreements.md) and
   [how to run jsonvet in Trunk](docs/usage.md#trunk-code-quality).
