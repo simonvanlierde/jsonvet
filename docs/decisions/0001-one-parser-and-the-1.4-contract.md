@@ -31,8 +31,8 @@ syntax-error wording is ours, marked **Breaking**.
 
 ## Confirmation
 
-The `differential` CI job on every pull request, and the weekly fuzz run against serde_json and
-json5.
+The differential test in the `scaling` CI job on every pull request that changes code, and the
+weekly fuzz run against serde_json and json5.
 
 ## Revisit if
 
