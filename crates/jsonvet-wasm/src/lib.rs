@@ -184,6 +184,7 @@ pub fn format(
         normalize_json5,
         bracket_spacing,
         fill_numbers,
+        sort_keys: false,
     };
     jsonvet::format(text, &config, &options).map_err(|e| match &e {
         FormatError::Syntax(report) => report.problems().first().map_or_else(String::new, |p| {

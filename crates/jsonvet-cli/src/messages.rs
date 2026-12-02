@@ -186,7 +186,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ),
     (
         "config.format-unknown-key",
-        "unknown key `{key}`{hint} in `format`; expected indent, width, normalize-json5, bracket-spacing or fill-numbers",
+        "unknown key `{key}`{hint} in `format`; expected indent, width, normalize-json5, bracket-spacing, fill-numbers or sort-keys",
     ),
     (
         "config.format-indent",
@@ -203,6 +203,10 @@ const ENGLISH: &[(&str, &str)] = &[
     (
         "config.format-fill-numbers",
         "`format.fill-numbers` must be true or false",
+    ),
+    (
+        "config.format-sort-keys",
+        "`format.sort-keys` must be true or false",
     ),
     (
         "config.format-normalize",

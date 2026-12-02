@@ -16,6 +16,7 @@ fuzz_target!(|text: &str| {
             bracket_spacing: false,
             normalize_json5: true,
             fill_numbers: true,
+            sort_keys: true,
         },
     ];
     for dialect in Dialect::ALL.iter().copied() {

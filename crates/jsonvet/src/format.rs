@@ -33,6 +33,10 @@ pub enum Indent {
 /// Public for jsonvet-cli only and outside the semver contract: it can change in any release.
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one true-or-false key of the `[format]` table"
+)]
 pub struct FormatOptions {
     /// One level of indentation. Two spaces by default.
     pub indent: Indent,
@@ -47,6 +51,9 @@ pub struct FormatOptions {
     /// An array of numbers only, with no comment or blank line in it, that does not fit on one
     /// line gets as many numbers on each line as fit. Off by default: each number on its own line.
     pub fill_numbers: bool,
+    /// Each object's keys in code point order, at every depth. A comment above a key or after it
+    /// on its line moves with it; the comments before the first key stay first. Off by default.
+    pub sort_keys: bool,
 }
 
 impl Default for FormatOptions {
@@ -57,6 +64,7 @@ impl Default for FormatOptions {
             normalize_json5: false,
             bracket_spacing: true,
             fill_numbers: false,
+            sort_keys: false,
         }
     }
 }
@@ -217,7 +225,7 @@ fn format_inner<'a>(
         // Each record is worked out and written on its own, so the output is built as it goes.
         let capacity = (text.len() + text.len() / 4).min(usize::try_from(limit).unwrap_or(0));
         let mut w = writer(false, capacity, false, false);
-        let mut parser = Parser::new(body, Dialect::Json, false, eol);
+        let mut parser = Parser::new(body, Dialect::Json, false, eol, options.sort_keys);
         for line in body.split('\n') {
             let line = line.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
             if line.is_empty() {
@@ -231,7 +239,7 @@ fn format_inner<'a>(
         }
         return w.finish();
     }
-    let mut parser = Parser::new(body, dialect, norm, eol);
+    let mut parser = Parser::new(body, dialect, norm, eol, options.sort_keys);
     parser.pad = options.bracket_spacing;
     parser.reserve();
     let doc = parser.document();
@@ -640,6 +648,10 @@ struct Tree<'a> {
     /// The comments of the members that have any, by index into `members`, in that order.
     extras: Vec<(u32, MemberComments)>,
     containers: Vec<Container>,
+    /// The comments before the first key of each sorted object that has any, by index into
+    /// `containers`, in that order. They belong to no key, so they stay at the top. Kept apart
+    /// from `Container` so a file that is not sorted takes no room for them.
+    heads: Vec<(u32, List)>,
 }
 
 impl<'a> Tree<'a> {
@@ -674,6 +686,55 @@ impl<'a> Tree<'a> {
             .unwrap_or_default()
     }
 
+    /// Put each object's members in key order, a stable sort so duplicate keys keep theirs. A
+    /// member's comments go with it, but the comments before the first key move to the object's
+    /// `heads` so they stay first.
+    fn sort_keys(&mut self) {
+        let mut order: Vec<usize> = Vec::new();
+        let mut place: Vec<u32> = Vec::new();
+        let mut moved: Vec<Member> = Vec::new();
+        for index in 0..self.containers.len() {
+            let c = &self.containers[index];
+            let (start, len) = (c.members.start as usize, c.members.len as usize);
+            if !c.object || len < 2 {
+                continue;
+            }
+            let members = &self.members[start..start + len];
+            order.clear();
+            order.extend(0..len);
+            order.sort_by_cached_key(|&i| {
+                key_order(members[i].key().map_or("", |key| self.atom(key)))
+            });
+            if order.windows(2).all(|pair| pair[0] < pair[1]) {
+                continue;
+            }
+            moved.clear();
+            moved.extend(order.iter().map(|&i| members[i]));
+            self.members[start..start + len].copy_from_slice(&moved);
+            place.clear();
+            place.resize(len, 0);
+            for (new, &old) in order.iter().enumerate() {
+                place[old] = narrow(start + new);
+            }
+            let first = narrow(start);
+            let lo = self.extras.partition_point(|(j, _)| *j < first);
+            let hi = self
+                .extras
+                .partition_point(|(j, _)| *j < narrow(start + len));
+            let mut head = List::default();
+            for (j, extra) in &mut self.extras[lo..hi] {
+                if *j == first {
+                    head = std::mem::take(&mut extra.leading);
+                }
+                *j = place[(*j - first) as usize];
+            }
+            self.extras[lo..hi].sort_unstable_by_key(|(j, _)| *j);
+            if head.len > 0 {
+                self.heads.push((narrow(index), head));
+            }
+        }
+    }
+
     fn clear(&mut self, text: &'a str) {
         self.text = text;
         self.owned.clear();
@@ -681,6 +742,7 @@ impl<'a> Tree<'a> {
         self.members.clear();
         self.extras.clear();
         self.containers.clear();
+        self.heads.clear();
     }
 }
 
@@ -712,13 +774,15 @@ struct Parser<'a> {
     eol: &'static str,
     /// Whether an object on one line has a space inside its braces.
     pad: bool,
+    /// Whether [`Parser::document`] sorts each object's keys.
+    sort: bool,
     t: Tree<'a>,
     /// The members of every open container, innermost last, so one vector serves them all.
     open: Vec<Member>,
 }
 
 impl<'a> Parser<'a> {
-    fn new(text: &'a str, dialect: Dialect, norm: bool, eol: &'static str) -> Self {
+    fn new(text: &'a str, dialect: Dialect, norm: bool, eol: &'static str, sort: bool) -> Self {
         let mut lexer = Lexer {
             text,
             at: 0,
@@ -732,6 +796,7 @@ impl<'a> Parser<'a> {
             norm,
             eol,
             pad: false,
+            sort,
             t: Tree {
                 text,
                 ..Tree::default()
@@ -822,6 +887,9 @@ impl<'a> Parser<'a> {
         let value_blank = self.cur.is_some_and(|t| t.nl >= 2);
         let value = matches!(self.kind(), Some(Kind::Open | Kind::Atom)).then(|| self.value().0);
         let trailing = self.comments();
+        if self.sort {
+            self.t.sort_keys();
+        }
         Document {
             leading,
             value_blank,
@@ -1112,6 +1180,57 @@ fn key_text(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// A key's characters as code points, the order `sort-keys` uses, as Python's `sorted` does:
+/// quotes dropped, escapes read, a surrogate pair joined and a lone surrogate kept as itself.
+/// The key is valid, so a malformed escape cannot occur.
+fn key_order(key: &str) -> Vec<u32> {
+    let inner = key
+        .strip_prefix(['"', '\''])
+        .and_then(|rest| rest.strip_suffix(['"', '\'']))
+        .unwrap_or(key);
+    let mut out = Vec::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    let hex = |chars: &mut std::str::Chars<'_>, n| {
+        chars
+            .by_ref()
+            .take(n)
+            .fold(0, |v, d| v * 16 + d.to_digit(16).unwrap_or(0))
+    };
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(u32::from(c));
+            continue;
+        }
+        let unit = match chars.next() {
+            Some('b') => 0x8,
+            Some('f') => 0xC,
+            Some('n') => 0xA,
+            Some('r') => 0xD,
+            Some('t') => 0x9,
+            Some('v') => 0xB,
+            Some('0') => 0,
+            Some('x') => hex(&mut chars, 2),
+            Some('u') => hex(&mut chars, 4),
+            // A JSON5 line continuation stands for nothing.
+            Some('\r') => {
+                if chars.as_str().starts_with('\n') {
+                    chars.next();
+                }
+                continue;
+            }
+            Some('\n' | '\u{2028}' | '\u{2029}') | None => continue,
+            Some(other) => u32::from(other),
+        };
+        match out.last_mut() {
+            Some(high) if (0xD800..0xDC00).contains(high) && (0xDC00..0xE000).contains(&unit) => {
+                *high = 0x10000 + ((*high - 0xD800) << 10) + (unit - 0xDC00);
+            }
+            _ => out.push(unit),
+        }
+    }
+    out
+}
+
 // ---- layout ----
 
 fn atom_span(value: Value) -> Span {
@@ -1326,7 +1445,7 @@ impl Writer<'_> {
         {
             self.flat(t, c);
         } else {
-            self.broken(t, c, depth);
+            self.broken(t, index, depth);
         }
     }
 
@@ -1363,7 +1482,8 @@ impl Writer<'_> {
         self.put_char(if c.object { '}' } else { ']' });
     }
 
-    fn broken(&mut self, t: &Tree<'_>, c: &Container, depth: usize) {
+    fn broken(&mut self, t: &Tree<'_>, index: usize, depth: usize) {
+        let c = &t.containers[index];
         let inner = depth + 1;
         let members = t.members_of(c);
         let comma_last = match self.trailing {
@@ -1384,27 +1504,23 @@ impl Writer<'_> {
             .iter()
             .peekable();
         let mut first = true;
+        let head = t
+            .heads
+            .binary_search_by_key(&narrow(index), |&(i, _)| i)
+            .map_or(List::default(), |at| t.heads[at].1);
+        let mut new_line = self.leading(t, t.list(head), inner, &mut first, true);
         for (i, m) in members.iter().enumerate() {
             let at = c.members.start + narrow(i);
             let extra = extras.next_if(|(j, _)| *j == at).map(|(_, e)| *e);
-            let mut new_line = true;
             if let Some(extra) = extra {
-                for &l in t.list(extra.leading) {
-                    if new_line {
-                        self.line(inner, l.has(BLANK) && !first);
-                    } else {
-                        self.put(" ");
-                    }
-                    self.comment(t, l);
-                    (first, new_line) = (false, l.has(NL_AFTER));
-                }
+                new_line = self.leading(t, t.list(extra.leading), inner, &mut first, new_line);
             }
             if new_line {
                 self.line(inner, m.blank_before() && !first);
             } else {
                 self.put(" ");
             }
-            first = false;
+            (first, new_line) = (false, true);
             let comma = i + 1 < members.len() || comma_last;
             let before_comma = extra.map_or(&[][..], |e| t.list(e.before_comma));
             let mut suffix = usize::from(comma);
@@ -1444,6 +1560,28 @@ impl Writer<'_> {
         }
         self.line(depth, false);
         self.put_char(if c.object { '}' } else { ']' });
+    }
+
+    /// Comments before a member, the first on a new line if `new_line`. Gives whether the member
+    /// goes on a new line after them.
+    fn leading(
+        &mut self,
+        t: &Tree<'_>,
+        comments: &[Comment],
+        depth: usize,
+        first: &mut bool,
+        mut new_line: bool,
+    ) -> bool {
+        for &l in comments {
+            if new_line {
+                self.line(depth, l.has(BLANK) && !*first);
+            } else {
+                self.put(" ");
+            }
+            self.comment(t, l);
+            (*first, new_line) = (false, l.has(NL_AFTER));
+        }
+        new_line
     }
 
     /// Whether `c` is an array to fill: numbers only, and no comment or blank line between them.
