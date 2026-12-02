@@ -164,8 +164,10 @@ fn walk_scan<'a, 's, const SCAN: bool>(
         duplicate_key: config.severity(Rule::DuplicateKey),
         invalid_number: config.severity(Rule::InvalidNumber),
         invalid_code_point: config.severity(Rule::InvalidCodePoint),
-        next_noncharacter: if config.severity(Rule::InvalidCodePoint).is_on() {
-            0
+        lookahead_from: if config.severity(Rule::InvalidCodePoint).is_on() {
+            // Read at least 1/64 of this scan before searching ahead, so a syntax error near
+            // the start cannot force work on an unbounded suffix.
+            lines.start + lines.len().div_ceil(64)
         } else {
             usize::MAX
         },
@@ -250,7 +252,7 @@ fn walk_scan<'a, 's, const SCAN: bool>(
         first: parser.endings.first,
         hidden: applied.hidden,
         #[cfg(test)]
-        next_noncharacter: parser.next_noncharacter,
+        lookahead_from: parser.lookahead_from,
     }
 }
 
@@ -262,7 +264,7 @@ struct Walked {
     /// Each problem a suppression hid, with the start of its comment.
     hidden: Vec<(usize, Problem)>,
     #[cfg(test)]
-    next_noncharacter: usize,
+    lookahead_from: usize,
 }
 
 /// Check `text` as [`check`] does, and give the line ending `jsonvet fmt` writes: the file's
@@ -352,10 +354,10 @@ struct Parser<'a, 's, const SCAN: bool> {
     duplicate_key: Severity,
     invalid_number: Severity,
     invalid_code_point: Severity,
-    /// Where the next raw noncharacter may be: strings stop at each byte past ASCII while this is
-    /// below `usize::MAX`, and search again once they pass it. `usize::MAX` when the
-    /// invalid-code-point check is off or no noncharacter is left.
-    next_noncharacter: usize,
+    /// Where a search may first run, or where the last search found a noncharacter. Strings
+    /// check every non-ASCII character until this is `usize::MAX`, when the rule is off or no
+    /// raw noncharacter is left.
+    lookahead_from: usize,
     /// How many times strings stopped at a byte past ASCII, and where the scan began: together they
     /// tell whether searching ahead for noncharacters pays (see [`dense_past_ascii`]).
     non_ascii_stops: usize,
@@ -1189,7 +1191,7 @@ impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
         self.pos += 1;
         let mut decoded: Option<Vec<u8>> = None;
         let mut run_start = self.pos;
-        let mut ascii_only = self.next_noncharacter != usize::MAX;
+        let mut ascii_only = self.lookahead_from != usize::MAX;
         let mut stops = string_stops(quote, self.json5, ascii_only);
         loop {
             self.pos += plain_bytes(&self.bytes[self.pos..], stops, quote, ascii_only);
@@ -1243,12 +1245,12 @@ impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
                     // bytes past ASCII as plain JSON does. Sparse text keeps stopping here, which
                     // costs less than a search.
                     self.non_ascii_stops += 1;
-                    if self.pos >= self.next_noncharacter
+                    if self.pos >= self.lookahead_from
                         && dense_past_ascii(self.non_ascii_stops, self.pos - self.scan_start)
                     {
-                        self.next_noncharacter = find_noncharacter(&self.text[self.pos..])
+                        self.lookahead_from = find_noncharacter(&self.text[self.pos..])
                             .map_or(usize::MAX, |at| self.pos + at);
-                        if self.next_noncharacter == usize::MAX {
+                        if self.lookahead_from == usize::MAX {
                             ascii_only = false;
                             stops = string_stops(quote, self.json5, false);
                         }
@@ -2075,13 +2077,27 @@ mod tests {
         let dense = "é".repeat(64);
         let text = format!("\"{dense}\u{fdd0}\"");
         let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None);
-        assert_eq!(walked.next_noncharacter, 129);
+        assert_eq!(walked.lookahead_from, 129);
         assert_eq!(walked.problems.len(), 1);
 
         let text = format!("\"{dense}\u{fdd0}中\"");
         let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None);
-        assert_eq!(walked.next_noncharacter, usize::MAX);
+        assert_eq!(walked.lookahead_from, usize::MAX);
         assert_eq!(walked.problems.len(), 1);
+    }
+
+    #[test]
+    fn dense_prefix_does_not_send_lookahead_past_an_early_syntax_error() {
+        let config = crate::Config::new(crate::Dialect::IJson);
+        let dense = "漢".repeat(64);
+        let suffix = "a".repeat(16_384);
+        let text = format!("[\"{dense}\",?,\"{suffix}\u{10ffff}\"]");
+        let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None);
+
+        assert_eq!(walked.problems.len(), 1);
+        assert_eq!(walked.problems[0].rule(), crate::Rule::Syntax);
+        assert_eq!(walked.problems[0].offset(), dense.len() + 4);
+        assert_eq!(walked.lookahead_from, text.len().div_ceil(64));
     }
 
     #[test]
@@ -2094,7 +2110,7 @@ mod tests {
             vec![row.as_str(); 100].join(",")
         );
         let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None);
-        assert_eq!(walked.next_noncharacter, 0);
+        assert_eq!(walked.lookahead_from, text.len().div_ceil(64));
         assert_eq!(walked.problems.len(), 2);
     }
 
@@ -2105,12 +2121,15 @@ mod tests {
         let pad = " ".repeat(10_000);
         let text = format!("{pad}\"{}\u{fdd0}\"", "é".repeat(64));
         let walked = walk_scan::<false>(&text, 10_000..text.len(), &config, None, None);
-        assert_eq!(walked.next_noncharacter, 10_129);
+        assert_eq!(walked.lookahead_from, 10_129);
 
         let row = format!("\"{}é\"", "a".repeat(97));
         let text = format!("{pad}[{}]", vec![row.as_str(); 100].join(","));
         let walked = walk_scan::<false>(&text, 10_000..text.len(), &config, None, None);
-        assert_eq!(walked.next_noncharacter, 0);
+        assert_eq!(
+            walked.lookahead_from,
+            10_000 + (text.len() - 10_000).div_ceil(64)
+        );
     }
 
     #[test]
