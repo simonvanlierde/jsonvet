@@ -1026,7 +1026,14 @@ fn parallel<T: Sync, U: Send>(
         }
         done
     });
-    done.sort_unstable_by_key(|&(i, _)| i);
+    // The items done are the first `done.len()`, each once, so a swap puts each result in its
+    // place: no sort, which moved the results around n log n times.
+    for at in 0..done.len() {
+        while done[at].0 != at {
+            let to = done[at].0;
+            done.swap(at, to);
+        }
+    }
     done.into_iter().map(|(_, result)| result).collect()
 }
 
