@@ -489,6 +489,7 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("jsonvet-incomplete-schema-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("folder");
+        let dir = dir.canonicalize().expect("canonical project root");
         let schema = dir.join("s.json");
         std::fs::write(&schema, "{}").expect("schema");
         let name = dir.join("a.json");
@@ -649,6 +650,7 @@ mod tests {
     fn check_own_schema_runs_on_duplicate_key_without_syntax_error() {
         let dir = std::env::temp_dir().join(format!("jsonvet-own-schema-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a temporary directory");
+        let dir = dir.canonicalize().expect("canonical project root");
         std::fs::write(
             dir.join("s.json"),
             r#"{"properties": {"b": {"type": "integer"}}, "required": ["b"]}"#,
@@ -673,7 +675,8 @@ mod tests {
         );
         assert_eq!(report.problems().len(), 1);
         assert_eq!(report.problems()[0].rule(), jsonvet::Rule::DuplicateKey);
-        assert!(!errors.is_empty(), "own schema should be validated");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(Some(errors[0].offset), text.find(r#""bad""#));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

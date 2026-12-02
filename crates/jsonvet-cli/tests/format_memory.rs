@@ -31,7 +31,7 @@ const FILE_BYTES: usize = 8 << 20;
 /// owned strings and boxed nodes took 30 bytes per byte in all.
 const MAX_BYTES_PER_BYTE: usize = 8;
 
-/// Rows as the CodSpeed cases write them, small records of numbers, strings and arrays, with a
+/// Rows of small records of numbers, strings and arrays, with a
 /// comment before every tenth, to at least `bytes` bytes.
 fn rows(bytes: usize) -> String {
     rows_to_bytes(bytes, "[\n", ",\n", "\n]\n", |text, i| {

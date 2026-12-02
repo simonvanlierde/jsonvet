@@ -127,6 +127,11 @@ exclude_re = [
   # way it moved; and the indent character is one byte, so dividing by its length changes nothing.
   "format.rs:\\d+:64: replace > with >= in Writer<'_>::comment$",
   "format.rs:\\d+:34: replace \\* with / in Writer<'_>::comment$",
+  # Speed only: sorting a one-member object or an array, or reordering an object already in
+  # order, gives the same members; an empty head list prints nothing.
+  "format.rs:\\d+:26: replace \\|\\| with && in Tree<'a>::sort_keys$",
+  "format.rs:\\d+:52: replace < with (<=|==) in Tree<'a>::sort_keys$",
+  "format.rs:\\d+:25: replace > with >= in Tree<'a>::sort_keys$",
   # Speed only: the hash only sorts the items into buckets, which `equal` then compares, and
   # items that are equal hash alike however it is made.
   "schema/nodes.rs:.* in hash$",

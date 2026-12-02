@@ -132,7 +132,7 @@ pub(crate) fn rows_to_bytes(
     rows_while(|text, _| text.len() < bytes, open, between, close, row)
 }
 
-/// The small records of numbers, strings and arrays the CodSpeed cases write.
+/// A small record of numbers, strings and arrays.
 pub(crate) fn record(text: &mut String, i: usize) {
     write!(text, "{{\"x\": {i}, \"y\": [{i}, \"s\"], \"t\": \"text\"}}")
         .expect("write to a string");

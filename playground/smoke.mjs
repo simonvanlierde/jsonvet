@@ -39,9 +39,11 @@ const wasmCases = [
   ["fix", fix("[1, 2,]", "json", false, new Uint32Array(0)), fixed],
   ["fix of a clean text", fix("[1]", "json", true, new Uint32Array(0)), "null"],
   ["fix of one place", fix("[1,]", "json", false, new Uint32Array([2])), '{"text":"[1]","fixes":[{"rule":"syntax","index":2,"safe":true,"problems":[3]}]}'],
-  ["format", format('{"a":[1,2]}', "json", 2, 80, true, false, false), '{ "a": [1, 2] }\n'],
+  ["format", format('{"a":[1,2]}', "json", 2, 80, true, false, false, false), '{ "a": [1, 2] }\n'],
   // The last flag is fill_numbers: swapped with normalize_json5 (which JSON ignores) this fails.
-  ["format with fill_numbers", format("[1,2,3,4,5,6,7]", "json", 2, 12, false, false, true), "[\n  1, 2, 3,\n  4, 5, 6, 7\n]\n"],
+  ["format with fill_numbers", format("[1,2,3,4,5,6,7]", "json", 2, 12, false, false, true, false), "[\n  1, 2, 3,\n  4, 5, 6, 7\n]\n"],
+  // The last flag is sort_keys.
+  ["format with sort_keys", format('{"b":1,"a":2}', "json", 2, 80, true, false, false, true), '{ "a": 2, "b": 1 }\n'],
 ];
 for (const [name, got, expected] of wasmCases) {
   if (got !== expected) {

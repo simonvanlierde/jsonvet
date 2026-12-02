@@ -42,8 +42,8 @@ where CI fails.
   `cfg(windows)` warns only on its own OS.
 - `scripts/test-action.sh`, the Action script's tests, which `test` runs on Linux and on macOS
   under bash 3.2. Run `bash scripts/test-action.sh` yourself when you change `scripts/action.sh`.
-- `msrv`, `python`, `scaling` and `bench`: `just msrv`, `just python`, `just scaling` with
-  `just differential`, and `just counts`.
+- `msrv`, `scaling` and `bench`: `just msrv`, `just scaling` with `just differential`, and
+  `just counts`.
 - `vscode`, the extension in `editors/vscode`: `cd editors/vscode && pnpm install --frozen-lockfile
   && pnpm run check && pnpm test && pnpm run build`.
   The job also runs the docs pages' tests (`pnpm --dir scripts/docs-site test`), which build the
@@ -62,7 +62,6 @@ Other workflows:
   - `fuzz.yml` when the library, the CLI or the fuzz targets change: one job builds every target
     once and runs each for 30 seconds.
   - `coverage.yml` (Codecov) when the crates, their tests or the Cargo files change.
-  - `codspeed.yml` runs the benchmarks when the crates, Cargo files or SchemaStore fixtures change.
   - `wheels-check.yml` builds the release wheels without an upload when `Cargo.lock`, a
     `Cargo.toml`, `.cargo/config.toml`, the maturin config or the wheel matrix in `wheels.yml`
     changes.
@@ -145,8 +144,6 @@ licence and has no RustSec advisory or unmaintained notice. Renovate bumps the p
 - **Fuzzing.** `just fuzz <target>` runs one target for 20 minutes on a nightly toolchain. The targets are
   listed in [fuzz/README.md](fuzz/README.md). A new json5 version in `fuzz/` can need new skips in
   `diff_json5`: read its skip list before you call a divergence a jsonvet bug.
-- **Python API.** See [Build and test](crates/jsonvet-python/README.md#build-and-test) for the
-  separate native wheel.
 - **Language server.** `cargo nextest run -p jsonvet-cli lsp` runs the in-process tests. The stdio
   test is `lsp_checks_a_document_over_stdio_and_exits_0_after_shutdown` in
   `crates/jsonvet-cli/tests/cli.rs`.
@@ -173,11 +170,8 @@ licence and has no RustSec advisory or unmaintained notice. Renovate bumps the p
   than 1% over the base branch. Compare two commits with `just counts --save-baseline=base` on one
   and `just counts --baseline=base` on the other. In a Docker container, set
   `GUNGRAUN_ALLOW_ASLR=yes`. `gungraun-runner` must be the gungraun version in `Cargo.lock`.
-- **CodSpeed.** CodSpeed comments each pull request's change in time, peak memory and
-  allocations on the divan benchmarks in each crate's `benches/codspeed.rs`. Its check fails on a
-  slowdown, but it is not a required check, because its path filter would leave docs-only pull
-  requests waiting on it: the `bench` job is the gate. Neither sees wall time, so time a scanner
-  change with `hyperfine -N` as well (decision 0004).
+  Counts do not measure allocations or wall time. Time scanner changes with `hyperfine -N`
+  (decision 0004).
 - **Profiling.** `just profile-files` writes the bench files and 13 large cases to
   `target/profile-files`. There is one case per scanner path (pretty and minified objects, rows,
   strings, numbers, deep nesting, JSONC, JSON5, JSON Lines), plus canada, citm_catalog and twitter
@@ -234,17 +228,15 @@ A release changes the version in these places, in one commit on a branch:
 
 1. `version` in the root `Cargo.toml`, and `Cargo.lock` with it
 2. the `=x.y.z` pin on `jsonvet` in `crates/jsonvet-cli/Cargo.toml`
-3. the `jsonvet` version in `crates/jsonvet-python/Cargo.lock`, a separate workspace that
-   `cargo metadata --locked` in `lint` checks
-4. the pin in `setup.py`
-5. `version` in `editors/vscode/package.json`
-6. `rev: vX.Y.Z` in the hook examples in `README.md`, `docs/usage.md` and `docs/format.md`, and the
+3. the pin in `setup.py`
+4. `version` in `editors/vscode/package.json`
+5. `rev: vX.Y.Z` in the hook examples in `README.md`, `docs/usage.md` and `docs/format.md`, and the
    `jsonvet@X.Y.Z` Trunk pin in `docs/usage.md`
-7. in `CHANGELOG.md`, the Unreleased entries moved under a new `## [X.Y.Z] - date` heading, and
+6. in `CHANGELOG.md`, the Unreleased entries moved under a new `## [X.Y.Z] - date` heading, and
    the compare links at the bottom
 
 [cargo-release](https://github.com/crate-ci/cargo-release) bumps the main workspace and commits the
-changes, the Python bindings' lockfile included. It refuses to run on `main`
+changes. It refuses to run on `main`
 ([0011](docs/decisions/0011-release-tooling.md)). Write the
 Unreleased entries first so the release commit can move them. Every figure in a release's
 CHANGELOG section compares with the last release.
@@ -253,7 +245,6 @@ CHANGELOG section compares with the last release.
 git fetch && git switch -c release/X.Y.Z origin/main
 cargo release X.Y.Z                       # dry run: shows every change
 SKIP=dco-signoff,check-versions cargo release X.Y.Z --execute   # commits "chore: release X.Y.Z"
-cargo metadata --locked --manifest-path crates/jsonvet-python/Cargo.toml --format-version 1 > /dev/null
 git commit --amend -s --no-edit           # cargo-release cannot sign off
 git push -u origin release/X.Y.Z          # when X.Y changes: refresh the speed table from bench.yml
 gh workflow run bench.yml --ref release/X.Y.Z
