@@ -287,8 +287,34 @@ fn noncharacters_are_found_after_long_plain_runs() {
     assert_eq!(offsets, [44, 67]);
 }
 
-/// Under I-JSON the first byte past ASCII searches the rest of the input for raw noncharacters,
-/// and strings skip non-ASCII bytes when none is left. Every noncharacter, and characters that
+#[test]
+fn json5_identity_escapes_report_noncharacters() {
+    use jsonvet::{Rule, Severity};
+
+    for ordinary in ["é".to_owned(), "漢".repeat(64)] {
+        let text = format!("{{'{ordinary}\\\u{fdd0}': \"\\é{ordinary}\\\u{10ffff}\"}}");
+        let default = Config::new(Dialect::Json5);
+        assert_eq!(check(&text, &default).problems(), []);
+
+        let config = default.rule(Rule::InvalidCodePoint, Severity::Error);
+        let report = check(&text, &config);
+        let problems: Vec<_> = report
+            .problems()
+            .iter()
+            .map(|p| (p.rule(), &text[p.offset()..p.end()]))
+            .collect();
+        assert_eq!(
+            problems,
+            [
+                (Rule::InvalidCodePoint, "\\\u{fdd0}"),
+                (Rule::InvalidCodePoint, "\\\u{10ffff}"),
+            ]
+        );
+    }
+}
+
+/// The scanner searches ahead for raw noncharacters in dense non-ASCII text, and strings skip
+/// non-ASCII bytes when none is left. Every noncharacter, and characters that
 /// share their last bytes, must still be reported as a decoder that reads every character would:
 /// in keys and values, after other non-ASCII text, far past the first non-ASCII byte, and at each
 /// offset in and across the search's 256-byte blocks.

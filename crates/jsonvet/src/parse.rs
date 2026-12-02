@@ -1348,10 +1348,19 @@ impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
             _ => {
                 let c = self.char_at(at + 1);
                 self.pos = at + 1 + c.len_utf8();
+                let code_point = u32::from(c);
+                if is_noncharacter(code_point) {
+                    self.report(
+                        at,
+                        self.pos,
+                        self.invalid_code_point,
+                        Detail::InvalidCodePoint { code_point },
+                    );
+                }
                 Ok(if c == '\u{2028}' || c == '\u{2029}' {
                     None
                 } else {
-                    Some(u32::from(c))
+                    Some(code_point)
                 })
             }
         }
