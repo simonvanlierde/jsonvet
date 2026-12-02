@@ -702,9 +702,12 @@ impl<'a> Tree<'a> {
             let members = &self.members[start..start + len];
             order.clear();
             order.extend(0..len);
-            order.sort_by_cached_key(|&i| {
-                key_order(members[i].key().map_or("", |key| self.atom(key)))
-            });
+            let keys: Vec<SortKey<'_>> = members
+                .iter()
+                .map(|m| key_order(m.key().map_or("", |key| self.atom(key))))
+                .collect();
+            // A stable sort, so duplicate keys keep their order.
+            order.sort_by(|&a, &b| keys[a].order(&keys[b]));
             if order.windows(2).all(|pair| pair[0] < pair[1]) {
                 continue;
             }
@@ -1207,8 +1210,9 @@ enum SortKey<'a> {
     Decoded(Vec<u32>),
 }
 
-impl Ord for SortKey<'_> {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+impl SortKey<'_> {
+    /// Code point order.
+    fn order(&self, other: &Self) -> std::cmp::Ordering {
         match (self, other) {
             (Self::Plain(a), Self::Plain(b)) => a.cmp(b),
             (Self::Plain(a), Self::Decoded(b)) => a.chars().map(u32::from).cmp(b.iter().copied()),
@@ -1217,20 +1221,6 @@ impl Ord for SortKey<'_> {
         }
     }
 }
-
-impl PartialOrd for SortKey<'_> {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl PartialEq for SortKey<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other).is_eq()
-    }
-}
-
-impl Eq for SortKey<'_> {}
 
 /// A key's sort order: quotes dropped, escapes read, a surrogate pair joined and a lone
 /// surrogate kept as itself. Only a key with an escape allocates. The key is valid, so a
