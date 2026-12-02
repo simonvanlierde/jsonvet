@@ -274,10 +274,10 @@ fn entries(text: &str) -> Result<Entries, String> {
                 .ok_or_else(invalid)?;
             // Normalized as the paths are, so `./a.json` and `a//b.json` still match; an empty
             // pattern matches nothing, as in minimatch, rather than every path.
-            let glob = normalize(glob);
             if glob.is_empty() {
                 continue;
             }
+            let glob = normalize(glob);
             // NOTE: a pattern globset cannot compile matches nothing, as an unusable entry
             // would otherwise stop every catalog run. `?` and classes match one byte, not one
             // character, as in `glob.rs`.
