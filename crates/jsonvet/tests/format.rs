@@ -1151,6 +1151,20 @@ fn sorted_keys_take_their_comments_and_leave_the_others_in_place() {
             "{\n// header\n/* about b */ \"b\": 1,\n\"a\": 2\n}",
             "{\n  // header\n  \"a\": 2,\n  /* about b */ \"b\": 1\n}\n",
         ),
+        // Comments around the colon, and before a moving key's comma, stay with that key.
+        (
+            "{\"b\" /* x */ : /* y */ 1, \"a\": 2}",
+            "{\n  \"a\": 2,\n  \"b\" /* x */: /* y */ 1\n}\n",
+        ),
+        (
+            "{\n\"b\": 1 /* x */,\n\"a\": 2\n}",
+            "{\n  \"a\": 2,\n  \"b\": 1 /* x */\n}\n",
+        ),
+        // A block comment over several lines that ends on the first key's line moves with it.
+        (
+            "{\n// h\n/* m\n n */ \"b\": 1,\n\"a\": 2\n}",
+            "{\n  // h\n  \"a\": 2,\n  /* m\n   n */ \"b\": 1\n}\n",
+        ),
         // The comments after the last key stay last.
         (
             "{\n\"b\": 1,\n\"a\": 2\n// end\n}",
