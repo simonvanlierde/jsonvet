@@ -20,7 +20,7 @@ installed into its own virtual environment and run from there, so uvx's start-up
 Every case passes in both tools, apart from the `dup` files, which hold a duplicate key. The last
 row times jsonvet alone with `--format jsonl` on the config files, which check-json5 does not have.
 
-`--files DIR` only writes the files, plus 13 large ones for `just profile` and `just counters`
+`--files DIR` only writes the files, plus 14 large ones for `just profile` and `just counters`
 (three downloaded from serde-rs/json-benchmark), and times nothing.
 """
 
@@ -104,6 +104,8 @@ def profile_files(out: Path) -> list[str]:
     ]
     para = 'Lorem ipsum dolor sit amet, "quoted" and a tab\there; café naïve 中文 ☃ \\ end. '
     paras = [para * (1 + i % 8) for i in range(100_000)]
+    tail = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor " * 52
+    accented = [f"Entry {i:06d} from the café, {tail}" for i in range(10_000)]
     jsonc = [f'  // row {i}\n  "k{i}": [1, 2.5, "text", true, null, {{"x": {i}}}],' for i in range(n)]
     cases = {
         "doc-pretty.json": json.dumps(big, indent=2),
@@ -112,6 +114,8 @@ def profile_files(out: Path) -> list[str]:
         "rows.json": json.dumps(rows, indent=2),
         "strings.json": json.dumps(paras, ensure_ascii=False, indent=1),
         "strings-ascii.json": json.dumps(paras, ensure_ascii=True, indent=1),
+        # About 4 KB of ASCII after one early accent, which the I-JSON scan passes byte by byte.
+        "strings-accent.json": json.dumps(accented, ensure_ascii=False, indent=1),
         "numbers.json": json.dumps([[i, i * 0.001 - 7.25, -i * 1e-7, 12345678901 + i] for i in range(1_000_000)]),
         # Opening and closing dominate.
         "deep.json": "[" + ",".join("[" * 200 + "1" + "]" * 200 for _ in range(50_000)) + "]",

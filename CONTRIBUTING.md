@@ -172,7 +172,7 @@ licence and has no RustSec advisory or unmaintained notice. Renovate bumps the p
   slowdown, but it is not a required check, because its path filter would leave docs-only pull
   requests waiting on it: the `bench` job is the gate. Neither sees wall time, so time a scanner
   change with `hyperfine -N` as well (decision 0004).
-- **Profiling.** `just profile-files` writes the bench files and 13 large cases to
+- **Profiling.** `just profile-files` writes the bench files and 14 large cases to
   `target/profile-files`. There is one case per scanner path (pretty and minified objects, rows,
   strings, numbers, deep nesting, JSONC, JSON5, JSON Lines), plus canada, citm_catalog and twitter
   from serde-rs/json-benchmark.
