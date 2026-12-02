@@ -1815,6 +1815,81 @@ mod tests {
     }
 
     #[test]
+    fn schema_completion_inserts_a_key_before_an_existing_member() {
+        let dir = folder("schema-key-insertion");
+        std::fs::write(
+            dir.join("s.json"),
+            r#"{"properties":{"theme":{},"size":{}}}"#,
+        )
+        .expect("schema");
+        let (mut client, _) = Client::start(&json!({}));
+        for (extension, key, newline) in [
+            ("json", "\"th|\"", "\n"),
+            ("jsonc", "\"th|\"", "\r\n"),
+            ("jwcc", "\"th|\"", "\n"),
+            ("json5", "th|", "\n"),
+        ] {
+            let (before, after) = key.split_once('|').expect("cursor");
+            let opening = format!("{{\"$schema\":\"s.json\",{newline}  ");
+            let rest = format!("{newline}  \"size\": 1{newline}}}");
+            let mut text = format!("{opening}{before}{after}{rest}");
+            let file = uri(&dir.join(format!("a.{extension}")));
+            client.open(&file, &text);
+            let lines = Lines::new(&text, false);
+            let result = client.request(
+                "textDocument/completion",
+                json!({
+                    "textDocument": {"uri": file},
+                    "position": lines.position(opening.len() + before.len())
+                }),
+            );
+            assert_eq!(result[0]["label"], "theme", "{extension}: {result}");
+            let edit = &result[0]["textEdit"];
+            let span = lines.range(edit.get("range"));
+            text.replace_range(span, edit["newText"].as_str().expect("edit"));
+            assert_eq!(text, format!("{opening}\"theme\": {rest}"));
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_completion_does_not_treat_false_alternatives_as_unconstrained() {
+        let dir = folder("schema-false-alternative");
+        let mut client = Client::start(&json!({})).0;
+        for keyword in ["anyOf", "oneOf"] {
+            std::fs::write(
+                dir.join("s.json"),
+                json!({"properties":{"mode":{"allOf":[
+                    {"enum":["a","b"]},
+                    {(keyword):[false,{"enum":["b"]}]}
+                ]}}})
+                .to_string(),
+            )
+            .expect("schema");
+            let text = r#"{"$schema":"s.json","mode": }"#;
+            let file = uri(&dir.join(format!("{keyword}.json")));
+            client.open(&file, text);
+            let items = client.request(
+                "textDocument/completion",
+                json!({
+                    "textDocument": {"uri": file},
+                    "position": Lines::new(text, false).position(text.len() - 1)
+                }),
+            );
+            let labels: Vec<_> = items
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|item| &item["label"])
+                .collect();
+            assert_eq!(labels, [&json!("\"b\"")], "{keyword}");
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn schema_review_combines_enum_constraints_and_negotiates_coherent_hover() {
         let dir = folder("review-combinators");
         std::fs::write(

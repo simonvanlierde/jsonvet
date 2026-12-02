@@ -130,13 +130,12 @@ pub fn editor_cursor<'a>(
         stack.last_mut()?.key = Some(&text[span.clone()]);
         CursorKind::Hover
     } else {
-        // A missing quote can make the next key or value's opening quote look like the
-        // end of this token. Only replace it when what follows belongs after this slot.
-        if next.is_some_and(|t| {
-            !matches!(
-                (state, t.kind),
-                (_, Kind::Close | Kind::Comma) | (State::Key, Kind::Colon)
-            )
+        // A missing quote can consume the next token's opening quote on the same line.
+        // On a later line, a key can still follow the one being inserted.
+        if next.is_some_and(|t| match (state, t.kind) {
+            (_, Kind::Close | Kind::Comma) | (State::Key, Kind::Colon) => false,
+            (State::Key, Kind::Atom) => !text[span.end..t.start as usize].contains(['\r', '\n']),
+            _ => true,
         }) {
             return None;
         }

@@ -280,6 +280,12 @@ impl<'a> EnumWalk<'a> {
         path: &[EditorStep<'_>],
         depth: usize,
     ) -> Option<Enums<'a>> {
+        if node.value == &Value::Bool(false) {
+            return Some(Enums {
+                open: false,
+                values: Arc::default(),
+            });
+        }
         let mut required = Vec::new();
         if let Some((reference, replaces)) = node.reference() {
             if let Some(referenced) = node.resolve(reference) {
