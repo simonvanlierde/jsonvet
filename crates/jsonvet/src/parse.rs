@@ -207,19 +207,9 @@ fn walk_scan<'a, 's, const SCAN: bool>(
     let mut checked = usize::MAX;
     #[cfg(test)]
     let failed = parser.failed;
-    if let Err(mut fail) = outcome {
+    if let Err(fail) = outcome {
         checked = fail.offset;
-        parser.unclosed(&mut fail);
-        let end = parser.syntax_end(&fail);
-        parser.problems.push(Problem {
-            offset: fail.offset,
-            end,
-            severity: Severity::Error,
-            detail: Detail::Syntax(SyntaxError {
-                kind: fail.kind,
-                started: fail.started,
-            }),
-        });
+        parser.problems.push(parser.syntax_problem(fail));
         parser.recover(config.max_syntax_errors);
     }
     let applied = if parser.suppressions.is_empty() {
@@ -683,6 +673,20 @@ impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
     fn emit(&mut self, offset: usize, kind: EventKind<'a>) {
         if let Some(sink) = &mut self.events {
             sink(Event { offset, kind });
+        }
+    }
+
+    #[cold]
+    fn syntax_problem(&self, mut fail: Fail) -> Problem {
+        self.unclosed(&mut fail);
+        Problem {
+            offset: fail.offset,
+            end: self.syntax_end(&fail),
+            severity: Severity::Error,
+            detail: Detail::Syntax(SyntaxError {
+                kind: fail.kind,
+                started: fail.started,
+            }),
         }
     }
 
