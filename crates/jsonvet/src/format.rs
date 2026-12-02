@@ -1199,14 +1199,50 @@ fn key_text(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// A key's characters as code points, the order `sort-keys` uses, as Python's `sorted` does:
-/// quotes dropped, escapes read, a surrogate pair joined and a lone surrogate kept as itself.
-/// The key is valid, so a malformed escape cannot occur.
-fn key_order(key: &str) -> Vec<u32> {
+/// A key as `sort-keys` orders it, by code point as Python's `sorted` does.
+enum SortKey<'a> {
+    /// The text between the quotes of a key with no escape: UTF-8 orders as its code points do.
+    Plain(&'a str),
+    /// The code points of a key with an escape.
+    Decoded(Vec<u32>),
+}
+
+impl Ord for SortKey<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (Self::Plain(a), Self::Plain(b)) => a.cmp(b),
+            (Self::Plain(a), Self::Decoded(b)) => a.chars().map(u32::from).cmp(b.iter().copied()),
+            (Self::Decoded(a), Self::Plain(b)) => a.iter().copied().cmp(b.chars().map(u32::from)),
+            (Self::Decoded(a), Self::Decoded(b)) => a.cmp(b),
+        }
+    }
+}
+
+impl PartialOrd for SortKey<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for SortKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for SortKey<'_> {}
+
+/// A key's sort order: quotes dropped, escapes read, a surrogate pair joined and a lone
+/// surrogate kept as itself. Only a key with an escape allocates. The key is valid, so a
+/// malformed escape cannot occur.
+fn key_order(key: &str) -> SortKey<'_> {
     let inner = key
         .strip_prefix(['"', '\''])
         .and_then(|rest| rest.strip_suffix(['"', '\'']))
         .unwrap_or(key);
+    if !inner.contains('\\') {
+        return SortKey::Plain(inner);
+    }
     let mut out = Vec::with_capacity(inner.len());
     let mut chars = inner.chars();
     let hex = |chars: &mut std::str::Chars<'_>, n| {
@@ -1247,7 +1283,7 @@ fn key_order(key: &str) -> Vec<u32> {
             _ => out.push(unit),
         }
     }
-    out
+    SortKey::Decoded(out)
 }
 
 // ---- layout ----
