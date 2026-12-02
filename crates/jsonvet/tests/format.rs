@@ -1192,6 +1192,14 @@ fn keys_sort_by_code_point_after_their_escapes_are_read() {
         ),
         "{ a: 6, '\\x61a': 5, \\u0062: 4, '\\ud800': 3, \"\\uffff\": 2, \"\\ud83d\\ude00\": 1 }\n"
     );
+    // An escaped pair sorts between its raw neighbours; escapes that are no pair stay apart.
+    assert_eq!(
+        sort(
+            Dialect::Json,
+            "{\"😂\": 1, \"\\ud83d\\ude01\": 2, \"😀\": 3, \"\\ud800\\u0041\": 4, \"\\u0041\\u0042\": 5}"
+        ),
+        "{ \"\\u0041\\u0042\": 5, \"\\ud800\\u0041\": 4, \"😀\": 3, \"\\ud83d\\ude01\": 2, \"😂\": 1 }\n"
+    );
     // JSON Lines records are sorted too.
     assert_eq!(
         sort(
