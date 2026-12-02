@@ -170,8 +170,8 @@ licence and has no RustSec advisory or unmaintained notice. Renovate bumps the p
   than 1% over the base branch. Compare two commits with `just counts --save-baseline=base` on one
   and `just counts --baseline=base` on the other. In a Docker container, set
   `GUNGRAUN_ALLOW_ASLR=yes`. `gungraun-runner` must be the gungraun version in `Cargo.lock`.
-  Counts do not see wall time, so time a scanner change with `hyperfine -N` as well (decision
-  0004).
+  Counts do not measure allocations or wall time. Time scanner changes with `hyperfine -N`
+  (decision 0004).
 - **Profiling.** `just profile-files` writes the bench files and 13 large cases to
   `target/profile-files`. There is one case per scanner path (pretty and minified objects, rows,
   strings, numbers, deep nesting, JSONC, JSON5, JSON Lines), plus canada, citm_catalog and twitter

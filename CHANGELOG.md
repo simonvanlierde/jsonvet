@@ -36,7 +36,8 @@ breaking public contract.
 ### Removed
 
 - The Python bindings, which were built from source only and never published. To check text
-  from Python, run `jsonvet --format json` and read its [JSON output](docs/usage.md#json).
+  from Python, pass it on [standard input](docs/usage.md#standard-input) to
+  `jsonvet --format json --dialect json --no-config -` and read its [JSON output](docs/usage.md#json).
 
 ### Fixed
 
