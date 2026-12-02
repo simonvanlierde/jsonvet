@@ -322,7 +322,7 @@ jobs:
   hook:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    # The OS alone, without the container image: the ruleset requires `hook (ubuntu-latest)`.
+    # The OS alone, without the container image, so the check names stay short.
     name: hook (${{ matrix.os }})
     strategy:
       fail-fast: false
