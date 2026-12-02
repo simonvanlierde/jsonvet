@@ -140,3 +140,44 @@ fn quoted(text: &str, start: usize, quote: char) -> (usize, bool) {
     }
     (text.len(), true)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Dialect, Kind, Lexer};
+
+    #[test]
+    fn only_json5_counts_unicode_line_separators_as_line_breaks() {
+        for (dialect, line_breaks) in [(Dialect::Jsonc, 0), (Dialect::Json5, 1)] {
+            for text in ["\u{2028}0", "\u{2029}0"] {
+                let mut lexer = Lexer {
+                    text,
+                    at: 0,
+                    dialect,
+                };
+                let value = lexer.next().expect("value after the separator");
+                assert_eq!(value.nl, line_breaks);
+                assert_eq!(value.start, 3);
+            }
+        }
+    }
+
+    #[test]
+    fn raw_line_break_ends_an_unclosed_quote() {
+        for line_break in ["\r", "\n", "\r\n"] {
+            let text = format!("\"x{line_break}0");
+            let mut lexer = Lexer {
+                text: &text,
+                at: 0,
+                dialect: Dialect::Jsonc,
+            };
+            let quote = lexer.next().expect("unclosed quote");
+            assert!(quote.kind == Kind::Atom && quote.unterminated);
+            assert_eq!((quote.start, quote.end), (0, 2));
+
+            let value = lexer.next().expect("value on the next line");
+            assert!(value.kind == Kind::Atom && !value.unterminated);
+            assert_eq!(value.nl, 1);
+            assert_eq!(&text[value.start as usize..value.end as usize], "0");
+        }
+    }
+}

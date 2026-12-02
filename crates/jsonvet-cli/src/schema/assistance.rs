@@ -545,11 +545,19 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{EnumValue, charge};
+    use super::{Assistance, EnumValue, Enums, charge, scalar_siblings};
+    use jsonvet::{Config, Dialect, EditorStep};
+    use std::sync::{Arc, OnceLock};
 
     #[test]
     fn enum_hash_respects_numeric_equality_and_container_boundaries() {
+        assert!(EnumValue(&json!(1)) == EnumValue(&json!(1.0)));
+        assert!(EnumValue(&json!(1)) != EnumValue(&json!(2)));
         let hashes = BuildHasherDefault::<DefaultHasher>::default();
+        assert_eq!(
+            hashes.hash_one(EnumValue(&json!(0.0))),
+            hashes.hash_one(EnumValue(&json!(-0.0)))
+        );
         assert_eq!(
             hashes.hash_one(EnumValue(&json!({"n": [1.0]}))),
             hashes.hash_one(EnumValue(&json!({"n": [1]})))
@@ -557,6 +565,92 @@ mod tests {
         assert_ne!(
             hashes.hash_one(EnumValue(&json!([[], [[]]]))),
             hashes.hash_one(EnumValue(&json!([[[]], []])))
+        );
+    }
+
+    #[test]
+    fn ranking_reads_only_complete_scalar_siblings() {
+        let config = Config::new(Dialect::Json);
+        let text = r#"{"nested":{"child":1},"edit":null,"nullish":null,"flag":true,"known":"yes","invalid":"\ud800"}"#;
+        let edit = text.find("null").expect("edit starts at the first null");
+        let known = scalar_siblings(text, &config, Some(0), edit..edit + 4);
+        assert_eq!(
+            json!(known),
+            json!({"nullish":null,"flag":true,"known":"yes"})
+        );
+    }
+
+    #[test]
+    fn ranking_context_reaches_the_exact_byte_limit_from_the_object() {
+        let config = Config::new(Dialect::Json);
+        let prefix = r#"  {"known":"yes","edit":"#;
+        for extra in [0, 1] {
+            let at = (16 * 1024) + 2 - 4 + extra;
+            let text = format!("{prefix}{}null}}", " ".repeat(at - prefix.len()));
+            let known = scalar_siblings(&text, &config, Some(2), at..at + 4);
+            let expected = if extra == 0 {
+                json!({"known":"yes"})
+            } else {
+                json!({})
+            };
+            assert_eq!(json!(known), expected, "{extra} bytes over the limit");
+
+            let prefix = r#"  {"edit":null,"after":"yes""#;
+            let at = prefix.find("null").expect("edit");
+            let padding = (16 * 1024) + 2 - 1 + extra - prefix.len();
+            let text = format!("{prefix}{}}}", " ".repeat(padding));
+            let known = scalar_siblings(&text, &config, Some(2), at..at + 4);
+            let expected = if extra == 0 {
+                json!({"after":"yes"})
+            } else {
+                json!({})
+            };
+            assert_eq!(
+                json!(known),
+                expected,
+                "{extra} context bytes over the limit"
+            );
+        }
+    }
+
+    #[test]
+    fn recursive_enum_completion_stops_at_the_depth_limit() {
+        let schema = Assistance {
+            schema: Arc::new(json!({
+                "$ref": "#/$defs/node",
+                "$defs": {"node": {"properties": {
+                    "next": {"$ref": "#/$defs/node"},
+                    "mode": {"enum": [42]}
+                }}}
+            })),
+            registry: OnceLock::new(),
+        };
+        let query = |depth| {
+            let path: Vec<_> = std::iter::repeat_with(|| EditorStep::Key("next".into()))
+                .take(depth)
+                .chain([EditorStep::Key("mode".into())])
+                .collect();
+            schema.enum_values(&path, Default::default).values
+        };
+        assert_eq!(query(1), [&json!(42)]);
+        assert_eq!(query(70), [] as [&serde_json::Value; 0]);
+    }
+
+    #[test]
+    fn intersecting_two_enums_charges_both_sets() {
+        let one = json!(1);
+        let two = json!(2);
+        let closed = |values| Enums {
+            open: false,
+            values: Arc::new(values),
+        };
+        let mut work = 999_998;
+        assert!(
+            Enums::intersect(
+                vec![closed(vec![&one]), closed(vec![&one, &two])],
+                &mut work
+            )
+            .is_none()
         );
     }
 

@@ -375,6 +375,31 @@ mod tests {
     }
 
     #[test]
+    fn completion_labels_and_filters_match_the_cursor() {
+        let properties = property_items(&["alpha"]);
+        assert_eq!(properties[0]["label"], "alpha");
+        assert_eq!(properties[0]["filterText"], "alpha");
+
+        let value = json!("alpha");
+        for (source, decoded, filter) in [
+            ("", None, r#""alpha""#),
+            (r#""al"#, Some("al"), r#""alpha"#),
+        ] {
+            let items = completions(
+                source,
+                decoded,
+                &json!({}),
+                "",
+                VALUE,
+                std::iter::once(Candidate::Enum(&value, Rank::Plain, 0)),
+            );
+            assert_eq!(items[0]["label"], r#""alpha""#);
+            assert_eq!(items[0]["filterText"], filter);
+            assert_eq!(items[0]["textEdit"]["newText"], r#""alpha""#);
+        }
+    }
+
+    #[test]
     fn schema_review_keeps_escaped_replies_within_the_wire_budget() {
         let big = "\u{7}".repeat(48_000);
         let medium = "\u{7}".repeat(18_000);
@@ -406,7 +431,7 @@ mod tests {
         assert_eq!(reply["items"].as_array().map(Vec::len), Some(1));
         assert!(serde_json::to_vec(&reply).expect("reply").len() < REPLY_BYTES);
         for markdown in [false, true] {
-            let title = "\u{7}é*".repeat(90_000);
+            let title = "\u{7}".repeat(48_000);
             let hover = annotation(
                 std::iter::once(Annotation {
                     title: Some(&title),
@@ -415,7 +440,10 @@ mod tests {
                 markdown,
             )
             .expect("hover");
-            assert!(hover.ends_with('…'));
+            assert_eq!(
+                hover.strip_suffix('…').map(str::len),
+                Some((REPLY_BYTES - 256) / 6),
+            );
             assert!(
                 serde_json::to_vec(&json!({"contents": {"value": hover}}))
                     .expect("reply")

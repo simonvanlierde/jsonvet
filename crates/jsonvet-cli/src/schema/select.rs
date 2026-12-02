@@ -515,21 +515,29 @@ mod tests {
         std::fs::write(&schema, "{}").expect("schema");
         let name = dir.join("a.json");
         let settings = Settings::default();
-        let ((report, findings), selected) = super::check_own_schema(
-            &name.to_string_lossy(),
-            r#"{"p": , "$schema":"s.json"}"#,
-            &settings,
-            &Schemas::for_editor(),
-            &|_| dir.clone(),
-            &|_| panic!("diagnostics must not load this schema"),
-            1,
-        );
+        let check = |schemas: &Schemas| {
+            super::check_own_schema(
+                &name.to_string_lossy(),
+                r#"{"p": , "$schema":"s.json"}"#,
+                &settings,
+                schemas,
+                &|_| dir.clone(),
+                &|_| panic!("an incomplete document must not load this schema"),
+                1,
+            )
+        };
+        let ((report, findings), selected) = check(&Schemas::for_editor());
         let Some(super::SelectedSchema::Deferred(file)) = selected else {
             panic!("diagnostics must retain the schema source");
         };
         assert_eq!(file.path(), schema);
         assert_eq!(report.problems()[0].rule(), jsonvet::Rule::Syntax);
         assert_eq!(findings.len(), 0);
+        let (_, selected) = check(&Schemas::default());
+        assert!(
+            selected.is_none(),
+            "the CLI does not need a deferred schema"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

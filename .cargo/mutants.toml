@@ -165,4 +165,24 @@ exclude_re = [
   # returning false for every dialect but JSON Lines.
   "(schema/select|jsonvet-cli/src/lib)\\.rs:\\d+:\\d+: replace prescan_misses -> bool with false$",
   "schema/select\\.rs:\\d+:\\d+: replace == with != in prescan_misses$",
+  # The comment's opening byte is already rejected as inside the comment.
+  "editor\\.rs:\\d+:19: replace < with <= in editor_cursor$",
+  # Before a comment, continuing lexing finds the same next code token as next_code.
+  "editor\\.rs:\\d+:19: replace < with == in editor_cursor$",
+  # At the closing quote the delimiter search is empty, so either guard rejects it.
+  "editor\\.rs:\\d+:23: replace - with / in ambiguous_quote$",
+  # Including the closing quote cannot add a hit to the delimiter search.
+  "editor\\.rs:\\d+:31: replace - with / in ambiguous_quote$",
+  # The next outer key replaces any nested key before an outer value can use it.
+  "schema/assistance\\.rs:\\d+:32: replace match guard depth == 1 with true in scalar_siblings$",
+  # An existing key that is not a candidate cannot suppress a completion.
+  "schema/assistance\\.rs:\\d+:9: replace PropertyNames<'a>::contains -> bool with true$",
+  # The final candidate list already requires both the prefix and schema membership.
+  "lsp/assistance\\.rs:\\d+:36: replace && with \\|\\| in request$",
+  # Vec and Sink are the only outputs, and flushing either is a no-op.
+  "lsp/assistance\\.rs:.* replace <impl io::Write for Limited<W>>::flush -> io::Result<\\(\\)> with Ok\\(\\(\\)\\)$",
+  # Any item whose filter starts with a prefix this large exceeds the serialized item limit.
+  "lsp/assistance\\.rs:\\d+:21: replace > with (==|>=) in completions$",
+  # A non-string enum literal never begins with a quote and cannot match a quoted prefix.
+  "lsp/assistance\\.rs:\\d+:21: replace match guard source\\.starts_with.* with false in completions$",
 ]

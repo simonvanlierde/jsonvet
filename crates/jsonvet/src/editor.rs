@@ -395,7 +395,7 @@ fn object_tokens(mut lexer: Lexer<'_>) -> impl Iterator<Item = Tok> {
 mod tests {
     use proptest::prelude::*;
 
-    use super::{Config, Dialect, editor_cursor, editor_schema};
+    use super::{Config, CursorKind, Dialect, editor_cursor, editor_existing_keys, editor_schema};
 
     /// A quoted token holding a delimiter after the caret may have swallowed the next token's
     /// quote. Completion replaces it only when later text proves the syntax error lies beyond it.
@@ -411,6 +411,10 @@ mod tests {
             (r#"{"a": "x|:y"} x"#, true),
             (r#"{"a": "x|:y", "b": [1] 2}"#, true),
             (r#"{"a": "x|}y" 1}"#, false),
+            (r#"{"x|:y"}"#, false),
+            (r#"{"x|:y":{"a":0,"b":?}}"#, false),
+            (r#"{"x|:y":{},"a":?}"#, true),
+            (r#"{"x|:y":{} ?}"#, false),
         ] {
             let (before, after) = marked.split_once('|').expect("cursor");
             let text = format!("{before}{after}");
@@ -419,6 +423,80 @@ mod tests {
             if let Some(cursor) = cursor {
                 assert!(text[cursor.span].ends_with("y\""), "{marked}");
             }
+        }
+    }
+
+    #[test]
+    fn hover_only_accepts_a_key_at_the_cursor_with_a_colon() {
+        let config = Config::new(Dialect::Jsonc);
+        for (marked, expected) in [
+            (r#"{   /*x*/|"a":0}"#, true),
+            (r#"{"a"|:0}"#, false),
+            (r#"{"a":"|v":0}"#, false),
+            (r#"{"|a"}"#, false),
+        ] {
+            let (before, after) = marked.split_once('|').expect("cursor");
+            let text = format!("{before}{after}");
+            assert_eq!(
+                editor_cursor(&text, &config, before.len(), true).is_some(),
+                expected,
+                "{marked}"
+            );
+        }
+    }
+
+    #[test]
+    fn cursor_at_the_end_of_an_unclosed_comment_is_still_inside_it() {
+        let config = Config::new(Dialect::Jsonc);
+        for text in ["{// ends */", "{   /*/"] {
+            assert!(
+                editor_cursor(text, &config, text.len(), false).is_none(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn cursor_value_records_only_its_immediate_object() {
+        let config = Config::new(Dialect::Json);
+        for (text, expected) in [(r#"{"a":{"b":0}}"#, Some(5)), (r#"{"a":[0]}"#, None)] {
+            let at = text.find('0').expect("value");
+            let cursor = editor_cursor(text, &config, at, false).expect("value cursor");
+            assert!(matches!(cursor.kind, CursorKind::Value { object } if object == expected));
+        }
+    }
+
+    #[test]
+    fn cursor_rejects_json_lines_and_non_character_boundaries() {
+        let config = Config::new(Dialect::JsonLines);
+        assert!(editor_cursor("[0]", &config, 1, false).is_none());
+
+        let config = Config::new(Dialect::Json);
+        assert!(editor_cursor(r#"["é"]"#, &config, 3, false).is_none());
+    }
+
+    #[test]
+    fn existing_keys_are_compared_after_decoding_escapes() {
+        let text = r#"{"\u0061":0}"#;
+        let keys = editor_existing_keys(text, Dialect::Json, 0, text.len(), |key| key == "a");
+        assert!(keys.contains("a"));
+    }
+
+    #[test]
+    fn cursor_context_obeys_the_depth_limit() {
+        let config = Config::new(Dialect::Json).max_depth(1);
+        assert!(editor_cursor("[0]", &config, 1, false).is_some());
+        assert!(editor_cursor("[[0]]", &config, 2, false).is_none());
+    }
+
+    #[test]
+    fn schema_requires_a_root_object_and_a_string_value() {
+        for (text, dialect) in [
+            (r#"["$schema":"wrong.json"]"#, Dialect::Jsonc),
+            (r#"{"$schema":{}"wrong.json"}"#, Dialect::Jsonc),
+            ("{$schema:true}", Dialect::Json5),
+        ] {
+            assert_eq!(editor_schema(text, dialect), None, "{text}");
         }
     }
 
