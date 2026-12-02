@@ -130,8 +130,14 @@ pub fn editor_cursor<'a>(
         stack.last_mut()?.key = Some(&text[span.clone()]);
         CursorKind::Hover
     } else {
-        // Whitespace before an existing key or value is not a blank slot.
-        if span.is_empty() && next.is_some_and(|t| !matches!(t.kind, Kind::Close | Kind::Comma)) {
+        // A missing quote can make the next key or value's opening quote look like the
+        // end of this token. Only replace it when what follows belongs after this slot.
+        if next.is_some_and(|t| {
+            !matches!(
+                (state, t.kind),
+                (_, Kind::Close | Kind::Comma) | (State::Key, Kind::Colon)
+            )
+        }) {
             return None;
         }
         match state {

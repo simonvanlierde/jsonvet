@@ -1508,6 +1508,11 @@ mod tests {
                 ),
                 (r#"{ "the|}"#, Some(r#"{ "theme": }"#)),
                 (r#"{ "the|: 0}"#, Some(r#"{ "theme": 0}"#)),
+                (
+                    r#"{ "taken": 0, "theme": 1, |: false}"#,
+                    Some(r#"{ "taken": 0, "theme": 1, "accent": false}"#),
+                ),
+                (r#"{ "taken": 0, "tak|": false}"#, None),
                 (r#"{ "tak|", "taken": 0 }"#, None),
                 (r#"{ /* "the|" */ }"#, None),
                 (r#"{ // "the|"  "#, None),
@@ -1543,25 +1548,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    const NESTED_ASSISTANCE_SCHEMA: &str = r##"{
+        "$defs":{"setting":{"$anchor":"setting","title":"Setting","description":"An option",
+            "enum":["say \"hello\"","dark",false,4,null,{"a":1}]}},
+        "properties":{
+            "targets":{"additionalProperties":{"items":{"allOf":[
+                {"properties":{"theme":{"$ref":"#setting"}}}
+            ]}}}
+        }
+    }"##;
+
     #[test]
     fn schema_assistance_recovers_and_follows_local_refs_into_nested_maps() {
         let dir = folder("schema-completion-nested");
         let schema = dir.join("s.json");
-        std::fs::write(
-            &schema,
-            r##"{
-                "$defs":{"setting":{"$anchor":"setting","title":"Setting","description":"An option",
-                    "enum":["say \"hello\"","dark",false,4,null,{"a":1}]}},
-                "properties":{
-                    "targets":{"additionalProperties":{"items":{"allOf":[
-                        {"properties":{"theme":{"$ref":"#setting"}}}
-                    ]}}}
-                }
-            }"##,
-        )
-        .expect("schema");
+        std::fs::write(&schema, NESTED_ASSISTANCE_SCHEMA).expect("schema");
         let (mut client, _) = Client::start(&json!({}));
         for (index, (marked, method, expected)) in [
+            (
+                "{$schema:'s.json', 'tar|: 'dark'}",
+                "completion",
+                Value::Null,
+            ),
+            (
+                "{$schema:'s.json', targets:{dev:[{theme:'d|, 'other':0}]}}",
+                "completion",
+                Value::Null,
+            ),
             ("{tar|, $schema:'s.json'}", "completion", json!(["targets"])),
             ("{ |, $schema:'s.json'}", "completion", json!(["targets"])),
             (
@@ -1639,6 +1652,45 @@ mod tests {
                 result
             };
             assert_eq!(actual, expected, "{marked}");
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_completion_uses_the_array_index_for_tuple_schemas() {
+        let dir = folder("schema-tuple");
+        let (mut client, _) = Client::start(&json!({}));
+        for (dialect, slots) in [
+            (
+                "https://json-schema.org/draft/2020-12/schema",
+                json!({"prefixItems":[{"enum":["first"]},{"enum":["second"]}], "items":{"enum":[3]}}),
+            ),
+            (
+                "http://json-schema.org/draft-07/schema#",
+                json!({"items":[{"enum":["first"]},{"enum":["second"]}], "additionalItems":{"enum":[3]}}),
+            ),
+        ] {
+            let schema = json!({"$schema": dialect, "properties":{"array": slots}});
+            std::fs::write(dir.join("s.json"), schema.to_string()).expect("schema");
+            for (index, (prefix, expected)) in [
+                ("[", r#""first""#),
+                (r#"["first","#, r#""second""#),
+                (r#"["first","second","#, "3"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let draft = if dialect.ends_with('#') { "old" } else { "new" };
+                let file = uri(&dir.join(format!("{draft}-{index}.jsonc")));
+                let prefix = format!(r#"{{"$schema":"s.json","array":{prefix}"#);
+                let text = format!("{prefix}]}}");
+                client.open(&file, &text);
+                let items = client.request("textDocument/completion", json!({
+                    "textDocument": {"uri": file}, "position": {"line": 0, "character": prefix.len()}
+                }));
+                assert_eq!(items[0]["label"], expected, "{dialect}: {text}");
+            }
         }
         client.stop();
         let _ = std::fs::remove_dir_all(dir);
