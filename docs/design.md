@@ -292,9 +292,11 @@ The `sed` line sets the `?v=` on the `og:image` URL to the PNG's hash. Link prev
 image URL, so without it Facebook, Slack, Discord and iMessage keep the old card.
 `playground/og.test.mjs` fails when the two disagree.
 
-Link previews show it at 300-500 px and some crop to the centred 630 px square, so the name, the
-snippet and the address sit in that square at 36 px or larger. The snippet is the duplicate-key
-example from the playground's sample text. The serif falls back to Liberation Serif where Charter
+Link previews show it at 300-500 px and some crop to the centred 630 px square, so the name and
+the address sit in that square at 36 px or larger. The terminal is the exception: it spans the card
+at 25 px so the finding fits on one line. It is a real run of the built binary (`jsonvet app.json`
+on a file with `"port"` twice, output copied verbatim), so rerun it and redraw the card when the
+message format changes. The serif falls back to Liberation Serif where Charter
 is missing.
 
 ## Dependencies and pins

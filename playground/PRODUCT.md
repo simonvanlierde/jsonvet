@@ -114,7 +114,7 @@ fragment, which browsers do not send to a server.
 
 - The sample text in `index.html`: a config with a comment, a trailing comma and a `port` key
   repeated inside `server`, so it fails as JSON, and each dialect gives a different verdict.
-- The social card `playground/og.png`: the name, one duplicate key struck and circled, and the address, rendered from `docs/og-card.html`.
+- The social card `playground/og.png`: the name, a terminal run of `jsonvet` reporting a duplicate key, and the address, rendered from `docs/og-card.html`.
 - The CLI benchmarks in [the design notes](../docs/design.md#speed), linked from the timing.
 - No testimonials, user counts or quotes exist; none may be invented.
 

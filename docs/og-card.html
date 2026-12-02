@@ -14,16 +14,17 @@
   html, body { width: 1200px; height: 630px; background: var(--paper); color: var(--ink); overflow: hidden; }
   /* Everything that carries meaning sits in the centred 630 px column. */
   main { position: absolute; left: 285px; top: 0; width: 630px; height: 630px; padding: 48px 24px 0; }
+  main .term { left: -255px; right: auto; width: 1140px; }
   h1 { font: 700 132px/1 var(--serif); letter-spacing: -0.03em; }
   .job { margin-top: 10px; font: 400 40px/1.2 var(--serif); color: var(--faint); }
-  pre { margin-top: 30px; font: 400 40px/56px var(--mono); }
-  .ring { display: inline-block; padding: 0 6px; margin: 0 -6px; border: 3px solid var(--pen); border-radius: 50%; }
-  .cut { text-decoration: line-through; text-decoration-thickness: 4px; text-decoration-color: var(--pen); }
-  .note { font: italic 400 40px/1 var(--serif); color: var(--pen); margin-top: 8px; }
-  .note code { font: 400 36px var(--mono); font-style: normal; }
+  /* A real run: `jsonvet app.json` on a file with \"port\" twice on lines 2 and 3, output verbatim, colored as --color always. */
+  .term { position: absolute; left: 30px; right: 30px; top: 300px; padding: 30px 28px; background: #1a1916; color: #ece9df; border-radius: 10px; font: 400 25px/1.6 var(--mono); white-space: pre; }
+  .term .p { color: #8c8778; }
+  .term .e { color: #ff6b5f; font-weight: 700; }
   .url { position: absolute; left: 24px; bottom: 40px; font: 400 36px/1 var(--mono); color: var(--faint); }
   /* Rules either side, a proof's galley margin, outside the safe column only. */
   body::before, body::after { content: ""; position: absolute; top: 0; bottom: 0; width: 2px; background: #dcd8cc; }
+  .term { z-index: 1; }
   body::before { left: 225px; } body::after { right: 225px; }
 </style>
 </head>
@@ -31,10 +32,8 @@
 <main>
   <h1>jsonvet</h1>
   <p class="job">A linter and formatter for JSON</p>
-  <pre>"server": {
-  <span class="ring">"port"</span>: 8080,
-  <span class="cut">"port"</span>: 8443,</pre>
-  <p class="note">duplicate key <code>$.server.port</code></p>
+  <div class="term"><span class="p">$</span> jsonvet app.json
+app.json:3:3: <span class="e">error[duplicate-key]</span> duplicate key $.port (first at 2:3)</div>
   <p class="url">simonvanlierde.com/jsonvet</p>
 </main>
 </body>
