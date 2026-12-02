@@ -15,9 +15,9 @@ use jsonvet::{Config, Fixed, Problem, Severity, Utf16Index};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use serde_json::{Value, json};
 
+use crate::EditorSchema;
 use crate::args::ConfigSource;
 use crate::settings::{Resolver, Settings};
-use crate::{EditorSchema, Incomplete};
 use crate::{editorconfig, format, frame, messages, rules, sarif, settings};
 
 /// The code action kind of the action that applies every safe fix, which editors can run on save.
@@ -412,8 +412,7 @@ fn recheck_all<'a>(
     documents.iter_mut().filter_map(|(uri, document)| {
         let path = path_of(uri)?;
         let (diagnostics, schemas, editor) = diagnostics(uri, &path, &document.text, client);
-        document.scans.editor =
-            editor.map_or_else(OnceCell::new, |editor| OnceCell::from(Some(editor)));
+        document.scans.editor = OnceCell::from(editor);
         document.schemas = schemas;
         let version = document.version.clone();
         Some(Message::Notification(publish(uri, version, diagnostics)))
@@ -477,8 +476,8 @@ fn update(
             };
             *revision = revision.checked_add(1)?;
             let mut scans = Scans::default();
-            if let Some(editor) = editor {
-                scans.editor = OnceCell::from(Some(editor));
+            if !superseded {
+                scans.editor = OnceCell::from(editor);
             }
             let document = Document {
                 text,
@@ -590,15 +589,9 @@ fn diagnostics(
     let lines = Lines::new(text, client.utf8);
     let schemas = RefCell::new(BTreeSet::new());
     let checked = resolver(path, &client.roots).and_then(|r| {
-        crate::check_file(
-            path,
-            text,
-            r,
-            &|path| {
-                schemas.borrow_mut().insert(settings::lexical(path));
-            },
-            Incomplete::Watch,
-        )
+        crate::check_file(path, text, r, &|path| {
+            schemas.borrow_mut().insert(settings::lexical(path));
+        })
     });
     let schemas = schemas.into_inner();
     let ((report, schema_errors), editor) = match checked {
@@ -1763,6 +1756,159 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_document_reuses_its_selection_and_loads_it_once() {
+        let dir = folder("schema-completion-lazy");
+        let schema = dir.join("s.json");
+        let config = dir.join("jsonvet.toml");
+        let file = uri(&dir.join("a.json"));
+        let text = r#"{"$schema":"s.json","mode": }"#;
+        let (mut client, _) = Client::start(&json!({}));
+        std::fs::write(&schema, "not yet a schema").expect("schema");
+        let diagnostics = client.open(&file, text);
+        assert_eq!(
+            diagnostics["diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .len(),
+            1
+        );
+        assert_eq!(diagnostics["diagnostics"][0]["code"], "syntax");
+
+        std::fs::write(
+            &config,
+            "schemas = [{ files = '*.json', schema = 'other.json' }]\n",
+        )
+        .expect("config changed but not reported yet");
+        std::fs::write(
+            dir.join("other.json"),
+            r#"{"properties":{"mode":{"enum":["other"]}}}"#,
+        )
+        .expect("configured schema");
+        std::fs::write(
+            &schema,
+            r#"{"properties":{"mode":{"enum":["first"],"title":"First"}}}"#,
+        )
+        .expect("schema becomes usable before the first request");
+        let ask =
+            |client: &mut Client, method: &str, at: usize| {
+                client.request(method, json!({
+                "textDocument": {"uri": file}, "position": Lines::new(text, false).position(at),
+            }))
+            };
+        assert_eq!(
+            ask(&mut client, "textDocument/completion", text.len() - 1)[0]["label"],
+            r#""first""#
+        );
+        std::fs::write(
+            &schema,
+            r#"{"properties":{"mode":{"enum":["second"],"title":"Second"}}}"#,
+        )
+        .expect("schema edit not reported yet");
+        let key = text.find("mode").expect("key");
+        assert_eq!(
+            ask(&mut client, "textDocument/hover", key)["contents"]["value"],
+            "First"
+        );
+
+        client.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({
+                "changes": [{"uri": uri(&config), "type": 1}],
+            }),
+        );
+        client.diagnostics();
+        assert_eq!(
+            ask(&mut client, "textDocument/completion", text.len() - 1)[0]["label"],
+            r#""other""#
+        );
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_deferred_schema_must_still_be_inside_the_workspace_when_it_loads() {
+        let dir = folder("schema-deferred-confinement");
+        let workspace = dir.join("workspace");
+        std::fs::create_dir(&workspace).expect("workspace");
+        let schema = workspace.join("s.json");
+        let outside = dir.join("other.json");
+        std::fs::write(&schema, "{}").expect("schema");
+        std::fs::write(&outside, r#"{"properties":{"mode":{"enum":["other"]}}}"#)
+            .expect("outside schema");
+        let (mut client, _) = Client::start_with(json!({
+            "rootUri": uri_of(&workspace),
+            "capabilities": {}
+        }));
+        let file = uri(&workspace.join("a.json"));
+        let text = r#"{"$schema":"s.json","mode": }"#;
+        client.open(&file, text);
+        std::fs::remove_file(&schema).expect("remove original schema");
+        std::os::unix::fs::symlink(&outside, &schema).expect("retarget schema path");
+        let result = client.request(
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": file}, "position": {"line": 0, "character": text.len() - 1},
+            }),
+        );
+        assert_eq!(result, Value::Null);
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_queries_agree_on_ref_siblings_by_draft() {
+        let dir = folder("schema-ref-siblings");
+        let (mut client, _) = Client::start(&json!({}));
+        for (draft, expected_title, expected_values) in [
+            (
+                "http://json-schema.org/draft-07/schema#",
+                "Referenced",
+                json!(["\"a\"", "\"b\""]),
+            ),
+            (
+                "https://json-schema.org/draft/2020-12/schema",
+                "Sibling\n\n---\n\nReferenced",
+                json!(["\"b\""]),
+            ),
+        ] {
+            let schema = json!({
+                "$schema": draft,
+                "definitions": {"options": {"title": "Referenced", "enum": ["a", "b"]}},
+                "properties": {"mode": {"$ref": "#/definitions/options", "title": "Sibling", "enum": ["b"]}}
+            });
+            std::fs::write(dir.join("s.json"), schema.to_string()).expect("schema");
+            let file = uri(&dir.join(if draft.ends_with('#') {
+                "old.json"
+            } else {
+                "new.json"
+            }));
+            let text = r#"{"$schema":"s.json","mode": }"#;
+            client.open(&file, text);
+            let ask = |client: &mut Client, method: &str, character: usize| {
+                client.request(method, json!({
+                    "textDocument": {"uri": file}, "position": {"line": 0, "character": character},
+                }))
+            };
+            let hover = ask(
+                &mut client,
+                "textDocument/hover",
+                text.find("mode").expect("key"),
+            );
+            assert_eq!(hover["contents"]["value"], expected_title, "{draft}");
+            let completions = ask(&mut client, "textDocument/completion", text.len() - 1);
+            let items = completions.as_array().expect("completions");
+            assert_eq!(
+                json!(items.iter().map(|item| &item["label"]).collect::<Vec<_>>()),
+                expected_values,
+                "{draft}"
+            );
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn schema_review_keeps_edits_local_and_matches_bare_enum_values() {
         let dir = folder("review-edits");
         std::fs::write(
@@ -1780,6 +1926,12 @@ mod tests {
             ("theme: da|}", Some("\"dark\""), "}"),
             ("theme: 'urn|:one'}", Some("\"urn:one\""), "}"),
             ("'fi|eld:kind': 1}", Some("\"field:kind\""), ": 1}"),
+            (
+                "'fi|eld:old': 1, note:}",
+                Some("\"field:kind\""),
+                ": 1, note:}",
+            ),
+            ("theme:'urn|:ol', note:}", Some("\"urn:one\""), ", note:}"),
             (
                 r#""th|":0,"note":"theme":1}"#,
                 Some("\"theme\""),
@@ -3418,15 +3570,9 @@ mod tests {
         let check = |text: &str| {
             let resolver =
                 super::resolver(&file, std::slice::from_ref(&workspace)).expect("settings");
-            let ((_, errors), _) = crate::check_file(
-                &file,
-                text,
-                resolver,
-                &|path| {
-                    observed.borrow_mut().push(path.to_owned());
-                },
-                super::Incomplete::Watch,
-            )
+            let ((_, errors), _) = crate::check_file(&file, text, resolver, &|path| {
+                observed.borrow_mut().push(path.to_owned());
+            })
             .expect("checked");
             assert!(!errors.is_empty(), "the outside schema is refused");
             assert!(

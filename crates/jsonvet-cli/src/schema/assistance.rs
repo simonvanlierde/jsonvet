@@ -9,9 +9,14 @@ use std::{
 use jsonschema_value::cmp::equal;
 use jsonvet::EditorStep;
 use referencing::{Draft, Registry, Resolver, ResourceRef};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use super::{Schema, limits::DEFAULT_BASE};
+use super::{
+    Schema,
+    limits::{DEFAULT_BASE, offline_registry, schema_resource},
+};
+
+const BRANCHES: [(&str, bool); 3] = [("allOf", true), ("anyOf", false), ("oneOf", false)];
 
 #[derive(Clone)]
 struct Node<'a> {
@@ -34,10 +39,12 @@ impl<'a> Node<'a> {
         })
     }
 
-    fn reference(&self) -> Option<(&str, bool)> {
-        let reference = self.value.get("$ref")?.as_str()?;
+    fn reference(&self) -> (Option<Self>, bool) {
+        let Some(reference) = self.value.get("$ref").and_then(Value::as_str) else {
+            return (None, false);
+        };
         let replaces = matches!(self.draft, Draft::Draft4 | Draft::Draft6 | Draft::Draft7);
-        Some((reference, replaces))
+        (self.resolve(reference), replaces)
     }
 
     fn resolve(&self, reference: &str) -> Option<Self> {
@@ -46,6 +53,13 @@ impl<'a> Node<'a> {
             value,
             resolver,
             draft,
+        })
+    }
+
+    fn branches(&self) -> impl DoubleEndedIterator<Item = (bool, &'a [Value])> + use<'a> {
+        let value = self.value;
+        BRANCHES.into_iter().filter_map(move |(keyword, required)| {
+            Some((required, value.get(keyword)?.as_array()?.as_slice()))
         })
     }
 
@@ -89,6 +103,23 @@ pub(crate) struct Assistance {
     registry: OnceLock<Option<Registry<'static>>>,
 }
 
+pub(crate) struct PropertyNames<'a>(Vec<&'a Map<String, Value>>);
+
+impl<'a> PropertyNames<'a> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &'a str> {
+        self.0.iter().flat_map(|map| map.keys().map(String::as_str))
+    }
+
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.0.iter().any(|map| map.contains_key(name))
+    }
+}
+
+pub(crate) struct Annotation<'a> {
+    pub(crate) title: Option<&'a str>,
+    pub(crate) description: Option<&'a str>,
+}
+
 impl Schema {
     pub(crate) fn assistance(&self) -> Assistance {
         Assistance {
@@ -101,13 +132,11 @@ impl Schema {
 impl Assistance {
     fn root(&self) -> Option<Node<'_>> {
         let value = self.schema.as_ref();
-        let draft = Draft::default().detect(value);
-        let resource = ResourceRef::new(value, draft);
+        let resource = schema_resource(value);
+        let draft = resource.draft();
         let base = resource.id().unwrap_or(DEFAULT_BASE);
         let registry = self.registry.get_or_init(|| {
-            Registry::new()
-                .draft(draft)
-                .add(base, Arc::clone(&self.schema))
+            offline_registry(resource, Arc::clone(&self.schema))
                 .ok()?
                 .prepare()
                 .ok()
@@ -127,7 +156,7 @@ impl Assistance {
 
     /// Walk properties and array slots, looking through combinators and ordinary offline refs.
     /// This finds candidates, not an instance-dependent validation result.
-    pub(crate) fn at_path<'a>(&'a self, path: &[EditorStep<'_>]) -> Vec<&'a Value> {
+    fn at_path<'a>(&'a self, path: &[EditorStep<'_>]) -> Vec<&'a Value> {
         let Some(root) = self.root() else {
             return Vec::new();
         };
@@ -143,6 +172,28 @@ impl Assistance {
         }
         expand(nodes).into_iter().map(|node| node.value).collect()
     }
+
+    pub(crate) fn properties(&self, path: &[EditorStep<'_>]) -> PropertyNames<'_> {
+        PropertyNames(
+            self.at_path(path)
+                .into_iter()
+                .filter_map(|schema| schema.get("properties")?.as_object())
+                .collect(),
+        )
+    }
+
+    pub(crate) fn annotations(
+        &self,
+        path: &[EditorStep<'_>],
+    ) -> impl Iterator<Item = Annotation<'_>> {
+        self.at_path(path).into_iter().filter_map(|schema| {
+            let field = |key| schema.get(key)?.as_str().filter(|s| !s.trim().is_empty());
+            let title = field("title");
+            let description = field("description").filter(|d| Some(*d) != title);
+            (title.is_some() || description.is_some()).then_some(Annotation { title, description })
+        })
+    }
+
     /// Combine explicit enum constraints without guessing which alternative matches the document.
     pub(crate) fn enum_values<'a>(&'a self, path: &[EditorStep<'_>]) -> Vec<&'a Value> {
         self.root()
@@ -162,21 +213,18 @@ fn expand(nodes: Vec<Node<'_>>) -> Vec<Node<'_>> {
         if !seen.insert((std::ptr::from_ref(node.value), node.resolver.base_uri())) {
             continue;
         }
-        if let Some((reference, replaces)) = node.reference() {
-            pending.extend(node.resolve(reference));
-            if replaces {
-                continue;
-            }
+        let (referenced, replaces) = node.reference();
+        pending.extend(referenced);
+        if replaces {
+            continue;
         }
-        for keyword in ["oneOf", "anyOf", "allOf"] {
-            if let Some(branches) = node.value.get(keyword).and_then(Value::as_array) {
-                pending.extend(
-                    branches
-                        .iter()
-                        .rev()
-                        .filter_map(|branch| node.child(branch)),
-                );
-            }
+        for (_, branches) in node.branches().rev() {
+            pending.extend(
+                branches
+                    .iter()
+                    .rev()
+                    .filter_map(|branch| node.child(branch)),
+            );
         }
         expanded.push(node);
     }
@@ -287,13 +335,12 @@ impl<'a> EnumWalk<'a> {
             });
         }
         let mut required = Vec::new();
-        if let Some((reference, replaces)) = node.reference() {
-            if let Some(referenced) = node.resolve(reference) {
-                required.push(self.at(&referenced, path, depth)?);
-            }
-            if replaces {
-                return Enums::intersect(required, &mut self.work);
-            }
+        let (referenced, replaces) = node.reference();
+        if let Some(referenced) = referenced {
+            required.push(self.at(&referenced, path, depth)?);
+        }
+        if replaces {
+            return Enums::intersect(required, &mut self.work);
         }
         if let Some((step, rest)) = path.split_first() {
             if let Some(child) = node.at(step) {
@@ -305,18 +352,16 @@ impl<'a> EnumWalk<'a> {
                 values: Arc::new(values.iter().collect()),
             });
         }
-        for keyword in ["allOf", "anyOf", "oneOf"] {
-            if let Some(branches) = node.value.get(keyword).and_then(Value::as_array) {
-                let options = branches
-                    .iter()
-                    .filter_map(|branch| node.child(branch))
-                    .map(|child| self.at(&child, path, depth))
-                    .collect::<Option<Vec<_>>>()?;
-                if keyword == "allOf" {
-                    required.extend(options);
-                } else {
-                    required.push(Enums::union(options, &mut self.work)?);
-                }
+        for (conjunctive, branches) in node.branches() {
+            let options = branches
+                .iter()
+                .filter_map(|branch| node.child(branch))
+                .map(|child| self.at(&child, path, depth))
+                .collect::<Option<Vec<_>>>()?;
+            if conjunctive {
+                required.extend(options);
+            } else {
+                required.push(Enums::union(options, &mut self.work)?);
             }
         }
         Enums::intersect(required, &mut self.work)

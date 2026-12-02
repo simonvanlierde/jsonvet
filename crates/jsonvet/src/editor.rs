@@ -100,7 +100,11 @@ pub fn editor_cursor<'a>(
         if token.kind == Kind::Atom && at >= start && (at < end || at == end && !hover) {
             // An unclosed quote can lex the rest of the line as its content, including a
             // closing brace or another value. Do not remove anything after the caret.
-            if !hover && !token.unterminated && ambiguous_quote(text, config, start..end, at) {
+            let object = stack.last().is_some_and(|frame| frame.object);
+            if !hover
+                && !token.unterminated
+                && ambiguous_quote(text, config, start..end, at, object)
+            {
                 return None;
             }
             let end = if token.unterminated {
@@ -168,14 +172,53 @@ pub fn editor_cursor<'a>(
 }
 
 /// A malformed document can make a later token's opening quote look like the end of this atom.
-fn ambiguous_quote(text: &str, config: &Config, span: Range<usize>, at: usize) -> bool {
-    at < span.end - 1
-        && text[span.start..].starts_with(['"', '\''])
-        && text[at..span.end - 1].contains([':', ',', '}', ']'])
-        && crate::check(text, config)
-            .problems()
-            .iter()
-            .any(|problem| problem.rule() == crate::Rule::Syntax)
+fn ambiguous_quote(
+    text: &str,
+    config: &Config,
+    span: Range<usize>,
+    at: usize,
+    object: bool,
+) -> bool {
+    if at >= span.end - 1
+        || !text[span.start..].starts_with(['"', '\''])
+        || !text[at..span.end - 1].contains([':', ',', '}', ']'])
+    {
+        return false;
+    }
+    let report = crate::check(text, config);
+    let Some(error) = report
+        .problems()
+        .iter()
+        .find(|p| p.rule() == crate::Rule::Syntax)
+    else {
+        return false;
+    };
+    // A delimiter, and in an object the next key's colon, prove the error is in later text.
+    let dialect = config.dialect();
+    let mut lexer = Lexer {
+        text,
+        at: span.end,
+        dialect,
+    };
+    let mut depth = 0;
+    while let Some(token) = next_code(&mut lexer).filter(|t| (t.start as usize) < error.offset()) {
+        match token.kind {
+            Kind::Open => depth += 1,
+            Kind::Close if depth == 0 => return false,
+            Kind::Close => depth -= 1,
+            Kind::Comma if depth == 0 => {
+                if !object {
+                    return false;
+                }
+                return !matches!((next_code(&mut lexer), next_code(&mut lexer)),
+                    (Some(key), Some(colon))
+                        if key.kind == Kind::Atom && colon.kind == Kind::Colon
+                            && (colon.start as usize) < error.offset());
+            }
+            _ => {}
+        }
+    }
+    true
 }
 
 fn advance<'a>(

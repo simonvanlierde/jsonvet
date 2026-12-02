@@ -1,6 +1,6 @@
 //! The jsonvet command line.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufWriter, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -33,7 +33,9 @@ mod write;
 use args::{Command, STDIN};
 use output::{Format, Look, Printer};
 use schema::Schema;
-use schema::select::{Incomplete, Job, Schemas, check_own_schema, jobs, with_schema};
+use schema::select::{
+    Job, OwnSchemaFile, Schemas, SelectedSchema, check_own_schema, jobs, with_schema,
+};
 use settings::{Resolver, Settings};
 use write::write_atomically;
 
@@ -429,7 +431,7 @@ fn run_checked(
                             settings,
                             &schemas,
                             &root,
-                            &|path, _| load(path, true).map(Some),
+                            &|path| load(path, true),
                             parts,
                         )
                         .0
@@ -1090,7 +1092,43 @@ fn check<'t>(
 /// The schema and dialect the editor uses for the current text.
 struct EditorSchema {
     config: Config,
-    schema: schema::assistance::Assistance,
+    source: EditorSource,
+}
+
+enum EditorSource {
+    Ready(schema::assistance::Assistance),
+    Deferred {
+        file: OwnSchemaFile,
+        settings: Arc<Settings>,
+        schema: OnceCell<Option<schema::assistance::Assistance>>,
+    },
+}
+
+impl EditorSchema {
+    fn assistance(&self) -> Option<&schema::assistance::Assistance> {
+        match &self.source {
+            EditorSource::Ready(schema) => Some(schema),
+            EditorSource::Deferred {
+                file,
+                settings,
+                schema,
+            } => schema
+                .get_or_init(|| {
+                    // The watched path may have changed since we selected it.
+                    if !file.exists().ok()? {
+                        return None;
+                    }
+                    let path = file.path();
+                    Schemas::default()
+                        .get(&path, true, |admit| {
+                            Schema::load(&path, settings, true, admit)
+                        })
+                        .ok()
+                        .map(|schema| schema.assistance())
+                })
+                .as_ref(),
+        }
+    }
 }
 
 /// Check `text` as a run checks the file at `path`, and keep the schema for editor requests.
@@ -1101,11 +1139,10 @@ fn check_file<'t>(
     text: &'t str,
     resolver: Resolver,
     on_schema: &impl Fn(&Path),
-    incomplete: Incomplete,
 ) -> Result<(Checked<'t>, Option<EditorSchema>), String> {
     let resolver = Mutex::new(resolver);
     let settings_for = |path: &Path| lock(&resolver).for_file(path);
-    let schemas = Schemas::for_editor(incomplete);
+    let schemas = Schemas::for_editor();
     let load = |path: &Path, quiet| {
         on_schema(path);
         schemas.get(path, quiet, |admit| {
@@ -1128,7 +1165,7 @@ fn check_file<'t>(
     let (checked, selected) = match schema {
         Some(schema) => (
             check(&name, text, settings, Some(schema), 1, None),
-            Some(Arc::clone(schema)),
+            Some(SelectedSchema::Ready(Arc::clone(schema))),
         ),
         None if with_schema(job, path.as_os_str(), text) => check_own_schema(
             &name,
@@ -1136,23 +1173,30 @@ fn check_file<'t>(
             settings,
             &schemas,
             &root,
-            &|path, read| {
-                if read {
-                    load(path, true).map(Some)
-                } else {
-                    on_schema(path);
-                    Ok(None)
-                }
-            },
+            &|path| load(path, true),
             1,
         ),
         None => (check(&name, text, settings, None, 1, None), None),
     };
     schemas.observe_missing(on_schema);
     schemas.over()?;
-    let editor = selected.map(|schema| EditorSchema {
-        config: settings.config_for(&name, text),
-        schema: schema.assistance(),
+    let editor = selected.and_then(|selected| {
+        let source = match selected {
+            SelectedSchema::Ready(schema) => EditorSource::Ready(schema.assistance()),
+            SelectedSchema::Deferred(file) => {
+                let path = file.path();
+                on_schema(&path);
+                EditorSource::Deferred {
+                    file,
+                    settings: settings_for(&path).ok()?,
+                    schema: OnceCell::new(),
+                }
+            }
+        };
+        Some(EditorSchema {
+            config: settings.config_for(&name, text),
+            source,
+        })
     });
     Ok((checked, editor))
 }

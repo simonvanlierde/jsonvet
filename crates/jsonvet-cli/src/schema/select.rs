@@ -73,14 +73,6 @@ pub(crate) fn jobs(
 /// A schema, or why it cannot be used.
 pub(crate) type Loaded = Result<Arc<Schema>, String>;
 
-#[derive(Default, PartialEq, Eq)]
-pub(crate) enum Incomplete {
-    #[default]
-    Ignore,
-    Watch,
-    Read,
-}
-
 /// The schemas `--schema`, config files and `$schema` keys name, each read once, by canonical
 /// path and whether its errors are quiet.
 #[derive(Default)]
@@ -99,11 +91,34 @@ pub(crate) struct Schemas {
     /// `--require-schema-files`: a missing `$schema` file is an error, not a note.
     require_files: bool,
     /// Editor requests need the schema even when the document is not ready to validate.
-    incomplete: Incomplete,
+    editor: bool,
 }
 
 /// The schema a file's own `$schema` names: none if it is not there, or why it cannot be used.
-type Own = Result<Option<Arc<Schema>>, String>;
+type Own = Result<Option<SelectedSchema>, String>;
+
+#[derive(Clone)]
+pub(crate) enum SelectedSchema {
+    Ready(Arc<Schema>),
+    Deferred(OwnSchemaFile),
+}
+
+#[derive(Clone)]
+pub(crate) struct OwnSchemaFile {
+    folder: PathBuf,
+    name: String,
+    root: PathBuf,
+}
+
+impl OwnSchemaFile {
+    pub(crate) fn path(&self) -> PathBuf {
+        self.folder.join(&self.name)
+    }
+
+    pub(crate) fn exists(&self) -> Result<bool, String> {
+        settings::confined(&self.name, &self.folder, &self.root)
+    }
+}
 
 #[derive(Eq, Hash, PartialEq)]
 enum SchemaKey {
@@ -120,9 +135,9 @@ impl Schemas {
         }
     }
 
-    pub(crate) fn for_editor(incomplete: Incomplete) -> Self {
+    pub(crate) fn for_editor() -> Self {
         Self {
-            incomplete,
+            editor: true,
             ..Self::default()
         }
     }
@@ -403,9 +418,9 @@ pub(crate) fn check_own_schema<'t>(
     settings: &Settings,
     schemas: &Schemas,
     root: &impl Fn(&Path) -> PathBuf,
-    load: &impl Fn(&Path, bool) -> Own,
+    load: &impl Fn(&Path) -> Loaded,
     parts: usize,
-) -> (Checked<'t>, Option<Arc<Schema>>) {
+) -> (Checked<'t>, Option<SelectedSchema>) {
     let config = settings.config_for(name, text);
     // With the file's own depth limit, so a file with no usable `$schema` gets the report a
     // plain check gives, without a second parse.
@@ -414,7 +429,7 @@ pub(crate) fn check_own_schema<'t>(
     let syntax_error = report.problems().iter().any(|p| p.rule() == Rule::Syntax);
     let found = if !syntax_error {
         own.found
-    } else if schemas.incomplete != Incomplete::Ignore && (own.found.is_some() || !own.done) {
+    } else if schemas.editor && (own.found.is_some() || !own.done) {
         own.found.or_else(|| {
             let (offset, path) = jsonvet::editor_schema(text, config.dialect())?;
             local_path(offset, &path)
@@ -429,7 +444,8 @@ pub(crate) fn check_own_schema<'t>(
     let own = schemas.own(folder, &path, || {
         // A schema that is not there is skipped like a URL: tools name one under
         // `node_modules` that a CI run may not have installed.
-        if !settings::confined(&path, folder, &root(Path::new(name)))? {
+        let boundary = root(Path::new(name));
+        if !settings::confined(&path, folder, &boundary)? {
             schemas
                 .missing
                 .lock()
@@ -437,10 +453,15 @@ pub(crate) fn check_own_schema<'t>(
                 .insert(settings::lexical(&folder.join(&path)));
             return Ok(None);
         }
-        load(
-            &folder.join(&path),
-            !syntax_error || schemas.incomplete == Incomplete::Read,
-        )
+        if syntax_error {
+            Ok(Some(SelectedSchema::Deferred(OwnSchemaFile {
+                folder: folder.to_owned(),
+                name: path.clone(),
+                root: boundary,
+            })))
+        } else {
+            load(&folder.join(&path)).map(|schema| Some(SelectedSchema::Ready(schema)))
+        }
     });
     if syntax_error {
         return ((report, Vec::new()), own.ok().flatten());
@@ -459,11 +480,11 @@ pub(crate) fn check_own_schema<'t>(
                 path: None,
             }],
         ),
-        Ok(None) => (report, Vec::new()),
+        Ok(None | Some(SelectedSchema::Deferred(_))) => (report, Vec::new()),
         // As with `--schema`.
-        Ok(Some(schema)) => {
+        Ok(Some(SelectedSchema::Ready(schema))) => {
             let checked = check(name, text, settings, Some(&schema), parts, None);
-            return (checked, Some(schema));
+            return (checked, Some(SelectedSchema::Ready(schema)));
         }
         Err(error) => (
             report,
@@ -494,29 +515,21 @@ mod tests {
         std::fs::write(&schema, "{}").expect("schema");
         let name = dir.join("a.json");
         let settings = Settings::default();
-        for (mode, expected_read) in [
-            (super::Incomplete::Watch, false),
-            (super::Incomplete::Read, true),
-        ] {
-            let schemas = Schemas::for_editor(mode);
-            let observed = std::cell::Cell::new(None);
-            let ((report, findings), _) = super::check_own_schema(
-                &name.to_string_lossy(),
-                r#"{"p": , "$schema":"s.json"}"#,
-                &settings,
-                &schemas,
-                &|_| dir.clone(),
-                &|path, read| {
-                    assert_eq!(path, schema);
-                    observed.set(Some(read));
-                    Ok(None)
-                },
-                1,
-            );
-            assert_eq!(observed.get(), Some(expected_read));
-            assert_eq!(report.problems()[0].rule(), jsonvet::Rule::Syntax);
-            assert_eq!(findings.len(), 0);
-        }
+        let ((report, findings), selected) = super::check_own_schema(
+            &name.to_string_lossy(),
+            r#"{"p": , "$schema":"s.json"}"#,
+            &settings,
+            &Schemas::for_editor(),
+            &|_| dir.clone(),
+            &|_| panic!("diagnostics must not load this schema"),
+            1,
+        );
+        let Some(super::SelectedSchema::Deferred(file)) = selected else {
+            panic!("diagnostics must retain the schema source");
+        };
+        assert_eq!(file.path(), schema);
+        assert_eq!(report.problems()[0].rule(), jsonvet::Rule::Syntax);
+        assert_eq!(findings.len(), 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -670,7 +683,7 @@ mod tests {
             &settings,
             &schemas,
             &root,
-            &|path, _| load(path, true).map(Some),
+            &|path| load(path, true),
             1,
         );
         assert_eq!(report.problems().len(), 1);
