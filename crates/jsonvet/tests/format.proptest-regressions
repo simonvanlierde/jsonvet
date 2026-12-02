@@ -5,3 +5,5 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 2c4fe8a44aeb7c8f50d0e2c61ec76c1269c22b4667beacca98b581c673c432c9 # shrinks to (dialect, t, seed, trailing, width, indent, normalize, pad) = (Jsonc, Object([("\"k0\"", Array([Atom("-0.5e3"), Atom("\"\\u00e9\"")]))]), 11437956583660804671, false, 80, 1, false, false)
+cc b0686739301effcedcdebcb5f4aef40bad0921d078be2d42ffdad900ebc19d38 # shrinks to (dialect, t, seed, trailing, width, indent, normalize, pad, (fill, sort)) = (Json, Array([Object([("\"k0\"", Atom("1")), ("\"k0\"", Atom("-0.5e3"))])]), 0, false, 1, 0, false, false, (false, true))
+cc 8e4c32c2a5d7273070b9d90437d2422f348bac6910c86051296365f9f9f6feb2 # shrinks to (t, seed, width, sort_keys) = (Object([("\"k2\"", Atom("1")), ("\"k2\"", Atom("-0.5e3"))]), 0, 1, true)
