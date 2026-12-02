@@ -269,9 +269,9 @@ mod tests {
     #[test]
     fn every_part_the_parser_names_has_an_id() {
         let source = include_str!("parse.rs");
-        let code = source
-            .split_once("\n#[cfg(test)]\nmod tests {")
-            .map_or(source, |(code, _)| code);
+        let (code, _) = source
+            .split_once("#[cfg(test)]\nmod tests")
+            .expect("parser test module");
         let callers = ["unexpected", "nan_or_infinity", "literal::<", "structural"];
         let mut checked = 0;
         for line in code

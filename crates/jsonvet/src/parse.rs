@@ -206,7 +206,7 @@ fn walk_scan<'a, 's, const SCAN: bool>(
     };
     let mut checked = usize::MAX;
     #[cfg(test)]
-    let failed = parser.failed;
+    let failed_before_recovery = parser.failed;
     if let Err(fail) = outcome {
         checked = fail.offset;
         parser.problems.push(parser.syntax_problem(fail));
@@ -235,23 +235,23 @@ fn walk_scan<'a, 's, const SCAN: bool>(
         }
     }
     Walked {
+        #[cfg(test)]
+        failed_before_and_after_recovery: [failed_before_recovery, parser.failed],
         problems: parser.problems,
         first: parser.endings.first,
         hidden: applied.hidden,
-        #[cfg(test)]
-        failed,
     }
 }
 
 /// What a walk found.
 struct Walked {
+    #[cfg(test)]
+    failed_before_and_after_recovery: [Option<(State, usize)>; 2],
     problems: Vec<Problem>,
     /// The file's first line ending, as the mixed-line-endings rule sees it.
     first: Option<Eol>,
     /// Each problem a suppression hid, with the start of its comment.
     hidden: Vec<(usize, Problem)>,
-    #[cfg(test)]
-    failed: Option<(State, usize)>,
 }
 
 /// Check `text` as [`check`] does, and give the line ending `jsonvet fmt` writes: the file's
@@ -1953,9 +1953,9 @@ mod tests {
     use std::hash::RandomState;
 
     use super::{
-        Key, Keys, LINEAR_KEYS, State, digit_run, plain_bytes, plain_run, short_hash, spread,
-        string_stops, walk_scan,
+        Key, Keys, LINEAR_KEYS, digit_run, plain_bytes, plain_run, short_hash, spread, string_stops,
     };
+    use super::{State, walk_scan};
     use crate::problem::{Detail, SyntaxError, SyntaxKind};
     use crate::{Config, Dialect, Problem, Severity};
 
@@ -2042,11 +2042,15 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_document_keeps_where_its_loop_was() {
+    fn recovery_consumes_the_saved_state_of_a_failed_document() {
         for (text, dialect, failed) in MANY_ERRORS {
             let config = Config::new(dialect);
             let walked = walk_scan::<false>(text, 0..text.len(), &config, None, None);
-            assert_eq!(walked.failed, failed, "{text:?}");
+            assert_eq!(
+                walked.failed_before_and_after_recovery,
+                [failed, None],
+                "{text:?}"
+            );
         }
     }
 
