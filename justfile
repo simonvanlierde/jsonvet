@@ -25,13 +25,16 @@ setup:
 # takes one id (3.4.0 and 3.5.0 failed with a list). matrix-check: the conformance page is
 # rendered from conformance/results/, and the parser runs stay local. `run.py --check`: a parser
 # or image bump must come with a matrix re-run, so the results say what ran.
+# zizmor runs twice at most: its online audits (CI sets GH_TOKEN) fail on a GitHub 5xx now and
+# then, and a real finding fails both runs.
 [doc("ci.yml `lint`, which runs this recipe.")]
 lint:
     cargo deny check --hide-inclusion-graph advisories bans licenses sources
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
-    prek run ruff-check ruff-format zizmor citesync --all-files --show-diff-on-failure
+    prek run ruff-check ruff-format citesync --all-files --show-diff-on-failure
+    prek run zizmor --all-files || prek run zizmor --all-files
     uv run scripts/check-versions.py
     uvx cffconvert@2.0.0 --validate -i CITATION.cff
     uvx cffconvert@2.0.0 -f zenodo -i CITATION.cff | jq -e '.license.id | type == "string"'
