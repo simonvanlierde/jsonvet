@@ -32,6 +32,7 @@ fn options(settings: &FormatSettings, user: bool, style: editorconfig::Style) ->
         normalize_json5: settings.normalize_json5.unwrap_or(defaults.normalize_json5),
         bracket_spacing: settings.bracket_spacing.unwrap_or(defaults.bracket_spacing),
         fill_numbers: settings.fill_numbers.unwrap_or(defaults.fill_numbers),
+        sort_keys: settings.sort_keys.unwrap_or(defaults.sort_keys),
     }
 }
 
@@ -235,6 +236,7 @@ mod tests {
             normalize_json5: Some(true),
             bracket_spacing: None,
             fill_numbers: Some(true),
+            sort_keys: Some(true),
         };
         let got = options(&settings, false, style);
         assert_eq!((got.indent, got.width), (Indent::Tab, 60));
@@ -246,11 +248,11 @@ mod tests {
             got.bracket_spacing,
             FormatOptions::default().bracket_spacing
         );
-        assert!(got.normalize_json5 && got.fill_numbers);
+        assert!(got.normalize_json5 && got.fill_numbers && got.sort_keys);
         let got = options(&FormatSettings::default(), false, Style::default());
         assert_eq!(
-            (got.indent, got.width, got.normalize_json5),
-            (Indent::Spaces(2), 80, false)
+            (got.indent, got.width, got.normalize_json5, got.sort_keys),
+            (Indent::Spaces(2), 80, false, false)
         );
     }
 }

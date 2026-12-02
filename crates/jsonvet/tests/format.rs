@@ -8,7 +8,7 @@
 
 use std::fmt::Write as _;
 
-use jsonvet::{Config, Dialect, FormatOptions, Indent, Rule, check, format, parse};
+use jsonvet::{Config, Dialect, EventKind, FormatOptions, Indent, Rule, check, format, parse};
 use proptest::prelude::*;
 
 #[test]
@@ -538,6 +538,7 @@ fn options(width: usize, indent: usize, normalize: bool, pad: bool, fill: bool) 
         normalize_json5: normalize,
         bracket_spacing: pad,
         fill_numbers: fill,
+        sort_keys: false,
     }
 }
 
@@ -556,10 +557,18 @@ fn check_promises(text: &str, dialect: Dialect, options: &FormatOptions) -> Resu
     if !once.ends_with('\n') || once.ends_with("\n\n") {
         return Err(format!("not exactly one final newline: {once:?}"));
     }
-    if problems(text, &config) != problems(&once, &config) {
+    // Sorting moves values and the problems found at them.
+    if options.sort_keys {
+        let mut before = events(text, &config);
+        let mut after = events(&once, &config);
+        before.sort_unstable();
+        after.sort_unstable();
+        if before != after {
+            return Err(format!("values changed\nin: {text:?}\nout: {once:?}"));
+        }
+    } else if problems(text, &config) != problems(&once, &config) {
         return Err(format!("problems changed\nin: {text:?}\nout: {once:?}"));
-    }
-    if events(text, &config) != events(&once, &config) {
+    } else if events(text, &config) != events(&once, &config) {
         return Err(format!("values changed\nin: {text:?}\nout: {once:?}"));
     }
     for n in 0..text.matches('#').count() / 2 {
@@ -578,14 +587,14 @@ proptest! {
 
     #[test]
     fn formatting_twice_changes_nothing_and_loses_nothing(
-        (dialect, t, seed, trailing, width, indent, normalize, pad, fill) in prop::sample::select(vec![
+        (dialect, t, seed, trailing, width, indent, normalize, pad, (fill, sort)) in prop::sample::select(vec![
             Dialect::Json, Dialect::IJson, Dialect::Jsonc, Dialect::Jwcc, Dialect::Json5,
         ])
-        .prop_flat_map(|d| (Just(d), tree(d), any::<u64>(), any::<bool>(), prop::sample::select(vec![1, 12, 30, 80]), 0usize..5, any::<bool>(), any::<bool>(), any::<bool>()))
+        .prop_flat_map(|d| (Just(d), tree(d), any::<u64>(), any::<bool>(), prop::sample::select(vec![1, 12, 30, 80]), 0usize..5, any::<bool>(), any::<bool>(), (any::<bool>(), any::<bool>())))
     ) {
         let trailing = trailing && matches!(dialect, Dialect::Jwcc | Dialect::Json5);
         let text = render(&t, dialect, seed, trailing, false);
-        if let Err(message) = check_promises(&text, dialect, &options(width, indent, normalize, pad, fill)) {
+        if let Err(message) = check_promises(&text, dialect, &FormatOptions { sort_keys: sort, ..options(width, indent, normalize, pad, fill) }) {
             prop_assert!(false, "{}", message);
         }
     }
@@ -614,13 +623,32 @@ proptest! {
 
     #[test]
     fn strict_json_keeps_its_value(
-        (t, seed, width) in (tree(Dialect::Json), any::<u64>(), prop::sample::select(vec![1, 20, 80]))
+        (t, seed, width, sort_keys) in (tree(Dialect::Json), any::<u64>(), prop::sample::select(vec![1, 20, 80]), any::<bool>())
     ) {
         let text = render(&t, Dialect::Json, seed, false, false);
-        let out = format(&text, &Config::new(Dialect::Json), &self::width(width)).unwrap();
+        let options = FormatOptions { sort_keys, ..self::width(width) };
+        let out = format(&text, &Config::new(Dialect::Json), &options).unwrap();
         let before: serde_json::Value = serde_json::from_str(&text).unwrap();
         let after: serde_json::Value = serde_json::from_str(&out).unwrap();
         prop_assert_eq!(before, after);
+        // serde_json's maps ignore order, so check it: WTF-8 bytes order as code points do.
+        if sort_keys {
+            let mut last: Vec<Option<Vec<u8>>> = Vec::new();
+            for event in parse(&out, &Config::new(Dialect::Json)).1.unwrap() {
+                match event.kind {
+                    EventKind::ObjectStart | EventKind::ArrayStart => last.push(None),
+                    EventKind::End => {
+                        last.pop();
+                    }
+                    EventKind::Key(key) => {
+                        let previous = last.last_mut().unwrap();
+                        prop_assert!(previous.as_deref() <= Some(&key[..]), "keys out of order: {}", out);
+                        *previous = Some(key.into_owned());
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     #[test]
@@ -1097,4 +1125,154 @@ fn shifting_a_comment_counts_toward_the_output_size_limit() {
         err.starts_with("not formatted: the output would be 7"),
         "{err}"
     );
+}
+
+fn sorted() -> FormatOptions {
+    FormatOptions {
+        sort_keys: true,
+        ..FormatOptions::default()
+    }
+}
+
+/// Formats with `sort-keys` on, and checks that a second run changes nothing.
+fn sort(dialect: Dialect, text: &str) -> String {
+    let config = Config::new(dialect);
+    let once = format(text, &config, &sorted()).expect("formatted");
+    assert_eq!(
+        format(&once, &config, &sorted()).expect("formatted twice"),
+        once,
+        "{dialect}: {text:?}"
+    );
+    once
+}
+
+#[test]
+fn sorted_keys_take_their_comments_and_leave_the_others_in_place() {
+    let cases = [
+        // A comment above a key.
+        (
+            "{\n\"b\": 1,\n// about a\n\"a\": 2\n}",
+            "{\n  // about a\n  \"a\": 2,\n  \"b\": 1\n}\n",
+        ),
+        // A comment at the end of a key's line, the last one with no comma after its value.
+        (
+            "{\n\"c\": 1, // about c\n\"b\": 2 /* about b */,\n\"a\": 3 // about a\n}",
+            "{\n  \"a\": 3, // about a\n  \"b\": 2 /* about b */,\n  \"c\": 1 // about c\n}\n",
+        ),
+        // The comments before the first key stay first. A blank line moves with what follows it.
+        (
+            "{\n// header\n\n\"b\": 1,\n\n// about a\n\"a\": 2\n}",
+            "{\n  // header\n\n  // about a\n  \"a\": 2,\n\n  \"b\": 1\n}\n",
+        ),
+        // A block comment on the first key's line moves with that key, under the header.
+        (
+            "{\n// header\n/* about b */ \"b\": 1,\n\"a\": 2\n}",
+            "{\n  // header\n  \"a\": 2,\n  /* about b */ \"b\": 1\n}\n",
+        ),
+        // Comments around the colon, and before a moving key's comma, stay with that key.
+        (
+            "{\"b\" /* x */ : /* y */ 1, \"a\": 2}",
+            "{\n  \"a\": 2,\n  \"b\" /* x */: /* y */ 1\n}\n",
+        ),
+        (
+            "{\n\"b\": 1 /* x */,\n\"a\": 2\n}",
+            "{\n  \"a\": 2,\n  \"b\": 1 /* x */\n}\n",
+        ),
+        // A block comment over several lines that ends on the first key's line moves with it.
+        (
+            "{\n// h\n/* m\n n */ \"b\": 1,\n\"a\": 2\n}",
+            "{\n  // h\n  \"a\": 2,\n  /* m\n   n */ \"b\": 1\n}\n",
+        ),
+        // The comments after the last key stay last.
+        (
+            "{\n\"b\": 1,\n\"a\": 2\n// end\n}",
+            "{\n  \"a\": 2,\n  \"b\": 1\n  // end\n}\n",
+        ),
+        // A comment in an empty object stays in it.
+        (
+            "{\"b\": {\n// nothing\n}, \"a\": 1}",
+            "{\n  \"a\": 1,\n  \"b\": {\n    // nothing\n  }\n}\n",
+        ),
+        // Objects at every depth, inside arrays too, with their comments.
+        (
+            "{\"b\": {\"d\": 1,\n// about c\n\"c\": [{\"f\": 1, \"e\": 2}] // after c\n}, \"a\": 1}",
+            "{\n  \"a\": 1,\n  \"b\": {\n    // about c\n    \"c\": [{ \"e\": 2, \"f\": 1 }], // after c\n    \"d\": 1\n  }\n}\n",
+        ),
+    ];
+    for dialect in [Dialect::Jsonc, Dialect::Json5] {
+        for (text, expected) in cases {
+            assert_eq!(sort(dialect, text), expected, "{dialect}: {text:?}");
+        }
+    }
+}
+
+#[test]
+fn keys_sort_by_code_point_after_their_escapes_are_read() {
+    // U+FFFF sorts before U+1F600, which UTF-16 order would put first; `\u0062` is `b`.
+    assert_eq!(
+        sort(
+            Dialect::Json,
+            "{\"😀\": 1, \"\\uffff\": 2, \"é\": 3, \"\\u0062\": 4, \"a\": 5, \"B\": 6}"
+        ),
+        "{ \"B\": 6, \"a\": 5, \"\\u0062\": 4, \"é\": 3, \"\\uffff\": 2, \"😀\": 1 }\n"
+    );
+    // A surrogate pair is one code point, after a lone surrogate and U+FFFF; `\x61` is `a`.
+    assert_eq!(
+        sort(
+            Dialect::Json5,
+            "{\"\\ud83d\\ude00\": 1, \"\\uffff\": 2, '\\ud800': 3, \\u0062: 4, '\\x61a': 5, a: 6}"
+        ),
+        "{ a: 6, '\\x61a': 5, \\u0062: 4, '\\ud800': 3, \"\\uffff\": 2, \"\\ud83d\\ude00\": 1 }\n"
+    );
+    // An escaped pair sorts between its raw neighbours; escapes that are no pair stay apart.
+    assert_eq!(
+        sort(
+            Dialect::Json,
+            "{\"😂\": 1, \"\\ud83d\\ude01\": 2, \"😀\": 3, \"\\ud800\\u0041\": 4, \"\\u0041\\u0042\": 5}"
+        ),
+        "{ \"\\u0041\\u0042\": 5, \"\\ud800\\u0041\": 4, \"😀\": 3, \"\\ud83d\\ude01\": 2, \"😂\": 1 }\n"
+    );
+    // JSON Lines records are sorted too.
+    assert_eq!(
+        sort(
+            Dialect::JsonLines,
+            "{\"b\": 1, \"a\": {\"d\": 2, \"c\": 3}}\n"
+        ),
+        "{\"a\": {\"c\": 3, \"d\": 2}, \"b\": 1}\n"
+    );
+    // Off by default.
+    assert_eq!(
+        format(
+            "{\"b\": 1, \"a\": 2}",
+            &Config::new(Dialect::Json),
+            &FormatOptions::default()
+        )
+        .unwrap(),
+        "{ \"b\": 1, \"a\": 2 }\n"
+    );
+}
+
+#[test]
+fn duplicate_keys_keep_their_order_when_sorted() {
+    assert_eq!(
+        sort(
+            Dialect::Jsonc,
+            "{\"b\": 1, \"a\": 1, \"b\": 2, // second b\n\"a\": 2, \"b\": 3}"
+        ),
+        "{\n  \"a\": 1,\n  \"a\": 2,\n  \"b\": 1,\n  \"b\": 2, // second b\n  \"b\": 3\n}\n"
+    );
+}
+
+#[test]
+fn the_sort_keys_example_in_the_docs_is_what_the_formatter_writes() {
+    // A Windows checkout can have CRLF line ends.
+    let docs = include_str!("../../../docs/format.md").replace("\r\n", "\n");
+    let section = &docs[docs.find("## sort-keys").expect("the section")..];
+    let blocks: Vec<&str> = section
+        .split("```jsonc\n")
+        .skip(1)
+        .take(2)
+        .map(|block| block.split("```").next().expect("a closed block"))
+        .collect();
+    assert_eq!(sort(Dialect::Jsonc, blocks[0]), blocks[1]);
 }

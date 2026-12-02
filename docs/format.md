@@ -93,6 +93,7 @@ width = 100             # columns, 1 or more
 normalize-json5 = true  # JSON5 files only
 bracket-spacing = false # {"a": 1} instead of { "a": 1 }
 fill-numbers = true     # as many numbers on a line as fit
+sort-keys = true        # keys in code point order, comments kept with them
 
 [[per-file-format]]
 files = "generated/*.json"
@@ -170,6 +171,50 @@ many numbers on each line as fit in the width, and the rest wrap:
 
 It is off by default, so existing files keep their layout.
 
+## sort-keys
+
+Added in 4.2.0. Earlier versions reject the key.
+
+With `sort-keys = true`, the keys of every object, at every depth, are sorted by Unicode code
+point, as `pretty-format-json` and Python's `sorted` do. Quotes and escapes do not count: `"b"`,
+`'b'`, `b` and `"\u0062"` are the same key. The sort is stable, so duplicate keys keep their order.
+
+```jsonc
+{
+  // build settings
+  "watch": false,
+  // where the output goes
+  "out": "dist", // relative to this file
+  "clean": true
+  // more to come
+}
+```
+
+becomes
+
+```jsonc
+{
+  // build settings
+  "clean": true,
+  // where the output goes
+  "out": "dist", // relative to this file
+  "watch": false
+  // more to come
+}
+```
+
+- A comment on the lines just above a key, before it on its line, or at the end of its line moves
+  with the key. A blank line moves with what follows it.
+- The comments between the `{` and the first key stay at the top of the object, the comments after
+  the last key stay at the bottom, and the comments in an empty object stay in it. They belong to
+  no key.
+- `--fix` and range formatting in the language server never sort. Formatting the whole file in the
+  language server follows the setting.
+- If an inline suppression hides a problem at a key that sorting moves, the file can be left as
+  it is, as described under [What it does](#what-it-does).
+
+It is off by default.
+
 ## Options
 
 `jsonvet fmt` takes `--check`, `--dialect`, `--config`, `--no-config` and
@@ -202,6 +247,5 @@ is more, jsonvet works out its size without building it, prints
 
 ## Not done yet
 
-- Sorting keys.
 - Range formatting from the command line. The language server formats a range
   ([editors](editors.md)).

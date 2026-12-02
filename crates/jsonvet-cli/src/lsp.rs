@@ -779,11 +779,13 @@ fn formatting(
         Ok(resolver) => Mutex::new(resolver),
         Err(_) => return Value::Null,
     };
-    let Ok((config, options)) =
+    let Ok((config, mut options)) =
         format::setup(path, text, &resolver, &editorconfig::Cache::default())
     else {
         return Value::Null;
     };
+    // Sorting moves members across the whole object, which a range cannot hold.
+    options.sort_keys &= range.is_none();
     let Ok(formatted) = jsonvet::format_file(path, text, &config, &options) else {
         return Value::Null;
     };
@@ -2421,6 +2423,34 @@ mod tests {
         assert_eq!(
             &formatted[start..formatted.len() - (text.len() - end)],
             "  \"b\": { \"c\": true },\n"
+        );
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn whole_file_formatting_sorts_keys_and_range_formatting_does_not() {
+        let dir = folder("sort-keys");
+        std::fs::write(dir.join("jsonvet.toml"), "[format]\nsort-keys = true\n").expect("written");
+        let file = uri(&dir.join("a.jsonc"));
+        let (mut client, _) = Client::start(&json!({}));
+        let text = "{\n\"b\":   1,\n\"a\":  2\n}\n";
+        client.open(&file, text);
+        let mut format = |method, range: Option<Value>| {
+            let mut params = json!({ "textDocument": { "uri": file }, "options": {} });
+            if let Some(range) = range {
+                params["range"] = range;
+            }
+            let result = client.request(method, params);
+            apply_owned(text, &parse_edits(text, &result))
+        };
+        assert_eq!(
+            format("textDocument/formatting", None),
+            "{\n  \"a\": 2,\n  \"b\": 1\n}\n"
+        );
+        assert_eq!(
+            format("textDocument/rangeFormatting", Some(range((0, 0), (4, 0)))),
+            "{\n  \"b\": 1,\n  \"a\": 2\n}\n"
         );
         client.stop();
         let _ = std::fs::remove_dir_all(dir);
