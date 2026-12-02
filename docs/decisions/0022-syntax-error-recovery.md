@@ -35,7 +35,8 @@ had one before, and verdicts and exit codes do not change. `scripts/differential
 whether a file has any syntax error, and compares duplicate keys only for files without one, so
 the 1.4 contract holds as it is.
 
-`--fix`, `jsonvet fmt` and `--schema` still refuse a file with a syntax error. A good JSON Lines
+`--fix`, `jsonvet fmt` and `--schema` still refuse a file with a syntax error; `--fix` still
+mends a file whose only syntax errors are trailing commas. A good JSON Lines
 record next to a bad one still gets no schema check.
 
 The recovery code is cold and kept out of the path a clean file takes. It ships as a minor
@@ -55,7 +56,7 @@ more lines in every output format.
 ## Confirmation
 
 The parser tests that the report with the cap at 1 equals the report before recovery. The fuzz
-and proptest invariants check that, with the default cap, dropping every syntax error after the
+targets and property tests, through a hidden setter for the cap, check that, with the default cap, dropping every syntax error after the
 first gives the cap-1 report, and that syntax error offsets strictly increase. The differential
 test in the `scaling` CI job checks verdicts against 1.4, and the `bench` job fails on +1%
 instructions on clean files ([0004](0004-measure-before-adopting-a-speed-up.md)).
