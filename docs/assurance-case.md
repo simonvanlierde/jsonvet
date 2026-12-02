@@ -53,7 +53,7 @@ Actions is reported upstream (SECURITY.md, "Scope").
 
 ## Release and CI controls
 
-- Pull requests run under `pull_request` with a read-only token and no secrets. CodSpeed's job also gets an OpenID Connect token to upload its results, but a pull request from a fork gets none.
+- Pull requests run under `pull_request` with a read-only token and no secrets.
 - Every checkout drops its credentials, and actions are pinned by commit.
 - zizmor checks the workflows. `cargo deny` checks licences, sources and RustSec advisories.
 - The jobs that publish run on `v*` tags only, run no project code, and wait for the maintainer's approval in the `pypi` and `crates-io` environments.
@@ -71,7 +71,7 @@ Actions is reported upstream (SECURITY.md, "Scope").
   rename. It follows a symlink named on the command line, file or folder, and leaves the link in
   place; it follows none inside a folder walk. Workflows start from `contents: read`.
   `id-token: write` goes only to the release jobs that attest or publish, the Pages `deploy` job,
-  and the CodSpeed and Scorecard jobs, which upload their results with it.
+  and the Scorecard job, which uploads its results with it.
 - **Economy of mechanism.** One parser serves all six dialects
   ([0001](decisions/0001-one-parser-and-the-1.4-contract.md)), and one escaping rule serves every
   output format.

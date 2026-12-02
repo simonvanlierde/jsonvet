@@ -20,11 +20,11 @@ The manylinux_2_28 build image's digest and `RELEASE_RUST` are repeated across w
 image in ci.yml's hook job and wheels.yml, the Rust in ci.yml, wheels.yml and bench.yml), and
 Renovate bumps each copy on its own, so the copies must stay equal.
 
-Every maturin pin (the justfile, the Python bindings' README and the maturin-action steps of ci.yml,
-wheels.yml and release.yml) must name one version.
+Every maturin pin (the maturin-action steps of ci.yml, wheels.yml and release.yml) must name one
+version.
 
-README.md and the Python bindings' README are published to crates.io and PyPI, where a relative
-link breaks, so every link in them must be absolute.
+README.md is published to crates.io and PyPI, where a relative link breaks, so every link in it
+must be absolute.
 
 action.yml's description must stay under 125 characters, or the release cannot be listed on the
 GitHub Marketplace. The tag fixes it for good, so the check runs before one.
@@ -47,7 +47,7 @@ from bench import readme_summary
 MARKETPLACE_ABOUT = 125
 
 ROOT = Path(__file__).resolve().parent.parent
-PUBLISHED_READMES = ["README.md", "crates/jsonvet-python/README.md"]  # shown on crates.io and PyPI
+PUBLISHED_READMES = ["README.md"]  # shown on crates.io and PyPI
 REV_DOCS = ["README.md", "docs/usage.md", "docs/format.md"]  # each shows one hook `rev:`
 
 
@@ -116,12 +116,10 @@ def main() -> int:
     }
     for where, copies in shared.items():
         print(f"{where:16} {'equal' if len(set(copies)) == 1 and None not in copies else 'differ'}")
-    maturin_files = {
-        "justfile": (r"maturin@(\S+)", "justfile"),
-        "python README": (r"maturin==(\S+)", "crates/jsonvet-python/README.md"),
-        **{name: (r"maturin-version: v(\S+)", workflows / name) for name in ("ci.yml", "wheels.yml", "release.yml")},
+    maturin = {
+        name: re.findall(r"maturin-version: v(\S+)", (ROOT / workflows / name).read_text())
+        for name in ("ci.yml", "wheels.yml", "release.yml")
     }
-    maturin = {name: re.findall(pattern, (ROOT / path).read_text()) for name, (pattern, path) in maturin_files.items()}
     maturin_equal = all(maturin.values()) and len({pin for pins in maturin.values() for pin in pins}) == 1
     print(f"{'maturin pins':16} {'equal' if maturin_equal else 'differ'}")
     relative = {doc: relative_links(ROOT / doc) for doc in PUBLISHED_READMES}

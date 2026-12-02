@@ -14,6 +14,10 @@ breaking public contract.
 - Color follows `CLICOLOR_FORCE` (on unless it is `0`), `CLICOLOR=0` and `TERM=dumb` (off). The
   order is `--color`, `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR_FORCE`, then `CLICOLOR=0` and
   `TERM=dumb` ([Output](docs/usage.md#output)).
+- `jsonvet fmt` sorts object keys with `sort-keys = true` in `[format]` or a `per-file-format`
+  entry. Keys at every depth sort by code point. A comment above a key or at the end of its line
+  moves with it, and the comments before the first key and after the last stay where they are.
+  `--fix` and range formatting do not sort ([sort-keys](docs/format.md#sort-keys)).
 
 ### Changed
 
@@ -33,8 +37,18 @@ breaking public contract.
   a second request on a large file costs about a quarter less, or almost nothing when the editor
   resolves fixing everything on demand.
 
+### Removed
+
+- The Python bindings, which were built from source only and never published. To check text
+  from Python, pass it on [standard input](docs/usage.md#standard-input) to
+  `jsonvet --format json --dialect json --no-config -` and read its [JSON output](docs/usage.md#json).
+
 ### Fixed
 
+- `jsonvet fmt` and the language server now read `.editorconfig` sections whose glob holds a
+  path, such as `[src/**.json]` or `[docs/*.json]`. They were skipped, so their settings did not
+  apply. `indent_size = tab` with `indent_style = space` takes `tab_width`
+  ([Formatting](docs/format.md)).
 - `jsonvet fmt` piped into a reader that closes early, such as `| head`, no longer fails with
   "cannot write output: broken pipe" and exit code 2. It returns the verdict so far, as `check`
   does.
@@ -169,7 +183,7 @@ Replace the `check-json5` package, command and hook ID with `jsonvet`. Replace
   ([example](docs/usage.md#gitlab-code-quality)).
 - Set `jsonvet.maxProblems` in VS Code to limit diagnostics sent per file. Quick fixes remain
   available for findings above the limit ([editor guide](docs/editors.md)).
-- Build the separate [Python bindings](crates/jsonvet-python/README.md) from source to check
+- Build the separate [Python bindings](https://github.com/simonvanlierde/jsonvet/blob/v4.0.0/crates/jsonvet-python/README.md) from source to check
   strings in Python with the Rust parser.
 - The docs show [where JSON parsers disagree](docs/parser-disagreements.md) and
   [how to run jsonvet in Trunk](docs/usage.md#trunk-code-quality).

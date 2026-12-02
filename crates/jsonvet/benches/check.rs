@@ -1,5 +1,5 @@
-//! Instruction counts for `check` on the inputs `scripts/bench.py` times, scaled down so callgrind
-//! finishes in seconds. Needs valgrind and `gungraun-runner` at the gungraun version
+//! Instruction counts for `check` on small generated inputs, including scaled-down versions of
+//! the inputs `scripts/bench.py` times. Needs valgrind and `gungraun-runner` at the gungraun version
 //! (`cargo bench -p jsonvet --bench check`); ci.yml's `bench` job runs it.
 
 #![allow(
@@ -60,11 +60,28 @@ fn json5_document() -> String {
     text
 }
 
+/// Raw non-ASCII text and escapes exercise both I-JSON string scan paths.
+fn mixed_unicode_strings() -> String {
+    let mut text = String::from("[");
+    for i in 0..ROWS {
+        if i > 0 {
+            text.push_str(", ");
+        }
+        let _ = write!(
+            text,
+            r#""line {i}\n\ttab \"quoted\" café 日本 \ud83d\ude00 end""#
+        );
+    }
+    text.push_str("]\n");
+    text
+}
+
 #[library_benchmark]
 #[bench::config_file(config_file(), Dialect::Json)]
 #[bench::document(document(), Dialect::Json)]
 #[bench::duplicate_key(document_with_duplicate(), Dialect::Json)]
 #[bench::json5(json5_document(), Dialect::Json5)]
+#[bench::i_json_strings(mixed_unicode_strings(), Dialect::IJson)]
 fn bench_check(text: String, dialect: Dialect) -> usize {
     black_box(
         check(black_box(&text), &Config::new(dialect))

@@ -1,14 +1,14 @@
-//! The part of `.editorconfig` that `jsonvet fmt` reads: `indent_style`, `indent_size` and
-//! `max_line_length`, from sections with a simple glob (`*`, `*.json`, `*.{json,jsonc}`), and
-//! `root = true`. A section with a path in its glob, or any other key, is skipped.
+//! The part of `.editorconfig` that `jsonvet fmt` reads: `indent_style`, `indent_size` (with
+//! `tab_width` behind `indent_size = tab`), `max_line_length` and `root = true`. ec4rs parses the
+//! files and matches the section globs, paths included; any other key is ignored.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use ec4rs::property::{IndentSize, IndentStyle, MaxLineLen};
+use ec4rs::{ConfigParser, Properties, PropertiesSource, Section};
 use jsonvet::Indent;
-
-use crate::glob::{Glob, Target};
 
 /// What `.editorconfig` files say about one file's layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,141 +17,148 @@ pub(crate) struct Style {
     pub(crate) width: Option<usize>,
 }
 
-/// The properties set so far, as written, so a nearer file can set just one of them.
-#[derive(Default)]
-struct Props {
-    indent_style: Option<String>,
-    indent_size: Option<String>,
-    max_line_length: Option<String>,
+/// One `.editorconfig`, parsed.
+struct File {
+    root: bool,
+    sections: Vec<Section>,
 }
 
-/// The `.editorconfig` texts read so far, by folder, so a run reads each folder's once. A
+/// The `.editorconfig` files read so far, by folder, so a run reads each folder's once. A
 /// folder with none is kept too.
 #[derive(Default)]
-pub(crate) struct Cache(Mutex<HashMap<PathBuf, Option<Arc<str>>>>);
+pub(crate) struct Cache(Mutex<HashMap<PathBuf, Option<Arc<File>>>>);
 
 impl Cache {
-    fn text(&self, dir: &Path) -> Option<Arc<str>> {
-        let found = |map: &HashMap<PathBuf, Option<Arc<str>>>| map.get(dir).cloned();
+    fn file(&self, dir: &Path) -> Option<Arc<File>> {
+        let found = |map: &HashMap<PathBuf, Option<Arc<File>>>| map.get(dir).cloned();
         let lock = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(text) = found(&lock()) {
-            return text;
+        if let Some(file) = found(&lock()) {
+            return file;
         }
         // Read outside the lock; two threads reading the same folder at once is harmless.
-        let text = crate::read_small(&dir.join(".editorconfig"), crate::MAX_CONFIG_BYTES)
+        let file = crate::read_small(&dir.join(".editorconfig"), crate::MAX_CONFIG_BYTES)
             .ok()
-            .map(Arc::from);
-        lock().insert(dir.to_owned(), text.clone());
-        text
+            .map(|text| Arc::new(parse(&text)));
+        lock().insert(dir.to_owned(), file.clone());
+        file
     }
 
-    /// The style for `file` from the `.editorconfig` files in `dirs`, nearest first. The
-    /// search stops after the first file with `root = true`; a nearer file wins over a farther
-    /// one.
+    /// The style for `file` from the `.editorconfig` files in `dirs`, nearest first: the
+    /// folders from `file`'s own up, as absolute paths. The search stops after the first file
+    /// with `root = true`; a nearer file wins over a farther one.
     pub(crate) fn style(&self, file: &Path, dirs: &[PathBuf]) -> Style {
-        let name = file
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let target = Target::new(&name);
-        let mut texts = Vec::new();
+        let (Some(own), Some(name)) = (dirs.first(), file.file_name()) else {
+            return Style::default();
+        };
+        let full = own.join(name);
+        let mut found = Vec::new();
         for dir in dirs {
-            let Some(text) = self.text(dir) else { continue };
-            let root = is_root(&text);
-            texts.push(text);
+            let Some(config) = self.file(dir) else {
+                continue;
+            };
+            let root = config.root;
+            found.push((dir, config));
             if root {
                 break;
             }
         }
-        let mut props = Props::default();
-        for text in texts.iter().rev() {
-            apply(text, &target, &mut props);
+        let mut props = Properties::new();
+        for (dir, config) in found.iter().rev() {
+            // Section globs are relative to the folder of their `.editorconfig`.
+            let path = full.strip_prefix(dir).unwrap_or(&full);
+            for section in &config.sections {
+                // Infallible for a section.
+                let _ = section.apply_to(&mut props, path);
+            }
         }
-        resolve(&props)
+        resolve(props)
     }
 }
 
-fn is_root(text: &str) -> bool {
-    text.lines()
-        .map(str::trim)
-        .take_while(|line| !line.starts_with('['))
-        .filter_map(pair)
-        .any(|(key, value)| key == "root" && value == "true")
-}
-
-/// `key = value`, both lower case and trimmed. A comment line gives `None`.
-fn pair(line: &str) -> Option<(String, String)> {
-    if line.starts_with(['#', ';']) {
-        return None;
-    }
-    let (key, value) = line.split_once('=')?;
-    Some((key.trim().to_lowercase(), value.trim().to_lowercase()))
-}
-
-/// `{a,b}` alternatives of a glob, one level deep.
-fn alternatives(glob: &str) -> Vec<String> {
-    match (glob.find('{'), glob.find('}')) {
-        (Some(open), Some(close)) if open < close => glob[open + 1..close]
-            .split(',')
-            .map(|alt| format!("{}{alt}{}", &glob[..open], &glob[close + 1..]))
-            .collect(),
-        _ => vec![glob.to_owned()],
-    }
-}
-
-fn apply(text: &str, target: &Target, props: &mut Props) {
-    let mut in_match = false;
-    for line in text.lines().map(str::trim) {
-        if let Some(glob) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            in_match = alternatives(glob)
-                .iter()
-                .any(|alt| !alt.contains('/') && Glob::new(alt).matches(target));
-            continue;
-        }
-        let Some((key, value)) = pair(line) else {
-            continue;
+/// The sections of an `.editorconfig`. A line ec4rs cannot read is dropped first, as editors
+/// skip it, rather than ending the file there.
+fn parse(text: &str) -> File {
+    let text: String = text
+        .lines()
+        .filter(|line| ConfigParser::new(line.as_bytes()).is_ok())
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    let Ok(parser) = ConfigParser::new(text.as_bytes()) else {
+        return File {
+            root: false,
+            sections: Vec::new(),
         };
-        if !in_match {
-            continue;
-        }
-        let slot = match key.as_str() {
-            "indent_style" => &mut props.indent_style,
-            "indent_size" => &mut props.indent_size,
-            "max_line_length" => &mut props.max_line_length,
-            _ => continue,
-        };
-        *slot = (value != "unset").then_some(value);
+    };
+    File {
+        root: parser.is_root,
+        sections: parser.map_while(Result::ok).collect(),
     }
 }
 
-fn resolve(props: &Props) -> Style {
-    let size = props.indent_size.as_deref();
-    let spaces = size
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|n| *n <= 16);
-    let indent = match (props.indent_style.as_deref(), size) {
-        (Some("tab"), _) | (None, Some("tab")) => Some(Indent::Tab),
-        (Some("space") | None, _) => spaces.map(Indent::Spaces),
+fn resolve(mut props: Properties) -> Style {
+    for (_, value) in &mut props {
+        value.filter_unset_mut();
+    }
+    let size_is_tab = matches!(props.get::<IndentSize>(), Ok(IndentSize::UseTabWidth));
+    // `indent_size = tab` takes `tab_width`, and a `tab_width` alone sets `indent_size`.
+    props.use_fallbacks();
+    let spaces = match props.get::<IndentSize>() {
+        Ok(IndentSize::Value(n)) if n <= 16 => Some(Indent::Spaces(n)),
         _ => None,
     };
-    let width = props
-        .max_line_length
-        .as_deref()
-        .and_then(|n| n.parse().ok())
-        .filter(|n| *n >= 1);
+    let indent = match props.get::<IndentStyle>() {
+        Ok(IndentStyle::Tabs) => Some(Indent::Tab),
+        Ok(IndentStyle::Spaces) => spaces,
+        Err(raw) if raw.is_unset() && size_is_tab => Some(Indent::Tab),
+        Err(raw) if raw.is_unset() => spaces,
+        Err(_) => None,
+    };
+    let width = match props.get::<MaxLineLen>() {
+        Ok(MaxLineLen::Value(n)) if n >= 1 => Some(n),
+        _ => None,
+    };
     Style { indent, width }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
     use jsonvet::Indent;
 
-    use super::{Props, Style, apply, is_root, resolve};
-    use crate::glob::Target;
+    use super::{Cache, Style};
+
+    /// The style for `file` (relative to a fresh folder) from `configs`, each an
+    /// `.editorconfig`'s folder (relative too) and text.
+    fn style_in(file: &str, configs: &[(&str, &str)]) -> Style {
+        let tmp = std::env::temp_dir().join(format!(
+            "jsonvet-editorconfig-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        for (dir, text) in configs {
+            let dir = tmp.join(dir);
+            fs::create_dir_all(&dir).expect("make folder");
+            fs::write(dir.join(".editorconfig"), text).expect("write .editorconfig");
+        }
+        let full = tmp.join(file);
+        let dirs: Vec<PathBuf> = full
+            .parent()
+            .expect("a folder")
+            .ancestors()
+            .take_while(|dir| dir.starts_with(&tmp))
+            .map(Path::to_path_buf)
+            .collect();
+        let style = Cache::default().style(&full, &dirs);
+        fs::remove_dir_all(&tmp).expect("clean up");
+        style
+    }
 
     fn style(name: &str, text: &str) -> Style {
-        let mut props = Props::default();
-        apply(text, &Target::new(name), &mut props);
-        resolve(&props)
+        style_in(name, &[("", text)])
     }
 
     #[test]
@@ -169,8 +176,57 @@ mod tests {
             width: None,
         };
         assert_eq!(style("a.json5", text), one);
-        assert!(is_root(text));
-        assert!(!is_root("[*]\nroot = true\n"));
+    }
+
+    #[test]
+    fn a_glob_with_a_path_applies_below_its_folder_only() {
+        let text = "[*]\nindent_size = 2\n[src/**.json]\nindent_size = 4\n\
+                    [docs/*.json]\nmax_line_length = 60\n";
+        assert_eq!(style("src/a.json", text).indent, Some(Indent::Spaces(4)));
+        assert_eq!(
+            style("src/deep/a.json", text).indent,
+            Some(Indent::Spaces(4))
+        );
+        assert_eq!(style("lib/a.json", text).indent, Some(Indent::Spaces(2)));
+        assert_eq!(
+            style("lib/src/a.json", text).indent,
+            Some(Indent::Spaces(2))
+        );
+        assert_eq!(style("docs/a.json", text).width, Some(60));
+        assert_eq!(style("docs/deep/a.json", text).width, None);
+        // Relative to the folder of the `.editorconfig` that holds the section.
+        let nested = [
+            ("", "root = true\n"),
+            ("pkg", "[src/*.json]\nindent_size = 3\n"),
+        ];
+        assert_eq!(
+            style_in("pkg/src/a.json", &nested).indent,
+            Some(Indent::Spaces(3))
+        );
+        assert_eq!(style_in("src/a.json", &nested).indent, None);
+    }
+
+    #[test]
+    fn root_stops_the_search_and_a_nearer_file_wins_key_by_key() {
+        let outer = "[*]\nindent_size = 8\nmax_line_length = 40\n";
+        let both = [("", outer), ("sub", "[*]\nindent_size = 4\n")];
+        assert_eq!(
+            style_in("sub/a.json", &both),
+            Style {
+                indent: Some(Indent::Spaces(4)),
+                width: Some(40),
+            }
+        );
+        let root = [("", outer), ("sub", "root = true\n[*]\nindent_size = 4\n")];
+        assert_eq!(
+            style_in("sub/a.json", &root),
+            Style {
+                indent: Some(Indent::Spaces(4)),
+                width: None,
+            }
+        );
+        let unset = [("", outer), ("sub", "[*]\nmax_line_length = unset\n")];
+        assert_eq!(style_in("sub/a.json", &unset).width, None);
     }
 
     #[test]
@@ -184,10 +240,24 @@ mod tests {
             Some(Indent::Tab)
         );
         assert_eq!(
+            style(
+                "a.json",
+                "[*]\nindent_style = space\nindent_size = tab\ntab_width = 3\n"
+            )
+            .indent,
+            Some(Indent::Spaces(3))
+        );
+        assert_eq!(
             style("a.json", "[*]\nindent_size = 4\nindent_size = unset\n").indent,
             None
         );
         assert_eq!(style("a.json", "[*]\nmax_line_length = off\n").width, None);
+        assert_eq!(style("a.json", "[*]\nmax_line_length = 0\n").width, None);
+        assert_eq!(style("a.json", "[*]\nindent_size = 17\n").indent, None);
+        assert_eq!(
+            style("a.json", "[*]\nindent_style = bogus\nindent_size = 4\n").indent,
+            None
+        );
         assert_eq!(
             style(
                 "a.json",
@@ -199,7 +269,7 @@ mod tests {
         assert_eq!(
             style(
                 "a.json",
-                "# c\n[*]\n; c\nindent_style = space\nindent_size = 3\n"
+                "# c\n[*]\n; c\nindent_style = space\nnot a pair\nindent_size = 3\n"
             )
             .indent,
             Some(Indent::Spaces(3))

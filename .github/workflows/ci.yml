@@ -171,33 +171,6 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo check --workspace --lib --bins --locked
 
-  # The Python bindings, which the jobs above do not build: crates/jsonvet-python/tests.
-  python:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: crates/jsonvet-python
-          save-if: ${{ github.event_name != 'pull_request' }}
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: ${{ env.PINNED_UV }}
-          save-cache: ${{ github.event_name != 'pull_request' }}
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        with:
-          tool: just@1.45.0
-      # The pytest and maturin pins live in the justfile.
-      - run: just python
-
   # The Action's attestation check (scripts/action.sh `verify_wheel`) on a real attested wheel:
   # test-action.sh runs it against a stand-in gh only. The 4.0.0 wheel, pinned by its hash.
   attestation:
@@ -518,7 +491,7 @@ jobs:
   # this one. `always()` and not `!cancelled()`, so a cancelled run fails here instead of leaving a
   # skipped check, which the ruleset counts as passed.
   ci-ok:
-    needs: [lint, vscode, test, msrv, python, attestation, scaling, bench, hook, action, packaging]
+    needs: [lint, vscode, test, msrv, attestation, scaling, bench, hook, action, packaging]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
