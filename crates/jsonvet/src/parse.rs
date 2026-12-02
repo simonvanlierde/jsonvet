@@ -247,6 +247,8 @@ fn walk_scan<'a, 's, const SCAN: bool>(
         problems: parser.problems,
         first: parser.endings.first,
         hidden: applied.hidden,
+        #[cfg(test)]
+        next_noncharacter: parser.next_noncharacter,
     }
 }
 
@@ -257,6 +259,8 @@ struct Walked {
     first: Option<Eol>,
     /// Each problem a suppression hid, with the start of its comment.
     hidden: Vec<(usize, Problem)>,
+    #[cfg(test)]
+    next_noncharacter: usize,
 }
 
 /// Check `text` as [`check`] does, and give the line ending `jsonvet fmt` writes: the file's
@@ -281,6 +285,7 @@ pub(crate) fn check_ending(
         mut problems,
         first,
         hidden,
+        ..
     } = walk_scan::<false>(text, 0..text.len(), config, None, None);
     if !severity.is_on() {
         problems.retain(|p| p.rule() != Rule::MixedLineEndings);
@@ -1971,7 +1976,8 @@ mod tests {
     use std::hash::RandomState;
 
     use super::{
-        Key, Keys, LINEAR_KEYS, digit_run, plain_bytes, plain_run, short_hash, spread, string_stops,
+        Key, Keys, LINEAR_KEYS, decode_noncharacter, digit_run, find_noncharacter, plain_bytes,
+        plain_run, short_hash, spread, string_stops, walk_scan,
     };
 
     #[test]
@@ -1996,6 +2002,48 @@ mod tests {
             }
         }
         assert_eq!(digit_run(u64::from_le_bytes(*b"12345678")), 8);
+    }
+
+    #[test]
+    fn noncharacter_lookahead_returns_the_first_byte_offset() {
+        let ordinary = "a".repeat(520) + "é\u{1ffe}\u{fdf0}";
+        assert_eq!(find_noncharacter(&ordinary), None);
+        for at in [0, 1, 253, 254, 255, 256, 257, 511, 512] {
+            for c in [
+                '\u{fdd0}',
+                '\u{fffe}',
+                '\u{ffff}',
+                '\u{3ffff}',
+                '\u{10ffff}',
+            ] {
+                let text = format!("{}{c}{ordinary}\u{fdef}", "a".repeat(at));
+                assert_eq!(find_noncharacter(&text), Some(at), "{c:?} at {at}");
+            }
+        }
+        assert_eq!(
+            find_noncharacter(&format!("{ordinary}\u{fdef}")),
+            Some(ordinary.len())
+        );
+    }
+
+    #[test]
+    fn noncharacter_decoder_checks_crossing_characters_but_stops_at_the_end() {
+        let text = "é\u{fdd0}\u{ffff}";
+        assert_eq!(decode_noncharacter(text, 0, 2), None);
+        assert_eq!(decode_noncharacter(text, 3, 5), Some(2));
+        assert_eq!(decode_noncharacter(text, 5, text.len()), Some(5));
+    }
+
+    #[test]
+    fn string_lookahead_caches_an_absolute_offset_and_clears_it_after_the_last_match() {
+        let config = crate::Config::new(crate::Dialect::IJson);
+        let text = "\"é\u{fdd0}\"";
+        let walked = walk_scan::<false>(text, 0..text.len(), &config, None, None);
+        assert_eq!(walked.next_noncharacter, 3);
+
+        let text = "\"é\u{fdd0}中\"";
+        let walked = walk_scan::<false>(text, 0..text.len(), &config, None, None);
+        assert_eq!(walked.next_noncharacter, usize::MAX);
     }
 
     // A hash that lost its spread still finds every duplicate, only in quadratic time, which a

@@ -31,6 +31,15 @@ exclude_re = [
   # With `decode` off, the extra value goes to an event sink that is absent, or to a key path
   # that returns before it reads it.
   "parse.rs:\\d+:33: replace match guard decode with true in Parser<.*>::string$",
+  # The two lead bytes differ, so the two pair tests cannot both match.
+  "parse.rs:\\d+:57: replace \\| with \\^ in find_noncharacter$",
+  # These also check extra blocks, which the decoder still filters.
+  "parse.rs:\\d+:(43|71): replace & with \\| in find_noncharacter$",
+  "parse.rs:\\d+:13: replace && with \\|\\| in find_noncharacter$",
+  # These move the BF BE/BF BF match to the first BF of the encoded character. That BF follows
+  # a non-BF byte, so the decoder still checks the character and drops any extra matches.
+  "parse.rs:\\d+:62: replace == with != in find_noncharacter$",
+  "parse.rs:\\d+:71: replace & with \\^ in find_noncharacter$",
   # OR of bits that never overlap.
   "parse.rs:.* replace \\| with \\^ in push_wtf8",
   "parse.rs:\\d+:(11|23|36|46): replace \\| with \\^ in string_stops$",
