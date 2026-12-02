@@ -1,10 +1,10 @@
 //! `format` on any text, every dialect and a few option sets: no panic, output that checks clean of
-//! syntax errors, and a second pass that changes nothing.
+//! syntax errors, and a second pass that changes nothing. Sorting keys keeps every value.
 #![no_main]
 
 use std::path::Path;
 
-use jsonvet::{Config, Dialect, FormatOptions, Indent, Rule, check, format, format_file};
+use jsonvet::{Config, Dialect, FormatOptions, Indent, Rule, check, format, format_file, parse};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|text: &str| {
@@ -16,6 +16,7 @@ fuzz_target!(|text: &str| {
             bracket_spacing: false,
             normalize_json5: true,
             fill_numbers: true,
+            sort_keys: true,
         },
     ];
     for dialect in Dialect::ALL.iter().copied() {
@@ -34,6 +35,14 @@ fuzz_target!(|text: &str| {
             );
             if let Ok(again) = format(&out, &config, options) {
                 assert_eq!(again, out, "{dialect:?}: {text:?} -> {out:?}");
+            }
+            if options.sort_keys
+                && let (Some(before), Some(after)) = (kinds(text, &config), kinds(&out, &config))
+            {
+                assert_eq!(
+                    before, after,
+                    "{dialect:?}: {text:?} -> {out:?} lost or added a value"
+                );
             }
         }
     }
@@ -54,3 +63,14 @@ fuzz_target!(|text: &str| {
         }
     }
 });
+
+/// The kinds of a document's parse events, sorted, so a reordering compares equal.
+fn kinds(text: &str, config: &Config) -> Option<Vec<String>> {
+    let mut kinds: Vec<String> = parse(text, config)
+        .1?
+        .into_iter()
+        .map(|e| format!("{:?}", e.kind))
+        .collect();
+    kinds.sort_unstable();
+    Some(kinds)
+}

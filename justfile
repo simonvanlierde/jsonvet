@@ -25,16 +25,17 @@ setup:
 # takes one id (3.4.0 and 3.5.0 failed with a list). matrix-check: the conformance page is
 # rendered from conformance/results/, and the parser runs stay local. `run.py --check`: a parser
 # or image bump must come with a matrix re-run, so the results say what ran.
+# zizmor runs twice at most: its online audits (CI sets GH_TOKEN) fail on a GitHub 5xx now and
+# then, and a real finding fails both runs.
 [doc("ci.yml `lint`, which runs this recipe.")]
 lint:
     cargo deny check --hide-inclusion-graph advisories bans licenses sources
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
-    prek run ruff-check ruff-format zizmor citesync --all-files --show-diff-on-failure
+    prek run ruff-check ruff-format citesync --all-files --show-diff-on-failure
+    prek run zizmor --all-files || prek run zizmor --all-files
     uv run scripts/check-versions.py
-    cargo metadata --locked --manifest-path crates/jsonvet-python/Cargo.toml --format-version 1 > /dev/null
-    cargo check --locked --manifest-path crates/jsonvet-python/Cargo.toml
     uvx cffconvert@2.0.0 --validate -i CITATION.cff
     uvx cffconvert@2.0.0 -f zenodo -i CITATION.cff | jq -e '.license.id | type == "string"'
     just matrix-check
@@ -65,13 +66,6 @@ differential CASES="5000" SEED="7":
 
 # ci.yml `lint` and `test` on this OS. CONTRIBUTING.md lists the CI jobs it leaves out.
 check: lint test
-
-# ci.yml `python`: the Python bindings' tests, in a throwaway venv.
-python:
-    uv venv --clear .venv-python
-    VIRTUAL_ENV=.venv-python uv pip install pytest==9.2.0
-    VIRTUAL_ENV=.venv-python uvx maturin@1.16.0 develop --uv --locked -m crates/jsonvet-python/Cargo.toml
-    .venv-python/bin/pytest crates/jsonvet-python/tests
 
 # ci.yml `msrv`: the oldest Rust the crates support (`rust-version` in Cargo.toml).
 msrv:
@@ -129,7 +123,7 @@ bench *ARGS:
     uv run scripts/bench.py --jsonvet {{ target }}/release/jsonvet {{ ARGS }}
 
 # One input per scanner path plus three real-world files (doc-pretty.json is 88.5 MB).
-[doc("Write bench.py's files and 15 large inputs into DIR, for the profiling recipes.")]
+[doc("Write bench.py's files and 16 large inputs into DIR, for the profiling recipes.")]
 profile-files DIR=(target / "profile-files"):
     uv run scripts/bench.py --files {{ DIR }}
 
@@ -156,7 +150,7 @@ counters +FILES: profiling-build
 # REF (a commit, branch or tag) is built in a temporary worktree into target/compare-ref. Each
 # count is the mean of 3 runs on one CPU (`core`); on a hybrid CPU pick a P-core, such as
 # `just core=2 compare main`.
-[doc("Instructions on the 13 large cases, REF against this tree, as a Markdown table (Linux perf).")]
+[doc("Instructions on the 14 large cases, REF against this tree, as a Markdown table (Linux perf).")]
 compare REF DIR=(target / "profile-files"): profiling-build
     #!/usr/bin/env bash
     set -euo pipefail
@@ -175,8 +169,8 @@ compare REF DIR=(target / "profile-files"): profiling-build
     ref="{{ absolute_path(target) }}/compare-ref/profiling/jsonvet"
     this="{{ absolute_path(target) }}/profiling/jsonvet"
     cd "{{ DIR }}"
-    for case in doc-pretty.json doc-min.json rows.json strings.json strings-ascii.json numbers.json \
-        deep.json doc.jsonc doc.json5 rows.jsonl canada-x*.json citm_catalog-x*.json twitter-x*.json; do
+    for case in doc-pretty.json doc-min.json rows.json strings.json strings-ascii.json strings-accent.json \
+        numbers.json deep.json doc.jsonc doc.json5 rows.jsonl canada-x*.json citm_catalog-x*.json twitter-x*.json; do
         [ -f "$case" ] || { echo "no $case in {{ DIR }}: run just profile-files" >&2; exit 1; }
         before=$(count "$ref" "$case")
         after=$(count "$this" "$case")

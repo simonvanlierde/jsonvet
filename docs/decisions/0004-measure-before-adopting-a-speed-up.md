@@ -35,6 +35,23 @@ Record what we turn down here.
   of JSON Lines, for twice the release build time.
 - **A whitespace-run skip in `trivia`** (2026-10-19): about 3%. An early return measured better
   instead.
+- **Skipping the overflow parse of a number with an exponent** (2026-12-01): a digit-count
+  check that sends only a possible overflow to `parse::<f64>` saved 1.05% of instructions on a file
+  of nothing but exponents and 0.00% on numbers.json and canada, so not worth ten lines.
+- **Stopping the I-JSON string scan only at lead bytes 0xEF and up** (#350, 2026-12-02): CJK
+  119 to 67 ms, strings.json 45.8 to 40.0 ms and twitter 69 to 63 ms under I-JSON, plain JSON and
+  JSON5 within noise. But past the first lead byte below 0xEF the rest of the string is read byte
+  by byte, and 4 KB strings with one early accent went from 18.3 to 23.1 ms (+16 to +26%) in both
+  orders. Four ways to go back to 16-byte blocks after that byte all fixed the accent case and
+  were slower on plain JSON or JSON5 beyond noise:
+  - one loop for every dialect: plain strings.json +1.5 to +1.8%, JSON5 +2.3 to +2.4%;
+  - the loop under `if noncharacters`, out of line: plain strings.json +4.1 to +4.5%;
+  - the same, inline: plain strings.json +2.4 to +3.7%, JSON5 +3.5 to +4.3%;
+  - a parser per invalid-code-point setting, with the loop only in the I-JSON one: rows.json +6
+    to +7% in JSON and I-JSON, strings.json +3.9 to +4.5% in JSON and JSON5, doc-min.json +2.5
+    to +4.3%, with 2 to 3% fewer instructions on plain JSON.
+
+  A gate on the dialect moves the codegen of the paths it skips.
 - **Memory maps**, argued: they need `unsafe` ([0002](0002-no-unsafe-code.md)) and raise SIGBUS
   on a file truncated while mapped.
 

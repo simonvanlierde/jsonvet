@@ -438,6 +438,14 @@ fn a_bad_format_table_is_a_usage_error() {
             "unknown key `widht` (did you mean `width`?) in `format`",
         ),
         (
+            "per-file-format = [{ files = \"*.json\", sort-keys = \"yes\" }]",
+            "`format.sort-keys` must be true or false",
+        ),
+        (
+            "[format]\nsort-key = true\n",
+            "unknown key `sort-key` (did you mean `sort-keys`?) in `format`",
+        ),
+        (
             "[format]\nfill-number = true\n",
             "unknown key `fill-number` (did you mean `fill-numbers`?) in `format`",
         ),
@@ -690,6 +698,26 @@ fn an_editorconfig_stops_the_search_only_with_root_set_to_true() {
 }
 
 #[test]
+fn an_editorconfig_section_with_a_path_applies_below_that_path_only() {
+    // A narrow width shows the indent.
+    let dir = workdir(&[(
+        ".editorconfig",
+        "root = true\n[*]\nindent_size = 2\nmax_line_length = 5\n\
+         [src/**.json]\nindent_size = 4\n",
+    )]);
+    let format = |name: &str| {
+        let (code, out, err) = run(&dir, &["fmt", "--stdin-filename", name], "{\"a\":[1]}");
+        assert_eq!((code, err.as_str()), (0, ""), "{name}");
+        out
+    };
+    assert_eq!(
+        format("src/deep/a.json"),
+        "{\n    \"a\": [\n        1\n    ]\n}\n"
+    );
+    assert_eq!(format("lib/a.json"), "{\n  \"a\": [\n    1\n  ]\n}\n");
+}
+
+#[test]
 fn an_editorconfig_section_with_braces_the_wrong_way_round_is_one_glob() {
     let dir = workdir(&[(".editorconfig", "[}x{]\nindent_size = 8\n")]);
     let (code, out, err) = run(&dir, &["fmt", "--stdin-filename", "a.json"], "{\"a\":1}");
@@ -738,4 +766,50 @@ fn fmt_check_passes_on_what_fix_wrote() {
     assert_eq!(read(&dir, "a.jwcc"), "// a\rb\r\n[1, 2]\r\n");
     assert_eq!(run(&dir, &["fmt", "--check", "a.jwcc"], "").0, 0);
     assert_eq!(read(&dir, "a.jwcc"), "// a\rb\r\n[1, 2]\r\n");
+}
+
+#[test]
+fn sort_keys_comes_from_the_format_table_and_check_agrees_with_fmt() {
+    let text = "{\"b\": 1,\n// about a\n\"a\": {\"d\": 2, \"c\": 3}}\n";
+    let sorted = "{\n  // about a\n  \"a\": { \"c\": 3, \"d\": 2 },\n  \"b\": 1\n}\n";
+    let dir = workdir(&[
+        (
+            "jsonvet.toml",
+            "per-file-format = [{ files = \"off.jsonc\", sort-keys = false }]\n\
+             [format]\nsort-keys = true\n",
+        ),
+        ("a.jsonc", text),
+        ("off.jsonc", text),
+    ]);
+    let (code, out, _) = run(&dir, &["fmt", "--check", "a.jsonc", "off.jsonc"], "");
+    assert_eq!((code, out.as_str()), (1, "a.jsonc\noff.jsonc\n"));
+    assert_eq!(run(&dir, &["fmt", "a.jsonc", "off.jsonc"], "").0, 0);
+    assert_eq!(read(&dir, "a.jsonc"), sorted);
+    assert!(read(&dir, "off.jsonc").starts_with("{\n  \"b\": 1,"));
+    assert_eq!(
+        run(&dir, &["fmt", "--check", "a.jsonc", "off.jsonc"], ""),
+        (0, String::new(), String::new())
+    );
+    // A per-file entry turns it on over the default.
+    let dir = workdir(&[(
+        "jsonvet.toml",
+        "per-file-format = [{ files = \"on.jsonc\", sort-keys = true }]\n",
+    )]);
+    let (_, out, _) = run(&dir, &["fmt", "--stdin-filename", "on.jsonc"], text);
+    assert_eq!(out, sorted);
+    let (_, out, _) = run(&dir, &["fmt", "--stdin-filename", "other.jsonc"], text);
+    assert!(out.starts_with("{\n  \"b\": 1,"), "{out}");
+}
+
+#[test]
+fn fix_does_not_sort_keys() {
+    let dir = workdir(&[
+        (
+            "jsonvet.toml",
+            "dialects = [{ files = \"*.json\", dialect = \"json\" }]\n[format]\nsort-keys = true\n",
+        ),
+        ("a.json", "{\"b\": 1, \"a\": 2,}\n"),
+    ]);
+    assert_eq!(run(&dir, &["--fix", "a.json"], "").0, 0);
+    assert_eq!(read(&dir, "a.json"), "{\"b\": 1, \"a\": 2}\n");
 }
