@@ -1049,6 +1049,22 @@ mod tests {
     /// Patterns as SchemaStore writes them are read as minimatch reads them, not as check-json5
     /// 1.4 read them.
     #[test]
+    fn only_a_whole_component_double_star_crosses_directories() {
+        for (pattern, glob) in [
+            ("x.json", "**/x.json"),
+            ("a/*.json", "a/*.json"),
+            ("**/a.json", "**/a.json"),
+            ("a/**/b.json", "a/**/b.json"),
+            ("a/**", "a/**"),
+            ("bucket/**.json", "bucket/*.json"),
+            ("a**/b.json", "a*/b.json"),
+            ("a/**b/c.json", "a/*b/c.json"),
+        ] {
+            assert_eq!(super::minimatch(pattern), glob, "{pattern}");
+        }
+    }
+
+    #[test]
     fn file_match_patterns_follow_minimatch() {
         let catalog = r#"{"schemas":[
             {"url":"https://www.schemastore.org/a","fileMatch":["**/manifests/?/*/*.yaml","src/*.json","{x,y}.json","**/bucket/**.json","Foo.json"]},
