@@ -272,9 +272,16 @@ fn entries(text: &str) -> Result<Entries, String> {
                 .as_str()
                 .filter(|glob| glob.len() <= 1024)
                 .ok_or_else(invalid)?;
+            // Normalized as the paths are, so `./a.json` and `a//b.json` still match; an empty
+            // pattern matches nothing, as in minimatch, rather than every path.
+            let glob = normalize(glob);
+            if glob.is_empty() {
+                continue;
+            }
             // NOTE: a pattern globset cannot compile matches nothing, as an unusable entry
-            // would otherwise stop every catalog run.
-            if let Ok(glob) = GlobBuilder::new(&minimatch(glob))
+            // would otherwise stop every catalog run. `?` and classes match one byte, not one
+            // character, as in `glob.rs`.
+            if let Ok(glob) = GlobBuilder::new(&minimatch(&glob))
                 .literal_separator(true)
                 .build()
             {
@@ -1048,6 +1055,19 @@ mod tests {
 
     /// Patterns as SchemaStore writes them are read as minimatch reads them, not as check-json5
     /// 1.4 read them.
+    #[test]
+    fn empty_patterns_match_nothing_and_patterns_are_normalized() {
+        let catalog = r#"{"schemas":[
+            {"url":"https://www.schemastore.org/c","fileMatch":["","./dir//one.json"]}
+        ]}"#;
+        let entries = entries(catalog).expect("catalog");
+        assert_eq!(
+            entries.find("dir/one.json"),
+            Some("https://www.schemastore.org/c")
+        );
+        assert_eq!(entries.find("x/other.txt"), None);
+    }
+
     #[test]
     fn only_a_whole_component_double_star_crosses_directories() {
         for (pattern, glob) in [
