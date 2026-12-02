@@ -1905,6 +1905,26 @@ mod tests {
     }
 
     #[test]
+    fn local_schema_files_count_toward_the_chunk_after_they_are_read() {
+        let job: Job = ((Arc::new(Settings::default()), None), "a.json".into());
+        let rest = [job.clone(), job.clone(), job];
+        let text = format!(
+            r#"{{"$schema":"s.json"}}{}"#,
+            " ".repeat(CHUNK_BYTES / (2 * SCHEMA_BYTES))
+        );
+        let with_schema = |job: &Job, text: &str| super::with_schema(job, &job.1, text);
+        // Parallel readers can finish more files than one chunk can check.
+        let mut ahead = rest
+            .iter()
+            .map(|job| (Ok(text.clone()), with_schema(job, &text)))
+            .collect();
+
+        let taken = take_chunk(&mut ahead, &rest, None, 1, &with_schema);
+        assert_eq!(taken.len(), 2);
+        assert_eq!(ahead.len(), 1);
+    }
+
+    #[test]
     fn a_file_counts_its_size_twenty_times_with_a_schema() {
         let dir = std::env::temp_dir().join(format!("jsonvet-share-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a temp dir");
