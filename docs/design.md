@@ -283,7 +283,7 @@ as cargo there, and the SBOM covers them.
 HTML and run, from the repository root, with Playwright's Chromium:
 
 ```sh
-playwright screenshot --viewport-size=1200,630 file://$PWD/docs/og-card.html playground/og.png
+npx playwright screenshot --viewport-size=1200,630 file://$PWD/docs/og-card.html playground/og.png
 sed -i.bak "s|og.png?v=[0-9a-f]*|og.png?v=$(shasum -a 256 playground/og.png | cut -c1-8)|" playground/index.html
 rm playground/index.html.bak
 ```
@@ -292,12 +292,12 @@ The `sed` line sets the `?v=` on the `og:image` URL to the PNG's hash. Link prev
 image URL, so without it Facebook, Slack, Discord and iMessage keep the old card.
 `playground/og.test.mjs` fails when the two disagree.
 
-Link previews show it at 300-500 px and some crop to the centred 630 px square, so the name and
-the address sit in that square at 36 px or larger. The terminal is the exception: it spans the card
-at 25 px so the finding fits on one line. It is a real run of the built binary (`jsonvet app.json`
-on a file with `"port"` twice, output copied verbatim), so rerun it and redraw the card when the
-message format changes. The serif falls back to Liberation Serif where Charter
-is missing.
+Link previews show it at 300-500 px and some crop to the centred 630 px square, so the name, the
+terminal and the address all sit in that square at 34 px or larger. The terminal is a real run of
+the built binary: `jsonvet --color always app.json` in `docs/og-card/`, on `docs/og-card/app.json`
+(`"port"` twice). The output is verbatim except that it is hard-wrapped at 29 columns, as a narrow
+terminal would, so rerun it and redraw the card when the message format changes. The serif falls
+back to Liberation Serif where Charter is missing.
 
 ## Dependencies and pins
 
