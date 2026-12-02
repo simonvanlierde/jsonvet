@@ -1146,6 +1146,11 @@ fn sorted_keys_take_their_comments_and_leave_the_others_in_place() {
             "{\n// header\n\n\"b\": 1,\n\n// about a\n\"a\": 2\n}",
             "{\n  // header\n\n  // about a\n  \"a\": 2,\n\n  \"b\": 1\n}\n",
         ),
+        // A block comment on the first key's line moves with that key, under the header.
+        (
+            "{\n// header\n/* about b */ \"b\": 1,\n\"a\": 2\n}",
+            "{\n  // header\n  \"a\": 2,\n  /* about b */ \"b\": 1\n}\n",
+        ),
         // The comments after the last key stay last.
         (
             "{\n\"b\": 1,\n\"a\": 2\n// end\n}",

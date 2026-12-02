@@ -687,8 +687,8 @@ impl<'a> Tree<'a> {
     }
 
     /// Put each object's members in key order, a stable sort so duplicate keys keep theirs. A
-    /// member's comments go with it, but the comments before the first key move to the object's
-    /// `heads` so they stay first.
+    /// member's comments go with it, but the comments on the lines before the first key move to the
+    /// object's `heads` so they stay first.
     fn sort_keys(&mut self) {
         let mut order: Vec<usize> = Vec::new();
         let mut place: Vec<u32> = Vec::new();
@@ -722,9 +722,28 @@ impl<'a> Tree<'a> {
                 .extras
                 .partition_point(|(j, _)| *j < narrow(start + len));
             let mut head = List::default();
+            let comments = &self.comments;
             for (j, extra) in &mut self.extras[lo..hi] {
                 if *j == first {
-                    head = std::mem::take(&mut extra.leading);
+                    // The comments that end on the key's own line stay with the key.
+                    let all = extra.leading;
+                    let own = narrow(
+                        comments
+                            .get(all.start as usize..(all.start + all.len) as usize)
+                            .unwrap_or_default()
+                            .iter()
+                            .rev()
+                            .take_while(|c| !c.has(NL_AFTER))
+                            .count(),
+                    );
+                    head = List {
+                        start: all.start,
+                        len: all.len - own,
+                    };
+                    extra.leading = List {
+                        start: all.start + head.len,
+                        len: own,
+                    };
                 }
                 *j = place[(*j - first) as usize];
             }

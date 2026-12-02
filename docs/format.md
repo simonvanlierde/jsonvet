@@ -203,8 +203,8 @@ becomes
 }
 ```
 
-- A comment on the lines just above a key, and a comment at the end of the key's line, move with
-  the key. A blank line moves with what follows it.
+- A comment on the lines just above a key, before it on its line, or at the end of its line moves
+  with the key. A blank line moves with what follows it.
 - The comments between the `{` and the first key stay at the top of the object, the comments after
   the last key stay at the bottom, and the comments in an empty object stay in it. They belong to
   no key.
