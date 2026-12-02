@@ -170,6 +170,9 @@ pub struct Config {
     dialect: Dialect,
     overrides: [Option<Severity>; Rule::ALL.len()],
     pub(crate) max_depth: usize,
+    /// How many syntax errors a file may report, the first included. Hidden: a fixed cap, set
+    /// only by tests (docs/decisions/0022-syntax-error-recovery.md).
+    pub(crate) max_syntax_errors: usize,
 }
 
 impl Config {
@@ -183,6 +186,8 @@ impl Config {
             dialect,
             overrides: [None; Rule::ALL.len()],
             max_depth: Self::DEFAULT_MAX_DEPTH,
+            // TODO(#364): 100 once the parser recovers.
+            max_syntax_errors: 1,
         }
     }
 

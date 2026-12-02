@@ -21,6 +21,8 @@ use crate::unicode::{
 };
 use crate::{Config, Dialect, Problem, Rule, Severity};
 
+mod recover;
+
 /// Past this many keys, an object's duplicate check switches from a linear scan to a hash map.
 const LINEAR_KEYS: usize = 32;
 
@@ -154,31 +156,7 @@ fn walk_scan<'a, 's, const SCAN: bool>(
 ) -> Walked {
     let dialect = config.dialect();
     let text = &text[..lines.end];
-    let mut parser = Parser::<SCAN> {
-        text,
-        bytes: text.as_bytes(),
-        pos: lines.start,
-        dialect,
-        json5: dialect.json5(),
-        json_lines: dialect == Dialect::JsonLines,
-        duplicate_key: config.severity(Rule::DuplicateKey),
-        invalid_number: config.severity(Rule::InvalidNumber),
-        invalid_code_point: config.severity(Rule::InvalidCodePoint),
-        max_depth: config.max_depth,
-        problems: Vec::new(),
-        stack: Vec::new(),
-        depth: 0,
-        events: sink,
-        scan,
-        endings: Endings {
-            severity: config.severity(Rule::MixedLineEndings),
-            first: None,
-            reported: false,
-        },
-        cr_mask: 0,
-        lf_fast: dialect != Dialect::JsonLines,
-        suppressions: Vec::new(),
-    };
+    let mut parser = Parser::<SCAN>::new(text, lines.start, config, sink, scan);
     if parser.endings.severity.is_on() {
         if parser.json_lines {
             // The ending of the first line, which a chunk of lines does not start with.
@@ -215,6 +193,7 @@ fn walk_scan<'a, 's, const SCAN: bool>(
                 started: fail.started,
             }),
         });
+        parser.recover(config.max_syntax_errors);
     }
     let applied = if parser.suppressions.is_empty() {
         Applied::default()
@@ -359,6 +338,9 @@ struct Parser<'a, 's, const SCAN: bool> {
     lf_fast: bool,
     /// The `(start, end)` of each `jsonvet-ignore` comment.
     suppressions: Vec<(usize, usize)>,
+    /// Where the document loop was when it failed: its state, and where the last value ended.
+    /// `None` when the error came from outside the loop, such as a blank JSON Lines line.
+    failed: Option<(State, usize)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -478,7 +460,7 @@ fn spread(hash: u32) -> u64 {
     u64::from(hash) * 0x1_0000_0001
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
     /// A value must come next.
     Value,
@@ -496,6 +478,45 @@ enum State {
     AfterValue,
     /// The document's value is complete.
     Done,
+}
+
+impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
+    /// A parser for `text` that starts at `start`, with nothing read yet.
+    fn new(
+        text: &'a str,
+        start: usize,
+        config: &Config,
+        sink: Option<&'s mut dyn FnMut(Event<'a>)>,
+        scan: Option<&'s mut Scan>,
+    ) -> Self {
+        let dialect = config.dialect();
+        Parser {
+            text,
+            bytes: text.as_bytes(),
+            pos: start,
+            dialect,
+            json5: dialect.json5(),
+            json_lines: dialect == Dialect::JsonLines,
+            duplicate_key: config.severity(Rule::DuplicateKey),
+            invalid_number: config.severity(Rule::InvalidNumber),
+            invalid_code_point: config.severity(Rule::InvalidCodePoint),
+            max_depth: config.max_depth,
+            problems: Vec::new(),
+            stack: Vec::new(),
+            depth: 0,
+            events: sink,
+            scan,
+            endings: Endings {
+                severity: config.severity(Rule::MixedLineEndings),
+                first: None,
+                reported: false,
+            },
+            cr_mask: 0,
+            lf_fast: dialect != Dialect::JsonLines,
+            suppressions: Vec::new(),
+            failed: None,
+        }
+    }
 }
 
 impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
@@ -794,40 +815,66 @@ impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
 
     /// One document. A document only ends with every container closed, so in JSON Lines each
     /// line starts with an empty stack.
+    #[inline]
     fn document(&mut self) -> Result<(), Fail> {
-        let mut state = State::Value;
-        loop {
+        self.document_from(State::Value)
+    }
+
+    /// The rest of a document, from `state`. On a syntax error the parser keeps the state and
+    /// where the last value ended, for [`Self::recover`].
+    fn document_from(&mut self, mut state: State) -> Result<(), Fail> {
+        // `?` that leaves the loop with the state it failed in, kept off the clean path.
+        macro_rules! fail_in {
+            ($result:expr, $value_end:expr) => {
+                match $result {
+                    Ok(next) => next,
+                    Err(fail) => break (fail, state, $value_end),
+                }
+            };
+        }
+        let (fail, state, value_end) = loop {
             // Where the last value ended, before any white space or comment after it.
             let value_end = self.pos;
-            self.trivia()?;
+            fail_in!(self.trivia(), value_end);
             state = match state {
                 State::ArrayFirst | State::ArrayNext if self.peek() == Some(b']') => {
-                    self.close(']', state == State::ArrayNext)?
+                    fail_in!(self.close(']', state == State::ArrayNext), value_end)
                 }
-                State::Value | State::ArrayFirst | State::ArrayNext => self.value()?,
+                State::Value | State::ArrayFirst | State::ArrayNext => {
+                    fail_in!(self.value(), value_end)
+                }
                 State::ObjectFirst | State::ObjectNext if self.peek() == Some(b'}') => {
-                    self.close('}', state == State::ObjectNext)?
+                    fail_in!(self.close('}', state == State::ObjectNext), value_end)
                 }
                 State::ObjectFirst | State::ObjectNext => {
-                    self.key()?;
+                    fail_in!(self.key(), value_end);
                     State::Colon
                 }
                 State::Colon if self.peek() == Some(b':') => {
                     self.pos += 1;
                     State::Value
                 }
-                State::Colon => return Err(self.unexpected("`:`")),
-                State::AfterValue => self.after_value(value_end)?,
-                State::Done => {
-                    return match self.peek() {
-                        None => Ok(()),
-                        Some(_) if self.line_end().is_some() => Ok(()),
-                        Some(_) if self.json_lines => Err(self.unexpected("the end of the line")),
-                        Some(_) => Err(self.unexpected("the end of the file")),
-                    };
-                }
+                State::Colon => break (self.unexpected("`:`"), state, value_end),
+                State::AfterValue => fail_in!(self.after_value(value_end), value_end),
+                State::Done => match self.peek() {
+                    None => return Ok(()),
+                    Some(_) if self.line_end().is_some() => return Ok(()),
+                    Some(_) if self.json_lines => {
+                        break (self.unexpected("the end of the line"), state, value_end);
+                    }
+                    Some(_) => break (self.unexpected("the end of the file"), state, value_end),
+                },
             };
-        }
+        };
+        Err(self.failed(state, value_end, fail))
+    }
+
+    /// Keep where the document loop failed. Cold, so the loop's clean path stays as it was.
+    #[cold]
+    #[inline(never)]
+    fn failed(&mut self, state: State, value_end: usize, fail: Fail) -> Fail {
+        self.failed = Some((state, value_end));
+        fail
     }
 
     /// The innermost open container.
@@ -1909,8 +1956,75 @@ mod tests {
     use std::hash::RandomState;
 
     use super::{
-        Key, Keys, LINEAR_KEYS, digit_run, plain_bytes, plain_run, short_hash, spread, string_stops,
+        Key, Keys, LINEAR_KEYS, Parser, State, check, digit_run, plain_bytes, plain_run,
+        short_hash, spread, string_stops,
     };
+    use crate::{Config, Dialect, Rule};
+
+    type Case = (&'static str, Dialect, usize, Option<(State, usize)>);
+
+    /// Files with more than one syntax error, each with its dialect, the offset of the first
+    /// error, and where the document loop was when it failed (`None`: outside it).
+    const MANY_ERRORS: [Case; 7] = [
+        ("[1 2, tru]", Dialect::Json, 2, Some((State::AfterValue, 2))),
+        (
+            r#"{"a" 1, "b": nul}"#,
+            Dialect::Json,
+            5,
+            Some((State::Colon, 4)),
+        ),
+        (
+            r#"{"a": 1,, "a": 2,}"#,
+            Dialect::Json,
+            8,
+            Some((State::ObjectNext, 8)),
+        ),
+        (
+            r#"{"a":1,"a":2,]"#,
+            Dialect::Jsonc,
+            13,
+            Some((State::ObjectNext, 13)),
+        ),
+        ("nul [1 2", Dialect::Json5, 3, Some((State::Value, 0))),
+        ("{} } ]", Dialect::Json, 3, Some((State::Done, 2))),
+        ("{\"a\":1}\n\n[1 2]\n", Dialect::JsonLines, 8, None),
+    ];
+
+    #[test]
+    fn with_the_cap_at_one_only_the_first_syntax_error_is_reported() {
+        for (text, dialect, first, _) in MANY_ERRORS {
+            let config = Config::new(dialect);
+            let mut one = config.clone();
+            one.max_syntax_errors = 1;
+            let capped = check(text, &one, false).0;
+            let syntax: Vec<_> = capped.iter().filter(|p| p.rule() == Rule::Syntax).collect();
+            assert_eq!(syntax.len(), 1, "{text:?}");
+            assert_eq!(syntax[0].offset, first, "{text:?}");
+            assert_eq!(capped.last(), Some(syntax[0]), "{text:?}");
+            // Any cap gives the cap-1 report once the syntax errors after the first are dropped.
+            let mut all = check(text, &config, false).0;
+            let mut seen = false;
+            all.retain(|p| p.rule() != Rule::Syntax || !std::mem::replace(&mut seen, true));
+            assert_eq!(all, capped, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_failed_document_keeps_where_its_loop_was() {
+        for (text, dialect, _, failed) in MANY_ERRORS {
+            let config = Config::new(dialect);
+            let mut parser = Parser::<false>::new(text, 0, &config, None, None);
+            let outcome = if parser.json_lines {
+                parser.json_lines(config.severity(Rule::MissingFinalNewline))
+            } else {
+                parser.document()
+            };
+            assert!(outcome.is_err(), "{text:?}");
+            assert_eq!(parser.failed, failed, "{text:?}");
+            parser.recover(1);
+            assert_eq!(parser.failed, None, "{text:?}");
+        }
+    }
 
     #[test]
     fn digit_run_stops_at_the_first_non_digit() {
