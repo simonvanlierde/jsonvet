@@ -68,8 +68,9 @@ pub(crate) fn walk<'a>(
 /// past instead of ending the check, so one pass finds every one.
 #[derive(Default)]
 pub(crate) struct Scan {
-    /// The offset of each trailing comma a dialect forbids.
-    pub(crate) commas: Vec<usize>,
+    /// The offset of each trailing comma a dialect forbids, with the offset of the closing bracket
+    /// `check` reports it at.
+    pub(crate) commas: Vec<(usize, usize)>,
     /// Each object member that is followed by a `,`, in the order their commas appear, when
     /// `keep_members` is set.
     pub(crate) members: Vec<Member>,
@@ -899,7 +900,7 @@ impl<'a, const SCAN: bool> Parser<'a, '_, SCAN> {
     fn close(&mut self, close: char, after_comma: bool) -> Result<State, Fail> {
         if after_comma && !self.dialect.trailing_commas() {
             if SCAN && let Some(scan) = self.scan.as_deref_mut() {
-                scan.commas.push(scan.last_comma);
+                scan.commas.push((scan.last_comma, self.pos));
             } else {
                 return Err(self.fail(SyntaxKind::TrailingComma {
                     close,

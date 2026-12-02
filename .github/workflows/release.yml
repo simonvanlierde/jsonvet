@@ -61,8 +61,6 @@ jobs:
   wheels:
     needs: versions
     uses: $/.github/workflows/wheels.yml
-    with:
-      upload: true
 
   # Build the source distribution before the job holding the publishing token runs.
   build-sdist:

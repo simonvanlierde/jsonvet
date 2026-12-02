@@ -2,7 +2,7 @@ name: smoke
 
 # Installs each built wheel and runs it. Called by release.yml, before anything uploads, and by
 # wheels-check.yml, so a wheel that installs but does not run fails on the pull request. It
-# downloads the artifacts of a `wheels.yml` run with `upload: true`; it publishes nothing.
+# downloads the artifacts of a `wheels.yml` run; it publishes nothing.
 on:
   workflow_call:
 

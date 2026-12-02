@@ -1,25 +1,14 @@
 // Pure helpers for the Fix and Format actions: the fixes a
 // correction names, and the sentence that says what an action did.
 
-// The fixes (from fix()) that belong to a problem: those at its own place or at the place it
-// names, such as a duplicate key's first copy, which is the member the fix drops.
-// `problems` are all the notes, so a duplicate key's note can find the key's other copies.
-export function fixesFor(problem, fixes, problems = []) {
-  // The fix keeps the last copy of a key and drops every earlier one, so a note on any copy
-  // applies them all: the fixes at the first copy and at each copy reported against it.
-  const first = problem.rule === "duplicate-key" ? problem.related[0]?.index : undefined;
-  if (first !== undefined) {
-    const copies = problems.filter((q) => q.rule === "duplicate-key" && q.related[0]?.index === first);
-    const at = [first, ...copies.map((q) => q.index)];
-    return fixes.filter((f) => f.rule === "duplicate-key" && at.includes(f.index));
-  }
-  // A trailing comma is reported at the closing bracket; its fix is the comma before it.
-  if (problem.rule === "syntax" && problem.message?.startsWith("trailing comma")) {
-    const comma = fixes.findLast((f) => f.rule === "syntax" && f.index < problem.index);
-    return comma ? [comma] : [];
-  }
-  const at = [problem.index, ...problem.related.map((r) => r.index)];
-  return fixes.filter((f) => f.rule === problem.rule && at.includes(f.index));
+// The fixes (from fix()) that remove a problem. The core names, for each fix, the `index` of
+// every problem it targets, so no rule or message text is matched here. The fixes of one
+// duplicate key share a `key` and only the first lists the copies, so a match takes in every
+// fix with its key.
+export function fixesFor(problem, fixes) {
+  const own = fixes.filter((f) => f.problems.includes(problem.index));
+  const keys = new Set(own.map((f) => f.key).filter((k) => k !== undefined));
+  return keys.size ? fixes.filter((f) => own.includes(f) || keys.has(f.key)) : own;
 }
 
 const KINDS = {

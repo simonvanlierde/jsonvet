@@ -11,7 +11,8 @@ terminal without colour, and in scripts and CI logs:
 - Colour is never the only signal. A coloured message also says in words what it
   means, such as `error:` or `warning:`.
 - It prints no colour when the [`NO_COLOR`](https://no-color.org) environment
-  variable is set or when you pass `--color never`.
+  variable is set, when `CLICOLOR=0` is set, when `TERM` is `dumb`, or when you pass
+  `--color never`.
 - When its output is not a terminal, such as a pipe, a file or a CI log, it prints
   plain lines, with no spinners, progress bars or cursor movement.
 - Text output writes errors to standard error; [JSON output](usage.md#json) follows its report stream.

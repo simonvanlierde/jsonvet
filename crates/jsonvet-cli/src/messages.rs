@@ -100,6 +100,10 @@ const ENGLISH: &[(&str, &str)] = &[
         "--color takes auto, always or never, not `{value}`{hint}",
     ),
     (
+        "error.info-format",
+        "--list-rules and --explain print text only, so --format cannot be combined with them",
+    ),
+    (
         "error.max-warnings",
         "--max-warnings takes a number, not `{value}`",
     ),

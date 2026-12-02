@@ -94,7 +94,7 @@ fragment, which browsers do not send to a server.
 - Only the theme choice is kept in local storage. There are no cookies, and requests load only
   the page's own files. The share link lives in the address bar (`#dialect:data`, the text deflated
   and in base64url, by `share.mjs`). The page rejects dropped files that contain invalid UTF-8.
-- `playground/browser-check.sh` loads the page in headless Chrome and expects the verdict
+- `playground/e2e.mjs` loads the page in headless Chrome and expects the verdict
   `Parses as JSON5, but rules found 1 error.` for the sample text.
 - Fix and Format edit the text with the browser's editing commands (`insertText`), which keep
   the undo stack. Fix uses the library's `try_fix` and Format its `format`, so they give what the

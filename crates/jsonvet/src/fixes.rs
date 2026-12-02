@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::parse::{self, Eol, Member, Scan};
 use crate::{Config, Problem, Rule};
@@ -19,17 +20,39 @@ pub struct Fix {
     pub offset: usize,
     /// False for a fix that can change what a file means, such as dropping a duplicate key.
     pub safe: bool,
+    problems: Problems,
     /// This fix's edits against the original text, when applied on its own.
     pub edits: Vec<(Range<usize>, &'static str)>,
 }
 
+/// The problems a fix targets: one offset takes no allocation, which `--fix` on a file of
+/// trailing commas counts. Every fix of one duplicate key shares its list of later copies, so m
+/// copies take O(m) memory, not O(m^2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Problems {
+    One(usize),
+    Many(Arc<[usize]>),
+}
+
 impl Fix {
+    /// The offsets of the problems this fix targets: the problem's own, the closing bracket for a
+    /// trailing comma, and every later copy for a duplicate key. Some can lie past where
+    /// [`check`](crate::check) stops, and problems inside a member the fix drops are not listed.
+    #[must_use]
+    pub fn problems(&self) -> &[usize] {
+        match &self.problems {
+            Problems::One(at) => std::slice::from_ref(at),
+            Problems::Many(all) => all,
+        }
+    }
+
     fn mixed(text: &str, offset: usize, scan: &Scan) -> Option<Self> {
         let target = scan.target?;
         Some(Fix {
             rule: Rule::MixedLineEndings,
             offset,
             safe: true,
+            problems: Problems::One(offset),
             edits: scan
                 .endings
                 .iter()
@@ -107,20 +130,16 @@ pub fn try_fix(
                 } else {
                     Edit::newline(text, eol)
                 };
-                groups.push(Group::new(
-                    problem.rule(),
-                    problem.offset(),
-                    true,
-                    vec![edit],
-                ));
+                groups.push(Group::own(problem.rule(), problem.offset(), edit));
             }
             _ => {}
         }
     }
-    for &comma in &scan.commas {
+    for &(comma, close) in &scan.commas {
         groups.push(Group::new(
             Rule::Syntax,
             comma,
+            Problems::One(close),
             true,
             vec![Edit::delete(comma..comma + 1)],
         ));
@@ -146,6 +165,7 @@ pub fn try_fix(
             rule: group.rule,
             offset: group.offset,
             safe: group.safe,
+            problems: group.problems,
             edits: group
                 .edits
                 .iter()
@@ -248,6 +268,7 @@ impl Edit {
 struct Group {
     rule: Rule,
     offset: usize,
+    problems: Problems,
     safe: bool,
     /// The span from the first edit's start to the last one's end.
     start: usize,
@@ -256,12 +277,18 @@ struct Group {
 }
 
 impl Group {
-    fn new(rule: Rule, offset: usize, safe: bool, edits: Vec<Edit>) -> Self {
+    /// A safe fix for the one problem at `offset`.
+    fn own(rule: Rule, offset: usize, edit: Edit) -> Self {
+        Group::new(rule, offset, Problems::One(offset), true, vec![edit])
+    }
+
+    fn new(rule: Rule, offset: usize, problems: Problems, safe: bool, edits: Vec<Edit>) -> Self {
         let start = edits.iter().map(|e| e.range.start).min().unwrap_or(offset);
         let end = edits.iter().map(|e| e.range.end).max().unwrap_or(offset);
         Group {
             rule,
             offset,
+            problems,
             safe,
             start,
             end,
@@ -318,9 +345,17 @@ fn duplicate_groups(text: &str, problems: &[Problem], scan: &Scan) -> Vec<Group>
         if edits.iter().flat_map(|(_, spans)| spans).any(suppressed) {
             continue;
         }
+        // Dropping the copies fixes every later copy's problem, so each note finds them all.
+        let later: Arc<[usize]> = later.into();
         for (start, [member, comma]) in edits {
             let edits = vec![Edit::delete(member), Edit::delete(comma)];
-            groups.push(Group::new(Rule::DuplicateKey, start, false, edits));
+            groups.push(Group::new(
+                Rule::DuplicateKey,
+                start,
+                Problems::Many(Arc::clone(&later)),
+                false,
+                edits,
+            ));
         }
     }
     groups

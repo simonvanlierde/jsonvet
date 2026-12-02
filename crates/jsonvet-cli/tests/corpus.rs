@@ -10,7 +10,8 @@
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+
+mod common;
 
 #[test]
 fn corpus() {
@@ -42,15 +43,9 @@ fn corpus() {
         for name in files {
             // Forward slashes on every OS, so the snapshot is the same on Windows.
             let file = format!("{dialect}/{name}");
-            let run = Command::new(env!("CARGO_BIN_EXE_jsonvet"))
+            let run = common::jsonvet_command()
                 .args(["--no-config", "--dialect", &dialect, &file])
                 .current_dir(&root)
-                .env_remove("GITHUB_ACTIONS")
-                .env_remove("NO_COLOR")
-                .env_remove("FORCE_COLOR")
-                .env_remove("LC_ALL")
-                .env_remove("LC_MESSAGES")
-                .env_remove("LANG")
                 .output()
                 .expect("run jsonvet");
             let code = run.status.code().expect("an exit code");

@@ -2,14 +2,14 @@
 //! as a run checks the file at its path, offers the safe fixes as code actions, and formats as
 //! `jsonvet fmt` does, all of a document or a range of it.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use jsonvet::{Config, Severity, Utf16Index};
+use jsonvet::{Config, Fixed, Problem, Severity, Utf16Index};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use serde_json::{Value, json};
 
@@ -140,6 +140,11 @@ fn serve(connection: &Connection) -> Result<bool, String> {
             {
                 if let Some(event) = note.params.get("event") {
                     move_roots(&mut client.roots, event);
+                }
+                // Before the superseded check: requests queued in between must not see the old
+                // settings' fixes.
+                for document in documents.values_mut() {
+                    document.scans = Scans::default();
                 }
                 if superseded(&note, &queue) {
                     continue;
@@ -397,6 +402,18 @@ struct Document {
     /// Unlike client versions, this does not restart when a file is reopened.
     revision: u64,
     schemas: BTreeSet<PathBuf>,
+    scans: Scans,
+}
+
+/// What code actions on one revision share, found by the first that needs it: the fixes with
+/// the config they were found under, `None` when the config cannot be read or nothing can be
+/// fixed, and the problems that place quick fixes. A settings or folder change empties it.
+/// A client that does not watch files never sends that change, so the fixes stay as built until
+/// the text changes, as `docs/editors.md` says of the diagnostics.
+#[derive(Default)]
+struct Scans {
+    fixes: OnceCell<Option<(Config, Fixed)>>,
+    problems: OnceCell<Vec<Problem>>,
 }
 
 /// Keep `documents` in step with an open, change or close, and return the document's new
@@ -441,6 +458,7 @@ fn update(
                 version: version.clone(),
                 revision: *revision,
                 schemas,
+                scans: Scans::default(),
             };
             documents.insert(uri.clone(), document);
             if superseded {
@@ -628,32 +646,24 @@ fn code_actions(
         return json!([]);
     }
     let text = lines.text;
-    let Ok(config) = config_for(path, text, &client.roots) else {
-        return json!([]);
-    };
-    let Ok(all) = jsonvet::try_fix(text, &config, false, None) else {
+    let fixes = document.scans.fixes.get_or_init(|| {
+        let config = config_for(path, text, &client.roots).ok()?;
+        #[cfg(test)]
+        SCANS.set(SCANS.get() + 1);
+        let all = jsonvet::try_fix(text, &config, false, None).ok()?;
+        Some((config, all))
+    });
+    let Some((config, all)) = fixes else {
         return json!([]);
     };
     let target = (uri, document.version.as_ref().filter(|_| client.versioned));
-    let action = |title: String, kind: &str, offset: Option<usize>, edit: Option<Value>| {
-        let mut action = json!({ "title": title, "kind": kind });
-        if let Some(edit) = edit {
-            action["edit"] = edit;
-        } else {
-            action["data"] = json!({ "uri": uri, "revision": document.revision });
-            if let Some(offset) = offset {
-                action["data"]["offset"] = json!(offset);
-            }
-        }
-        action
-    };
     let mut actions = Vec::new();
     if wants("quickfix") {
-        let report = jsonvet::check(text, &config);
+        let problems = (document.scans.problems)
+            .get_or_init(|| jsonvet::check(text, config).problems().to_vec());
         let in_range = |fix: &&jsonvet::Fix| {
             // The fix's problem may start after it, as a trailing comma's is the bracket after
             // it: the nearest problem of its rule from the fix on, else the fix's own place.
-            let problems = report.problems();
             let from = problems.partition_point(|p| p.offset() < fix.offset);
             let end = problems[from..]
                 .iter()
@@ -668,27 +678,26 @@ fn code_actions(
                 "" => messages::fill("lsp.fix", &[("rule", &fix.rule.id())]),
                 title => title.to_owned(),
             };
-            actions.push(action(
-                title,
-                "quickfix",
-                Some(fix.offset),
-                (!client.resolve)
-                    .then(|| workspace_edits(target, lines, fix.edits.iter().cloned())),
-            ));
+            // A fix's own edits cost little to send, so only fixing all is resolved later.
+            // Assigned, not put in `json!`, which would copy the edit through its serializer.
+            let mut action = json!({ "title": title, "kind": "quickfix" });
+            action["edit"] = workspace_edits(target, lines, fix.edits.iter().cloned());
+            actions.push(action);
         }
     }
     if wants(FIX_ALL) {
-        actions.push(action(
-            messages::text("lsp.fix-all").to_owned(),
-            FIX_ALL,
-            None,
-            (!client.resolve).then(|| workspace_edit(target, lines, &all.text)),
-        ));
+        let mut action = json!({ "title": messages::text("lsp.fix-all"), "kind": FIX_ALL });
+        if client.resolve {
+            action["data"] = json!({ "uri": uri, "revision": document.revision });
+        } else {
+            action["edit"] = workspace_edit(target, lines, &all.text);
+        }
+        actions.push(action);
     }
     Value::Array(actions)
 }
 
-/// Resolve only actions for the same open document revision that produced their offsets.
+/// Resolve fixing all, only for the same open document revision that listed it.
 fn resolve_action(
     request: &Request,
     documents: &HashMap<String, Document>,
@@ -701,14 +710,10 @@ fn resolve_action(
         let uri = data.get("uri")?.as_str()?;
         let path = path_of(uri)?;
         let revision = data.get("revision")?.as_u64()?;
-        let only = match (kind, data.get("offset")) {
-            (FIX_ALL, None | Some(Value::Null)) => None,
-            ("quickfix", Some(offset)) => Some([usize::try_from(offset.as_u64()?).ok()?]),
-            _ => return None,
-        };
-        Some((uri, path, revision, only))
+        (kind == FIX_ALL && data.get("offset").is_none_or(Value::is_null))
+            .then_some((uri, path, revision))
     });
-    let Some((uri, path, revision, only)) = data else {
+    let Some((uri, path, revision)) = data else {
         return Response::new_err(
             request.id.clone(),
             ErrorCode::InvalidParams as i32,
@@ -723,13 +728,8 @@ fn resolve_action(
         );
     };
     let fixed = config_for(&path, &document.text, &client.roots).and_then(|config| {
-        jsonvet::try_fix(
-            &document.text,
-            &config,
-            false,
-            only.as_ref().map(<[usize; 1]>::as_slice),
-        )
-        .map_err(|_| "the code action is no longer available".to_owned())
+        jsonvet::try_fix(&document.text, &config, false, None)
+            .map_err(|_| "the code action is no longer available".to_owned())
     });
     let fixed = match fixed {
         Ok(fixed) => fixed,
@@ -740,15 +740,7 @@ fn resolve_action(
     let lines = Lines::new(&document.text, client.utf8);
     let target = (uri, document.version.as_ref().filter(|_| client.versioned));
     let mut action = params.clone();
-    // A quick fix gets the same edits as when it is listed eagerly; fixing all diffs the text.
-    action["edit"] = match only {
-        Some(_) => workspace_edits(
-            target,
-            &lines,
-            fixed.fixes.iter().flat_map(|fix| fix.edits.iter().cloned()),
-        ),
-        None => workspace_edit(target, &lines, &fixed.text),
-    };
+    action["edit"] = workspace_edit(target, &lines, &fixed.text);
     Response::new_ok(request.id.clone(), action)
 }
 
@@ -932,6 +924,7 @@ fn tokens(text: &str) -> Vec<Range<usize>> {
 #[cfg(test)]
 thread_local! {
     static TOKENIZED_BYTES: Cell<usize> = const { Cell::new(0) };
+    static SCANS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// A text's lines as the protocol counts them, ended by LF, CRLF or a lone CR, to turn byte
@@ -1138,6 +1131,7 @@ mod tests {
                 version: None,
                 revision: 1,
                 schemas: BTreeSet::new(),
+                scans: super::Scans::default(),
             };
             let lines = Lines::new(&document.text, false);
             super::TOKENIZED_BYTES.set(0);
@@ -1161,6 +1155,61 @@ mod tests {
                 super::TOKENIZED_BYTES.get()
             );
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn code_actions_scan_a_revision_once_until_the_settings_change() {
+        let dir = folder("scans-per-revision");
+        let path = dir.join("a.jsonl");
+        let file = uri(&path);
+        let text = "\u{feff}{}\n";
+        let client = super::Client {
+            roots: vec![dir.clone()],
+            utf8: false,
+            versioned: false,
+            resolve: true,
+            max_problems: usize::MAX,
+        };
+        let document = super::Document {
+            text: text.to_owned(),
+            version: None,
+            revision: 1,
+            schemas: BTreeSet::new(),
+            scans: super::Scans::default(),
+        };
+        let lines = Lines::new(text, false);
+        super::SCANS.set(0);
+        for only in [[FIX_ALL; 2], ["quickfix"; 2], ["quickfix", FIX_ALL]] {
+            let wants = |kind: &str| only.contains(&kind);
+            let actions =
+                super::code_actions((&file, &document), &path, &lines, 0..1, &wants, &client);
+            assert_ne!(actions, json!([]));
+        }
+        assert_eq!(super::SCANS.get(), 1);
+        // The server drops what it found when a settings file changes.
+        let (mut client, _) = Client::start(&json!({}));
+        client.open(&file, text);
+        let fixes = |client: &mut Client| {
+            let actions = client.request(
+                "textDocument/codeAction",
+                json!({ "textDocument": { "uri": file }, "range": range((0, 0), (0, 1)) }),
+            );
+            actions.as_array().expect("actions").len()
+        };
+        assert_eq!(fixes(&mut client), 2);
+        std::fs::write(
+            dir.join("jsonvet.toml"),
+            "rules = { byte-order-mark = \"ignore\" }\n",
+        )
+        .expect("config");
+        client.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": uri(&dir.join("jsonvet.toml")), "type": 2 }] }),
+        );
+        client.diagnostics();
+        assert_eq!(fixes(&mut client), 0);
+        client.stop();
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1195,6 +1244,7 @@ mod tests {
                         version: Some(json!(7)),
                         revision: 1,
                         schemas: BTreeSet::new(),
+                        scans: super::Scans::default(),
                     };
                     let lines = Lines::new(text, utf8);
                     let actions = super::code_actions(
@@ -1474,7 +1524,7 @@ mod tests {
     }
 
     #[test]
-    fn every_quick_fix_is_listed_and_edits_are_resolved_on_demand() {
+    fn quick_fixes_come_with_their_edits_and_fixing_all_is_resolved_on_demand() {
         let dir = folder("lazy-actions");
         for versioned in [false, true] {
             let (mut client, result) = Client::start(&json!({
@@ -1500,35 +1550,29 @@ mod tests {
                 );
                 let actions = actions.as_array().expect("actions");
                 assert_eq!(actions.len(), count + 1);
-                assert!(actions.iter().all(|a| a.get("edit").is_none()));
-                for (index, action) in actions[..count].iter().enumerate() {
-                    assert_eq!(action["data"]["offset"], 3 + 5 * index);
-                }
-                for index in [0, count - 1, count] {
-                    let resolved = client.request("codeAction/resolve", actions[index].clone());
-                    assert_eq!(resolved["title"], actions[index]["title"]);
-                    assert_eq!(resolved["kind"], actions[index]["kind"]);
-                    assert_eq!(resolved["data"], actions[index]["data"]);
+                assert!(actions[..count].iter().all(|a| a.get("data").is_none()));
+                assert!(actions[count].get("edit").is_none());
+                let edits_of = |action: &Value| {
                     let edits = if versioned {
-                        let edit = &resolved["edit"]["documentChanges"][0];
+                        let edit = &action["edit"]["documentChanges"][0];
                         assert_eq!(edit["textDocument"], json!({ "uri": file, "version": 1 }));
                         &edit["edits"]
                     } else {
-                        &resolved["edit"]["changes"][&file]
+                        &action["edit"]["changes"][&file]
                     };
-                    let edits = parse_edits(&text, edits);
-                    let expected = if index == count {
-                        text.replace(",]", "]")
-                    } else {
-                        let at = 3 + 5 * index;
-                        format!("{}{}", &text[..at], &text[at + 1..])
-                    };
-                    assert_eq!(apply_owned(&text, &edits), expected);
+                    apply_owned(&text, &parse_edits(&text, edits))
+                };
+                for index in [0, count - 1] {
+                    let at = 3 + 5 * index;
+                    let expected = format!("{}{}", &text[..at], &text[at + 1..]);
+                    assert_eq!(edits_of(&actions[index]), expected);
                 }
+                let resolved = client.request("codeAction/resolve", actions[count].clone());
+                assert_eq!(resolved["title"], actions[count]["title"]);
+                assert_eq!(resolved["kind"], actions[count]["kind"]);
+                assert_eq!(resolved["data"], actions[count]["data"]);
+                assert_eq!(edits_of(&resolved), text.replace(",]", "]"));
                 let mut all = actions[count].clone();
-                all["data"].as_object_mut().expect("data").remove("offset");
-                let resolved = client.request("codeAction/resolve", all.clone());
-                assert!(resolved.get("edit").is_some());
                 all["data"]["offset"] = Value::Null;
                 let resolved = client.request("codeAction/resolve", all);
                 assert!(resolved.get("edit").is_some());
@@ -1616,20 +1660,26 @@ mod tests {
             "dataSupport":true, "resolveSupport":{"properties":["edit"]},
         }}}));
         let file = uri(&dir.join("a.jsonl"));
-        client.open(&file, "\u{feff}{}");
+        client.open(&file, "\u{feff}{}\n");
         let actions = client.request(
             "textDocument/codeAction",
             json!({
                 "textDocument": { "uri": file }, "range": range((0, 0), (0, 3)),
             }),
         );
-        let action = actions[0].clone();
+        let action = actions
+            .as_array()
+            .and_then(|a| a.last())
+            .expect("fix all")
+            .clone();
+        assert_eq!(action["kind"], FIX_ALL);
         for malformed in [
             Value::Null,
-            json!({"title":"Fix", "kind":"quickfix", "data":{"uri":file,"revision":action["data"]["revision"],"offset":true}}),
-            json!({"title":"Fix", "kind":"quickfix", "data":{"uri":file,"revision":action["data"]["revision"],"offset":null}}),
+            // Quick fixes come with their edits, so none is resolved.
+            json!({"title":"Fix", "kind":"quickfix", "data":{"uri":file,"revision":action["data"]["revision"],"offset":0}}),
             json!({"title":"Fix", "kind":"quickfix", "data":{"uri":file,"revision":action["data"]["revision"]}}),
-            json!({"title":"Fix", "kind":"quickfix", "data":{"uri":"https://example.org/a.jsonl","revision":action["data"]["revision"],"offset":0}}),
+            json!({"title":"Fix", "kind":"source.fixAll.jsonvet", "data":{"uri":"https://example.org/a.jsonl","revision":action["data"]["revision"]}}),
+            json!({"title":"Fix", "kind":"source.fixAll.jsonvet", "data":{"uri":file,"revision":true}}),
             json!({"title":"Fix", "kind":"source.fixAll.jsonvet", "data":{"uri":file,"revision":action["data"]["revision"],"offset":0}}),
         ] {
             assert_eq!(
@@ -1637,12 +1687,6 @@ mod tests {
                 Err(-32602)
             );
         }
-        let mut unavailable = action.clone();
-        unavailable["data"]["offset"] = json!(1);
-        assert_eq!(
-            client.try_request("codeAction/resolve", unavailable),
-            Err(-32803)
-        );
         std::fs::write(
             dir.join("jsonvet.toml"),
             "rules = { byte-order-mark = \"ignore\" }\n",
@@ -1661,7 +1705,7 @@ mod tests {
         client.notify(
             "textDocument/didChange",
             json!({
-                "textDocument": {"uri":file,"version":2}, "contentChanges":[{"text":"\u{feff}{}"}],
+                "textDocument": {"uri":file,"version":2}, "contentChanges":[{"text":"\u{feff}{}\n"}],
             }),
         );
         client.diagnostics();
@@ -1678,7 +1722,7 @@ mod tests {
             client.try_request("codeAction/resolve", action.clone()),
             Err(-32801)
         );
-        client.open(&file, "\u{feff}{}");
+        client.open(&file, "\u{feff}{}\n");
         assert_eq!(
             client.try_request("codeAction/resolve", action),
             Err(-32801)
@@ -2865,6 +2909,7 @@ mod tests {
                 version: None,
                 revision: 1,
                 schemas: std::collections::BTreeSet::from([dir.join("s[1].json")]),
+                scans: super::Scans::default(),
             },
         );
         let requests = super::schema_watches(
@@ -2893,6 +2938,7 @@ mod tests {
                 version: None,
                 revision: 1,
                 schemas: schemas.clone(),
+                scans: super::Scans::default(),
             },
         );
         let change = Notification::new(
@@ -3287,8 +3333,8 @@ mod tests {
             "textDocument/codeAction",
             json!({ "textDocument": { "uri": kept }, "range": range((0, 0), (0, 1)) }),
         );
-        let fix = actions[0].clone();
-        assert_eq!(fix["kind"], "quickfix");
+        let fix = actions[1].clone();
+        assert_eq!(fix["kind"], FIX_ALL);
         let resolved = client.request("codeAction/resolve", fix.clone());
         assert_eq!(
             resolved["edit"]["changes"][&kept],

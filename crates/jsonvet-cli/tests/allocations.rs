@@ -10,8 +10,11 @@
 use std::ffi::OsString;
 use std::fmt::Write;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::path::PathBuf;
+
+mod common;
+
+use common::{counting, rows};
 
 use jsonvet_cli::Terminal;
 
@@ -22,42 +25,9 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 /// The number of rows in each generated file.
 const ROWS: usize = 100_000;
 
-/// Held by each test while dhat runs: only one profiler may run at a time, and another test's
-/// allocations would add to the count.
-static COUNTING: Mutex<()> = Mutex::new(());
-
-fn counting() -> MutexGuard<'static, ()> {
-    COUNTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// A fresh folder for the test `name`, marked as a repository so the project ends there.
+/// A fresh folder for the test `name`.
 fn folder(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("allocations-{name}"));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join(".git")).expect("create the directory");
-    dir
-}
-
-/// `count` small records of numbers, strings and arrays, each written by `row` from its index,
-/// after `open` and joined by `between`, then `close`.
-fn rows(
-    count: usize,
-    open: &str,
-    between: &str,
-    close: &str,
-    row: impl Fn(&mut String, usize),
-) -> String {
-    let mut text = String::from(open);
-    for i in 0..count {
-        if i > 0 {
-            text.push_str(between);
-        }
-        row(&mut text, i);
-    }
-    text.push_str(close);
-    text
+    common::folder("allocations", name)
 }
 
 /// What one run with `args` allocates, with its exit code and output. The run has a 64 MB stack,
@@ -177,7 +147,8 @@ fn fix_stats(name: &str, count: usize) -> dhat::HeapStats {
 /// `--fix` on a trailing comma in each row. Each fix holds its edits, so a comma takes 2 blocks
 /// (200,156 in all at [`ROWS`]). The count is the slope between two sizes, so a fixed cost in
 /// the run does not move it. The bytes catch a scan that keeps each member when only
-/// `--unsafe-fixes` reads them: 679 bytes a comma, against 930 with them.
+/// `--unsafe-fixes` reads them: 816 bytes a comma, where keeping them adds 251 more. Each fix
+/// names the problems it removes (`Fix::problems`), which is 137 of the 816.
 #[test]
 fn fix_allocates_two_blocks_a_comma() {
     let _counting = counting();
@@ -193,8 +164,45 @@ fn fix_allocates_two_blocks_a_comma() {
         ROWS / 2,
     );
     assert!(
-        full.total_bytes <= 800 * ROWS as u64,
-        "allocated {} bytes, over 800 per comma",
+        full.total_bytes <= 850 * ROWS as u64,
+        "allocated {} bytes, over 850 per comma",
         full.total_bytes
+    );
+}
+
+/// What `--fix --unsafe-fixes` allocates on one object holding `count` copies of one key.
+fn duplicate_stats(name: &str, count: usize) -> dhat::HeapStats {
+    let dir = folder(name);
+    let text = rows(count, "{\n", ",\n", "\n}\n", |text, i| {
+        write!(text, "\"k\": {i}").expect("write to a string");
+    });
+    let file = dir.join("keys.json");
+    fs::write(&file, text).expect("write the file");
+    let (stats, code, out) = heap(vec![
+        OsString::from("--no-config"),
+        OsString::from("--fix"),
+        OsString::from("--unsafe-fixes"),
+        file.clone().into_os_string(),
+    ]);
+    assert_eq!(code, Ok(0), "{out}");
+    let last = count - 1;
+    assert_eq!(
+        fs::read_to_string(&file).expect("read"),
+        format!("{{\n\"k\": {last}\n}}\n")
+    );
+    stats
+}
+
+/// Every fix of one key names all its later copies, so the fixes share one list of them. Shared,
+/// 10 times the copies take 13 times the bytes (vectors grow by doubling); a list for each fix
+/// took 78 times.
+#[test]
+fn unsafe_fixes_of_one_key_grow_linearly() {
+    let _counting = counting();
+    let small = duplicate_stats("keys", 500).total_bytes;
+    let large = duplicate_stats("keys-10", 5_000).total_bytes;
+    assert!(
+        large < 20 * small,
+        "10 times the copies allocated {large} bytes, against {small}"
     );
 }

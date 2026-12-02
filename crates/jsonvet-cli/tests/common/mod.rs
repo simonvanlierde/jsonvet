@@ -1,0 +1,139 @@
+//! Helpers shared by the CLI integration tests, each of which is its own binary.
+#![allow(
+    dead_code,
+    clippy::expect_used,
+    reason = "each test binary uses only some of this file; a broken test setup should fail loudly"
+)]
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
+
+/// A fresh directory holding `files` (parent folders are made), inside the target directory and
+/// marked as a repository root, so no config file above it applies.
+pub(crate) fn workdir(files: &[(&str, &str)]) -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "test-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    for (name, text) in files {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("create dirs");
+        fs::write(path, text).expect("write file");
+    }
+    fs::create_dir_all(dir.join(".git")).expect("mark the repository root");
+    dir
+}
+
+/// The text of `name` in `dir`.
+pub(crate) fn read(dir: &Path, name: &str) -> String {
+    fs::read_to_string(dir.join(name)).expect("read file")
+}
+
+/// Remove the caller's color variables, `GITHUB_ACTIONS` and locale from `command`, which
+/// change how output looks and what language it is in. A test that wants one sets it again.
+pub(crate) fn clean_env(command: &mut Command) -> &mut Command {
+    for var in [
+        "NO_COLOR",
+        "FORCE_COLOR",
+        "CLICOLOR",
+        "CLICOLOR_FORCE",
+        "TERM",
+        "GITHUB_ACTIONS",
+        "LC_ALL",
+        "LC_MESSAGES",
+        "LANG",
+    ] {
+        command.env_remove(var);
+    }
+    command
+}
+
+/// A command for `program` with [`clean_env`] applied.
+pub(crate) fn clean_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(program);
+    clean_env(&mut command);
+    command
+}
+
+/// The jsonvet binary as a [`clean_command`].
+pub(crate) fn jsonvet_command() -> Command {
+    clean_command(env!("CARGO_BIN_EXE_jsonvet"))
+}
+
+/// Held by each memory test from before it builds its files: the global allocator counts the
+/// whole process, so another test's allocations would add to the count.
+static COUNTING: Mutex<()> = Mutex::new(());
+
+/// Take the counting lock. A test that panicked holding it freed what it held, so the count is
+/// still sound.
+pub(crate) fn counting() -> MutexGuard<'static, ()> {
+    COUNTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A fresh folder `<prefix>-<name>` in the target directory, marked as a repository so the
+/// project ends there. Each test binary uses its own `prefix`, as binaries can run at once.
+pub(crate) fn folder(prefix: &str, name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{prefix}-{name}"));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join(".git")).expect("create the directory");
+    dir
+}
+
+/// Rows written by `row` from their index, after `open` and joined by `between`, while `more`
+/// says (from the text so far and the next index) another is wanted, then `close`.
+fn rows_while(
+    more: impl Fn(&str, usize) -> bool,
+    open: &str,
+    between: &str,
+    close: &str,
+    row: impl Fn(&mut String, usize),
+) -> String {
+    let mut text = String::from(open);
+    let mut i = 0;
+    while more(&text, i) {
+        if i > 0 {
+            text.push_str(between);
+        }
+        row(&mut text, i);
+        i += 1;
+    }
+    text.push_str(close);
+    text
+}
+
+/// `count` rows.
+pub(crate) fn rows(
+    count: usize,
+    open: &str,
+    between: &str,
+    close: &str,
+    row: impl Fn(&mut String, usize),
+) -> String {
+    rows_while(|_, i| i < count, open, between, close, row)
+}
+
+/// As many rows as it takes to reach `bytes` bytes before `close`.
+pub(crate) fn rows_to_bytes(
+    bytes: usize,
+    open: &str,
+    between: &str,
+    close: &str,
+    row: impl Fn(&mut String, usize),
+) -> String {
+    rows_while(|text, _| text.len() < bytes, open, between, close, row)
+}
+
+/// The small records of numbers, strings and arrays the CodSpeed cases write.
+pub(crate) fn record(text: &mut String, i: usize) {
+    write!(text, "{{\"x\": {i}, \"y\": [{i}, \"s\"], \"t\": \"text\"}}")
+        .expect("write to a string");
+}

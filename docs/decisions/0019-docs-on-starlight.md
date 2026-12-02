@@ -92,7 +92,7 @@ anchors in `docs/usage.html` that the CLI and the playground link to among them)
 script of a docs page is in its policy and no source is a host or `*`, that the playground page
 keeps its policy and has no inline script or style, and that no page says it is dark before its
 script runs. CI runs it in the `vscode` job and in `pages.yml` before a deploy;
-`playground/browser-check.sh` loads a docs page in Chrome under its policy and checks that the
+`playground/e2e.mjs` loads a docs page in Chrome under its policy and checks that the
 theme and search scripts ran.
 
 ## Revisit if

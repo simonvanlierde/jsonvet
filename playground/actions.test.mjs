@@ -3,38 +3,33 @@ import { test } from "node:test";
 import { fixesFor, fixSummary } from "./actions.mjs";
 import { snippets } from "./snippets.mjs";
 
-test("a correction finds its fix at its place or its first copy", () => {
+test("a correction finds the fixes that name its index, whatever its rule or message", () => {
   const fixes = [
-    { rule: "duplicate-key", index: 3, safe: false },
-    { rule: "syntax", index: 30, safe: true },
+    { rule: "duplicate-key", index: 1, safe: false, key: 7, problems: [7, 13] },
+    { rule: "duplicate-key", index: 7, safe: false, key: 7, problems: [] },
+    { rule: "syntax", index: 30, safe: true, problems: [31] },
   ];
-  const dup = { rule: "duplicate-key", index: 12, related: [{ index: 3 }] };
-  assert.deepEqual(fixesFor(dup, fixes), [fixes[0]]);
-  assert.deepEqual(fixesFor({ rule: "syntax", index: 30, related: [] }, fixes), [fixes[1]]);
-  assert.deepEqual(fixesFor({ rule: "syntax", index: 3, related: [] }, fixes), []);
-  assert.deepEqual(fixesFor({ rule: "duplicate-key", index: 12, related: [] }, fixes), []);
+  const p = (rule, index, message) => ({ rule, index, message, related: [] });
+  assert.deepEqual(fixesFor(p("duplicate-key", 13), fixes), [fixes[0], fixes[1]]);
+  assert.deepEqual(fixesFor(p("duplicate-key", 7), fixes), [fixes[0], fixes[1]]);
+  // A reworded message still finds the trailing comma's fix.
+  assert.deepEqual(fixesFor(p("syntax", 31, "a comma before `]` is not allowed"), fixes), [fixes[2]]);
+  // A problem at a fix's own index is not that fix's problem unless the core says so.
+  assert.deepEqual(fixesFor(p("syntax", 30), fixes), []);
+  assert.deepEqual(fixesFor(p("syntax", 99), fixes), []);
 });
 
-test("a note on any copy of a key applies the fixes for every earlier copy", () => {
-  // {"a":1,"a":2,"a":3}: the fixes drop the copies at 1 and 7 and keep the last.
+test("a note on any copy of a key finds every fix of that key, and only that key", () => {
+  // fix('{"a":1,"a":2,"a":3,"b":1,"b":2}', "json", true): only a key's first fix lists its copies.
   const fixes = [
-    { rule: "duplicate-key", index: 1, safe: false },
-    { rule: "duplicate-key", index: 7, safe: false },
+    { rule: "duplicate-key", index: 1, safe: false, key: 7, problems: [7, 13] },
+    { rule: "duplicate-key", index: 7, safe: false, key: 7, problems: [] },
+    { rule: "duplicate-key", index: 19, safe: false, key: 25, problems: [25] },
   ];
-  const problems = [
-    { rule: "duplicate-key", index: 7, related: [{ index: 1 }] },
-    { rule: "duplicate-key", index: 13, related: [{ index: 1 }] },
-  ];
-  assert.deepEqual(fixesFor(problems[1], fixes, problems), fixes);
-  assert.deepEqual(fixesFor(problems[0], fixes, problems), fixes);
-});
-
-test("a trailing comma's fix is the comma before the bracket it is reported at", () => {
-  const fixes = [{ rule: "syntax", index: 5, safe: true }, { rule: "syntax", index: 20, safe: true }];
-  const p = { rule: "syntax", index: 6, message: "trailing comma before `]` is not allowed in json", related: [] };
-  assert.deepEqual(fixesFor(p, fixes), [fixes[0]]);
-  assert.deepEqual(fixesFor({ ...p, index: 21 }, fixes), [fixes[1]]);
-  assert.deepEqual(fixesFor({ ...p, index: 4 }, fixes), []);
+  const p = (index) => ({ rule: "duplicate-key", index, message: "", related: [] });
+  assert.deepEqual(fixesFor(p(13), fixes), [fixes[0], fixes[1]]);
+  assert.deepEqual(fixesFor(p(7), fixes), [fixes[0], fixes[1]]);
+  assert.deepEqual(fixesFor(p(25), fixes), [fixes[2]]);
 });
 
 test("a summary counts the fixes by kind", () => {

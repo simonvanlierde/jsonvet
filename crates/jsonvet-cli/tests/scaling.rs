@@ -9,28 +9,18 @@
     reason = "a broken test setup should fail the test loudly"
 )]
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
+
+mod common;
+
+use common::{clean_command, workdir};
 
 /// The largest allowed ratio between the counts at 10n and at n.
 const MAX_RATIO: u64 = 15;
 
-/// A fresh directory holding `files`, inside the target directory so the config search stops
-/// at its `.git`.
-fn workdir(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("scaling-{name}"));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join(".git")).expect("create the directory");
-    for (file, text) in files {
-        fs::write(dir.join(file), text).expect("write file");
-    }
-    dir
-}
-
 /// The instructions one run of `program` takes, as valgrind counts them.
 fn instructions(program: &Path, args: &[&str], dir: &Path) -> u64 {
-    let out = Command::new("valgrind")
+    let out = clean_command("valgrind")
         .args([
             "--tool=cachegrind",
             "--cache-sim=no",
@@ -39,7 +29,6 @@ fn instructions(program: &Path, args: &[&str], dir: &Path) -> u64 {
         .arg(program)
         .args(args)
         .current_dir(dir)
-        .env_remove("GITHUB_ACTIONS")
         .output()
         .expect("valgrind on PATH: install it to run the scaling tests");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -95,8 +84,8 @@ fn assert_flat(n: usize, run: impl Fn(usize) -> u64) {
 }
 
 /// Run jsonvet with `--schema schema.json` on `text` as `file`.
-fn with_schema(name: &str, schema: &str, text: &str) -> u64 {
-    let dir = workdir(name, &[("schema.json", schema), ("file.json", text)]);
+fn with_schema(schema: &str, text: &str) -> u64 {
+    let dir = workdir(&[("schema.json", schema), ("file.json", text)]);
     instructions(
         Path::new(env!("CARGO_BIN_EXE_jsonvet")),
         &["--schema", "schema.json", "file.json"],
@@ -106,10 +95,7 @@ fn with_schema(name: &str, schema: &str, text: &str) -> u64 {
 
 /// Run jsonvet on `text` as `file`, with `args` before it.
 fn jsonvet(file: &str, text: &str, args: &[&str]) -> u64 {
-    let dir = workdir(
-        file,
-        &[(file, text), ("schema.json", r#"{"type": "object"}"#)],
-    );
+    let dir = workdir(&[(file, text), ("schema.json", r#"{"type": "object"}"#)]);
     let mut args = args.to_vec();
     args.push(file);
     instructions(Path::new(env!("CARGO_BIN_EXE_jsonvet")), &args, &dir)
@@ -200,7 +186,7 @@ fn schema_errors_past_the_first_100() {
         defs.join(", ")
     );
     assert_flat(200, |n| {
-        with_schema("errors", &schema, &format!("[{}]", vec!["0"; n].join(",")))
+        with_schema(&schema, &format!("[{}]", vec!["0"; n].join(",")))
     });
 }
 
@@ -214,7 +200,7 @@ fn schema_keys_too_costly_for_a_pattern_past_the_first_100() {
         let keys: Vec<String> = (0..n)
             .map(|i| format!("\"{}!{i}\": {i}", "a".repeat(30)))
             .collect();
-        with_schema("costly-keys", schema, &format!("{{{}}}", keys.join(", ")))
+        with_schema(schema, &format!("{{{}}}", keys.join(", ")))
     });
 }
 
@@ -234,7 +220,7 @@ fn schema_refs_to_many_ids() {
             defs.join(", "),
             refs.join(", ")
         );
-        with_schema("ids", &schema, "{}")
+        with_schema(&schema, "{}")
     });
 }
 
@@ -246,10 +232,7 @@ fn json5_hex_numbers_in_the_diff_json5_target() {
     let target = std::env::var_os("JSONVET_DIFF_JSON5")
         .expect("JSONVET_DIFF_JSON5 names the diff_json5 binary, built without cargo fuzz");
     assert_linear(5_000, |n| {
-        let dir = workdir(
-            "hex",
-            &[("hex.json5", &format!("[{}]", vec!["0x11"; n].join(",")))],
-        );
+        let dir = workdir(&[("hex.json5", &format!("[{}]", vec!["0x11"; n].join(",")))]);
         instructions(Path::new(&target), &["hex.json5"], &dir)
     });
 }
@@ -271,7 +254,7 @@ fn walk_with_patterns(patterns: usize, files: usize) -> u64 {
     let names: Vec<String> = (0..files).map(|i| format!("f{i}.json")).collect();
     let mut tree: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "{}")).collect();
     tree.push(("jsonvet.toml", &config));
-    let dir = workdir("patterns", &tree);
+    let dir = workdir(&tree);
     instructions(Path::new(env!("CARGO_BIN_EXE_jsonvet")), &["."], &dir)
 }
 
@@ -301,12 +284,7 @@ fn fmt_check_in_nested_folders(files: usize) -> u64 {
         .collect();
     let mut tree: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "{\"a\": 1}\n")).collect();
     tree.push((".editorconfig", "root = true\n[*.json]\nindent_size = 2\n"));
-    let dir = workdir("fmt-nested", &[]);
-    for (file, text) in &tree {
-        let path = dir.join(file);
-        fs::create_dir_all(path.parent().expect("a parent")).expect("create the folder");
-        fs::write(path, text).expect("write file");
-    }
+    let dir = workdir(&tree);
     instructions(
         Path::new(env!("CARGO_BIN_EXE_jsonvet")),
         &["fmt", "--check", "."],

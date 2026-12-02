@@ -195,39 +195,67 @@ function mark(d, problems) {
   r.setAttribute("aria-label", [nameOf(d), summary(count).toLowerCase(), at].filter(Boolean).join(", "));
 }
 
-// Sets each row in `element`. `cols`, when given, maps a row to the offsets in it that a problem
-// points at, each with its severity and kind: those tokens get a proofreader's mark, and the row
-// ends in an empty span that a leader line starts from.
-function lines(element, texts, cols, numbers) {
-  element.replaceChildren(...texts.map((t, i) => {
-    const div = document.createElement("div");
-    const n = numbers?.get(i + 1);
-    if (n) div.dataset.n = n;
-    const at = cols?.get(i + 1);
-    if (!at) {
-      div.textContent = t;
-      return div;
-    }
-    let last = 0;
-    let prev;
-    for (const [offset, { severity, kind }] of [...at].sort((a, b) => a[0] - b[0])) {
-      // A mark that starts inside the one before cuts that one short, so both show.
-      if (offset < last) {
-        prev.mark.textContent = t.slice(prev.offset, offset);
-        last = offset;
-      }
-      // A problem at the end of a row marks the space after its last character.
-      const end = offset < t.length ? tokenEnd(t, offset) : offset;
-      const text = offset < t.length ? t.slice(offset, end) : " ";
-      const cls = [severity, kind, text === "\uFEFF" && "zero"].filter(Boolean).join(" ");
-      const mark = el("mark", cls, text);
-      div.append(t.slice(last, offset), mark);
-      prev = { mark, offset };
-      last = end;
-    }
-    div.append(t.slice(last), el("span", "eol"));
+// One layer row: `t` with a proofreader's mark on each token in `at` (offset to severity and
+// kind), and an empty span at the end that a leader line starts from.
+function layerRow(t, at) {
+  const div = document.createElement("div");
+  if (!at) {
+    div.textContent = t;
     return div;
-  }));
+  }
+  let last = 0;
+  let prev;
+  for (const [offset, { severity, kind }] of [...at].sort((a, b) => a[0] - b[0])) {
+    // A mark that starts inside the one before cuts that one short, so both show.
+    if (offset < last) {
+      prev.mark.textContent = t.slice(prev.offset, offset);
+      last = offset;
+    }
+    // A problem at the end of a row marks the space after its last character.
+    const end = offset < t.length ? tokenEnd(t, offset) : offset;
+    const text = offset < t.length ? t.slice(offset, end) : " ";
+    const cls = [severity, kind, text === "\uFEFF" && "zero"].filter(Boolean).join(" ");
+    const mark = el("mark", cls, text);
+    div.append(t.slice(last, offset), mark);
+    prev = { mark, offset };
+    last = end;
+  }
+  div.append(t.slice(last), el("span", "eol"));
+  return div;
+}
+
+// Sets the layer's rows, keeping the rows before and after the changed stretch as they are, so a
+// keystroke touches a few nodes and not one per line. A row's `key` is what it was built from.
+function setLayer(texts, cols) {
+  const keys = texts.map((t, i) => {
+    const at = cols.get(i + 1);
+    return at ? `${t}\0${JSON.stringify([...at].sort((a, b) => a[0] - b[0]))}` : t;
+  });
+  const old = [...layer.children];
+  let head = 0;
+  while (head < keys.length && head < old.length && old[head].key === keys[head]) head++;
+  let tail = 0;
+  while (tail < keys.length - head && tail < old.length - head && old[old.length - 1 - tail].key === keys[keys.length - 1 - tail]) tail++;
+  const after = tail ? old[old.length - tail] : null;
+  for (let i = old.length - tail - 1; i >= head; i--) old[i].remove();
+  const fresh = document.createDocumentFragment();
+  for (let i = head; i < keys.length - tail; i++) {
+    const div = layerRow(texts[i], cols.get(i + 1));
+    div.key = keys[i];
+    fresh.append(div);
+  }
+  if (fresh.hasChildNodes()) layer.insertBefore(fresh, after);
+}
+
+// Sets the gutter's rows, one number each. The row numbers never change, so only rows at the end
+// come or go; the problem numbers in `data-n` are set where they differ.
+function setGutter(count, numbers) {
+  while (gutter.children.length > count) gutter.lastChild.remove();
+  for (let i = gutter.children.length; i < count; i++) gutter.append(el("div", "", String(i + 1)));
+  for (const [i, div] of [...gutter.children].entries()) {
+    const n = numbers.get(i + 1);
+    if (div.dataset.n !== n) n === undefined ? delete div.dataset.n : (div.dataset.n = n);
+  }
 }
 
 // Lights the rows a problem names, and its leader, while its note has the pointer or focus.
@@ -315,7 +343,7 @@ function note(p, n, problems) {
   ruleItem.append(rule);
   meta.append(ruleItem);
   if (relText) meta.append(el("span", "", relText));
-  const own = fixesFor(p, fixes ?? [], problems);
+  const own = fixesFor(p, fixes ?? []);
   if (own.length) {
     const slot = el("span");
     if (own.every((f) => f.safe) || fixValues.unsafe) {
@@ -395,9 +423,11 @@ function run() {
       put(p.row, p.index - starts[p.row - 1], p.severity, p.rule === "syntax" ? "at" : "dele");
       for (const r of p.related) put(r.row, r.index - starts[r.row - 1], p.severity, "rel");
     });
+    // A row whose note was replaced under the pointer never gets its pointerleave.
+    for (const row of document.querySelectorAll(".layer .active, .gutter .active")) row.classList.remove("active");
     const texts = text.split("\n");
-    lines(layer, texts, cols);
-    lines(gutter, texts.map((_, i) => String(i + 1)), null, numbers);
+    setLayer(texts, cols);
+    setGutter(texts.length, numbers);
   }
   const items = shown.map((p, i) => note(p, i + 1, problems));
   if (problems.length > MAX_ITEMS) items.push(el("li", "more", `and ${problems.length - MAX_ITEMS} more`));
@@ -466,10 +496,8 @@ function others(text, long) {
     for (const d of rest) mark(d, null);
     return;
   }
-  const all = () => {
-    const results = radios.map((r) => check(text, r.dataset.dialect));
-    radios.forEach((r, i) => r.dataset.dialect !== dialect && mark(r.dataset.dialect, JSON.parse(results[i])));
-  };
+  // `run` marked the current dialect from the check it just made.
+  const all = () => rest.forEach((d) => mark(d, JSON.parse(check(text, d))));
   if (firstCheck) all();
   else othersTimer = setTimeout(all, 300);
   firstCheck = false;

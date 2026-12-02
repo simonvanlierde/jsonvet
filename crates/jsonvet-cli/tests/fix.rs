@@ -9,48 +9,26 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::process::Stdio;
 
+mod common;
+
+use common::read;
+
+/// A [`common::workdir`] whose plain `.json` files are checked as JSON, not the JSON5 default.
 fn workdir(files: &[(&str, &str)]) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "fix-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join(".git")).expect("mark the repository root");
-    // A plain `.json` file is checked as JSON5 by default.
+    let dir = common::workdir(files);
     fs::write(
         dir.join("jsonvet.toml"),
         "dialects = [{ dialect = \"json\", files = \"*.json\" }]\n",
     )
     .expect("write config");
-    for (name, text) in files {
-        fs::write(dir.join(name), text).expect("write file");
-    }
     dir
-}
-
-fn command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_jsonvet"));
-    for var in [
-        "NO_COLOR",
-        "FORCE_COLOR",
-        "GITHUB_ACTIONS",
-        "LC_ALL",
-        "LC_MESSAGES",
-        "LANG",
-    ] {
-        command.env_remove(var);
-    }
-    command
 }
 
 /// Exit code, stdout and stderr.
 fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
-    let out = command()
+    let out = common::jsonvet_command()
         .args(args)
         .current_dir(dir)
         .output()
@@ -63,7 +41,7 @@ fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
 }
 
 fn run_stdin(dir: &Path, args: &[&str], input: &str) -> (i32, String, String) {
-    let mut child = command()
+    let mut child = common::jsonvet_command()
         .args(args)
         .current_dir(dir)
         .stdin(Stdio::piped())
@@ -80,10 +58,6 @@ fn run_stdin(dir: &Path, args: &[&str], input: &str) -> (i32, String, String) {
         String::from_utf8(out.stdout).expect("UTF-8 output"),
         String::from_utf8(out.stderr).expect("UTF-8 errors"),
     )
-}
-
-fn read(dir: &Path, name: &str) -> String {
-    fs::read_to_string(dir.join(name)).expect("read file")
 }
 
 #[test]
@@ -273,7 +247,7 @@ fn a_write_keeps_the_mode_leaves_no_temp_file_and_follows_a_symlink() {
 fn a_temp_name_taken_by_another_file_is_left_alone() {
     let dir = workdir(&[("c.json", "[1,]")]);
     // The shell's pid is the child's after `exec`, and the first name it tries ends in `-0`.
-    let out = Command::new("sh")
+    let out = std::process::Command::new("sh")
         .args([
             "-c",
             "echo keep > .c.json.jsonvet-$$-0; exec \"$0\" --fix c.json",
@@ -321,7 +295,7 @@ fn a_run_that_fixes_nothing_prints_what_a_run_without_fix_prints() {
         ("text", true),
     ] {
         let go = |fix: bool| {
-            let mut command = command();
+            let mut command = common::jsonvet_command();
             command.arg(format!("--format={format}")).args(files);
             if fix {
                 command.arg("--fix");
@@ -358,7 +332,7 @@ fn a_stderr_that_cannot_be_written_exits_2_with_the_fixed_text() {
             .write(true)
             .open("/dev/full")
             .expect("open /dev/full");
-        let mut child = command()
+        let mut child = common::jsonvet_command()
             .args(args)
             .current_dir(&dir)
             .stdin(Stdio::piped())

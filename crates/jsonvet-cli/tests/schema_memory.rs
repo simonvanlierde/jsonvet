@@ -8,10 +8,12 @@
 )]
 
 use std::ffi::OsString;
-use std::fmt::Write;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::path::PathBuf;
+
+mod common;
+
+use common::{counting, record, rows_to_bytes};
 
 use jsonvet_cli::Terminal;
 use peak_alloc::PeakAlloc;
@@ -32,40 +34,15 @@ const MAX_BYTES_PER_BYTE: usize = 14;
 /// takes 1 byte per byte, the file's text. Parts that kept their events would take 17.
 const MAX_JSON_LINES_BYTES_PER_BYTE: usize = 4;
 
-/// Held by each test from its start, so tests on other threads do not add to its peak.
-static COUNTING: Mutex<()> = Mutex::new(());
-
-/// Take `COUNTING`. A test that panicked holding it freed what it held, so the count is still
-/// sound.
-fn counting() -> MutexGuard<'static, ()> {
-    COUNTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// A fresh folder for the test `name`, marked as a repository so the project ends there.
+/// A fresh folder for the test `name`.
 fn folder(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("schema-memory-{name}"));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join(".git")).expect("create the directory");
-    dir
+    common::folder("schema-memory", name)
 }
 
-/// Rows as the CodSpeed cases write them, small records of numbers, strings and arrays, after
-/// `open` and joined by `between`, to at least `bytes` bytes, then `close`.
+/// Rows of [`record`]s, after `open` and joined by `between`, to at least `bytes` bytes, then
+/// `close`.
 fn rows(bytes: usize, open: &str, between: &str, close: &str) -> String {
-    let mut text = String::from(open);
-    let mut i = 0;
-    while text.len() < bytes {
-        if i > 0 {
-            text.push_str(between);
-        }
-        write!(text, "{{\"x\": {i}, \"y\": [{i}, \"s\"], \"t\": \"text\"}}")
-            .expect("write to a string");
-        i += 1;
-    }
-    text.push_str(close);
-    text
+    rows_to_bytes(bytes, open, between, close, record)
 }
 
 /// The peak heap of one `--schema` run against `schema` on a generated 10 MB array, or JSON Lines

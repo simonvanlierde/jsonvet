@@ -8,34 +8,19 @@
 
 use std::fs;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// A fresh directory for one test, inside the target directory and marked as a repository root
-/// so no config file above it applies.
-fn workdir(files: &[(&str, &str)]) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "fmt-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    for (name, text) in files {
-        let path = dir.join(name);
-        fs::create_dir_all(path.parent().expect("a parent")).expect("create dirs");
-        fs::write(path, text).expect("write file");
-    }
-    fs::create_dir_all(dir.join(".git")).expect("mark the repository root");
-    dir
-}
+mod common;
+
+use common::{read, workdir};
 
 /// Run jsonvet in `dir` with `input` on standard input: exit code, stdout, stderr.
 fn run(dir: &Path, args: &[&str], input: &str) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_jsonvet"));
     // Settings from the machine running the tests must not apply. The user config lives in
     // `dir/.config` on every OS: through HOME elsewhere, through APPDATA on Windows.
+    common::clean_env(&mut command);
     command
         .env_remove("XDG_CONFIG_HOME")
         .env("HOME", dir)
@@ -59,10 +44,6 @@ fn run(dir: &Path, args: &[&str], input: &str) -> (i32, String, String) {
         String::from_utf8(out.stdout).expect("UTF-8 output"),
         String::from_utf8(out.stderr).expect("UTF-8 errors"),
     )
-}
-
-fn read(dir: &Path, name: &str) -> String {
-    fs::read_to_string(dir.join(name)).expect("read file")
 }
 
 const UGLY: &str = "{\"a\":[1,2], // c\n\"b\":{\"c\":null}}";

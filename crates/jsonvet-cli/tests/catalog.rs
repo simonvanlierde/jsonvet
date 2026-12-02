@@ -7,6 +7,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod common;
+
 const CATALOG: &str = "https://www.schemastore.org/api/json/catalog.json";
 const SCHEMA: &str = "https://www.schemastore.org/jsonvet-test.json";
 
@@ -61,7 +63,7 @@ fn setup() -> PathBuf {
 }
 
 fn run(path: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_jsonvet"))
+    common::clean_env(&mut Command::new(env!("CARGO_BIN_EXE_jsonvet")))
         .current_dir(path)
         .env("XDG_CACHE_HOME", path.join("cache"))
         .env("LANG", "C")
@@ -182,7 +184,7 @@ fn an_unusable_catalog_schema_after_stdin_diagnostics_adds_no_second_json_docume
         "schemas = [{files = 'in.json', schema = 'local.json'}]\n",
     )
     .expect("config");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_jsonvet"))
+    let mut child = common::clean_env(&mut Command::new(env!("CARGO_BIN_EXE_jsonvet")))
         .current_dir(&path)
         .env("XDG_CACHE_HOME", path.join("cache"))
         .args([

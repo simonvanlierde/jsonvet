@@ -4,7 +4,8 @@ name: ci
 # that already passed on the pull request's head.
 # The weekly run exists for the caches: a pull request restores them but never saves one (an
 # entry saved on a PR is visible to that PR alone and crowds out the rest), so the run on main
-# is what writes the entries every pull request starts from. It also keeps the workflow enabled.
+# is what writes the entries every pull request starts from. It also keeps the workflow enabled,
+# and its `cargo deny` catches a new RustSec advisory against Cargo.lock without waiting for a PR.
 on:
   pull_request:
   schedule:
