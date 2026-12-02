@@ -1,6 +1,6 @@
 # Editors
 
-Set up jsonvet in VS Code, Neovim, Helix or another editor to see problems as you type and apply
+Set up jsonvet in VS Code, Neovim, Helix, Zed or another editor to see problems as you type and apply
 fixes. The language server (`jsonvet lsp`) speaks the Language Server Protocol on standard input
 and output.
 
@@ -109,6 +109,31 @@ language-servers = ["jsonvet"]
 
 Listing jsonvet alone replaces Helix's default JSON server, so problems do not show twice. Helix
 treats `.jsonl` files as `json`, so they are covered. It has no JWCC language.
+
+## Zed
+
+Zed starts only the language servers that it or an extension registers, so keep the name
+`json-language-server`, its built-in server for JSON and JSONC, and point it at jsonvet in
+`settings.json`:
+
+```json
+{
+  "lsp": {
+    "json-language-server": {
+      "binary": { "path": "jsonvet", "arguments": ["lsp"] }
+    }
+  },
+  "languages": {
+    "JSON": { "formatter": "language_server" },
+    "JSONC": { "formatter": "language_server" }
+  }
+}
+```
+
+This replaces Zed's JSON server, so problems do not show twice, and Zed's schema completion and
+hover for JSON go with it. The `formatter` lines make Format Document use `jsonvet fmt` instead of
+Prettier. If Zed cannot find `jsonvet`, give the full path. JSON5 and JSON Lines files are not
+covered, as only the JSON and JSONC languages use that server.
 
 ## Other editors
 

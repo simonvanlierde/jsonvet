@@ -121,7 +121,7 @@ A folder stands for the JSON-like files under it, skipping hidden and ignored fi
 standard input. The [reference](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#fixing)
 covers `--fix`, [formatting](https://github.com/simonvanlierde/jsonvet/blob/main/docs/format.md)
 covers `jsonvet fmt`, and [editors](https://github.com/simonvanlierde/jsonvet/blob/main/docs/editors.md)
-covers `jsonvet lsp` in Neovim, Helix and other editors, and building the VS Code extension.
+covers `jsonvet lsp` in Neovim, Helix, Zed and other editors, and building the VS Code extension.
 `jsonvet --help` lists every option, and the
 [reference](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md) has the details.
 

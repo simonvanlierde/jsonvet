@@ -12,11 +12,9 @@ The list covers the year to October 2027 in rough order, with no release dates. 
 1. **Listings in linter registries and tool managers:** aqua and Trunk first, then MegaLinter.
 2. **Faster scanning** of numbers, non-ASCII strings and many small files
    ([#353](https://github.com/simonvanlierde/jsonvet/issues/353)).
-3. **Zed setup** for the language server
-   ([#355](https://github.com/simonvanlierde/jsonvet/issues/355)).
-4. **Completion and hover from the schema** in `jsonvet lsp`
+3. **Completion and hover from the schema** in `jsonvet lsp`
    ([#354](https://github.com/simonvanlierde/jsonvet/issues/354)).
-5. **More ways to install.** A Homebrew tap
+4. **More ways to install.** A Homebrew tap
    ([#209](https://github.com/simonvanlierde/jsonvet/issues/209)), then conda-forge, winget,
    nixpkgs, AUR and mise ([#210](https://github.com/simonvanlierde/jsonvet/issues/210)). Each
    channel installs the release archives or wheels, so it follows a release.

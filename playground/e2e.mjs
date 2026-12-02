@@ -144,7 +144,11 @@ const tests = {
   },
 
   async "one keystroke in 5,000 lines touches a few nodes"(page) {
-    await page.fill("#input", `[\n${"1,\n".repeat(4997)}1\n]`);
+    // Not page.fill: Chrome's insertText slows down with every newline, and 5,000 of them took over 30 s.
+    await page.locator("#input").evaluate((input) => {
+      input.value = `[\n${"1,\n".repeat(4997)}1\n]`;
+      input.dispatchEvent(new Event("input"));
+    });
     await page.waitForFunction(() => document.getElementById("layer").children.length === 5000);
     await page.evaluate(() => new Promise((done) => setTimeout(done, 500)));
     // A record and each node it adds or removes count: replacing every row is thousands.
