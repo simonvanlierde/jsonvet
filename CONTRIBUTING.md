@@ -290,7 +290,7 @@ The release pull request changes `Cargo.toml` and `Cargo.lock`, so `wheels-check
 wheels on it. Look at its `wheels / wheels (...)` checks before you tag. They cannot be required
 checks, because the workflow only runs for some paths.
 
-A pre-release has a `-` in its tag (`v3.1.0-rc.1`). cargo-release bumps only the crates and the bindings lockfile for one.
+A pre-release has a `-` in its tag (`v3.1.0-rc.1`). cargo-release bumps only the crates for one.
 Edit the other places by hand. Use the PEP 440 form (`4.1.0rc1`) in `setup.py`. The extension
 is not published for a pre-release.
 

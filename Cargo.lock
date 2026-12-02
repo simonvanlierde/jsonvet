@@ -702,6 +702,7 @@ dependencies = [
  "annotate-snippets",
  "dhat",
  "ec4rs",
+ "globset",
  "gungraun",
  "ignore",
  "insta",

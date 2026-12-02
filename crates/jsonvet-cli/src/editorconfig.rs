@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ec4rs::property::{IndentSize, IndentStyle, MaxLineLen};
+use ec4rs::property::{IndentSize, IndentStyle, MaxLineLen, TabWidth};
 use ec4rs::{ConfigParser, Properties, PropertiesSource, Section};
 use jsonvet::Indent;
 
@@ -100,12 +100,17 @@ fn resolve(mut props: Properties) -> Style {
         value.filter_unset_mut();
     }
     let size_is_tab = matches!(props.get::<IndentSize>(), Ok(IndentSize::UseTabWidth));
-    // `indent_size = tab` takes `tab_width`, and a `tab_width` alone sets `indent_size`.
-    props.use_fallbacks();
-    let spaces = match props.get::<IndentSize>() {
-        Ok(IndentSize::Value(n)) if n <= 16 => Some(Indent::Spaces(n)),
+    // Only `indent_size = tab` takes `tab_width`: a `tab_width` alone sets no indent, as in
+    // editorconfig-core-c.
+    let size = match props.get::<IndentSize>() {
+        Ok(IndentSize::Value(n)) => Some(n),
+        Ok(IndentSize::UseTabWidth) => match props.get::<TabWidth>() {
+            Ok(TabWidth::Value(n)) => Some(n),
+            _ => None,
+        },
         _ => None,
     };
+    let spaces = size.filter(|&n| n <= 16).map(Indent::Spaces);
     let indent = match props.get::<IndentStyle>() {
         Ok(IndentStyle::Tabs) => Some(Indent::Tab),
         Ok(IndentStyle::Spaces) => spaces,
@@ -253,6 +258,15 @@ mod tests {
         );
         assert_eq!(style("a.json", "[*]\nmax_line_length = off\n").width, None);
         assert_eq!(style("a.json", "[*]\nmax_line_length = 0\n").width, None);
+        assert_eq!(style("a.json", "[*]\ntab_width = 8\n").indent, None);
+        assert_eq!(
+            style(
+                "a.json",
+                "[*]\nindent_size = 2\nindent_size = unset\ntab_width = 4\n"
+            )
+            .indent,
+            None
+        );
         assert_eq!(style("a.json", "[*]\nindent_size = 17\n").indent, None);
         assert_eq!(
             style("a.json", "[*]\nindent_style = bogus\nindent_size = 4\n").indent,

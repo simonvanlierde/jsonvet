@@ -53,6 +53,7 @@ ignore = "0.4.33"
 annotate-snippets = "0.12.17"
 memchr = "2.8.3"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+globset = "0.4.22"
 # `.editorconfig` for `jsonvet fmt`: sections, globs, `root` and `unset` as the spec has them.
 ec4rs = { version = "1.2.0", default-features = false, features = ["allow-empty-values"] }
 
