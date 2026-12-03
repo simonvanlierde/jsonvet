@@ -64,28 +64,28 @@ fn recovery_does_not_change_fix_or_format() {
 #[test]
 fn an_unfixable_file_keeps_its_recovered_diagnostics() {
     let text = "?\n?\n";
-    for config in [
-        Config::new(Dialect::JsonLines),
-        Config::new(Dialect::Json).max_syntax_errors(100),
-    ] {
+    for dialect in [Dialect::JsonLines, Dialect::Json] {
+        let config = Config::new(dialect).max_syntax_errors(1);
         let known = try_fix(text, &config, false, None)
             .expect_err("no fix")
             .expect("one pass gives the complete report");
         assert_eq!(known, check(text, &config).problems());
     }
-    for text in [text, "[1,]\n?\n"] {
-        for cap in [1, 2, 100] {
-            let config = Config::new(Dialect::JsonLines).max_syntax_errors(cap);
-            let known = try_fix(text, &config, false, None).expect_err("no fix");
-            let report = match known {
-                Some(problems) => jsonvet::report(text, problems, &config),
-                None => check(text, &config),
-            };
-            assert_eq!(
-                report.problems(),
-                check(text, &config).problems(),
-                "{text:?} at cap {cap}"
-            );
+    for dialect in [Dialect::JsonLines, Dialect::Json] {
+        for text in [text, "[1,]\n?\n"] {
+            for cap in [1, 2, 100] {
+                let config = Config::new(dialect).max_syntax_errors(cap);
+                let known = try_fix(text, &config, false, None).expect_err("no fix");
+                let report = match known {
+                    Some(problems) => jsonvet::report(text, problems, &config),
+                    None => check(text, &config),
+                };
+                assert_eq!(
+                    report.problems(),
+                    check(text, &config).problems(),
+                    "{text:?} at cap {cap}"
+                );
+            }
         }
     }
 }
@@ -117,16 +117,14 @@ fn assert_escape_recovery(text: &str, from: &str, to: &str) {
     let Some(next) = oracle.problems().iter().find(|p| p.rule() == Rule::Syntax) else {
         panic!("expected a second syntax error");
     };
-    for config in [cap2, cap1.clone().max_syntax_errors(100)] {
-        let report = check(text, &config);
-        assert_eq!(report.passed(), first.passed());
-        assert_eq!(
-            report.problems().strip_prefix(first.problems()),
-            Some(std::slice::from_ref(next)),
-            "input starts {:?}",
-            text.chars().take(100).collect::<String>()
-        );
-    }
+    let report = check(text, &cap2);
+    assert_eq!(report.passed(), first.passed());
+    assert_eq!(
+        report.problems().strip_prefix(first.problems()),
+        Some(std::slice::from_ref(next)),
+        "input starts {:?}",
+        text.chars().take(100).collect::<String>()
+    );
     let Some(original) = first.problems().iter().find(|p| p.rule() == Rule::Syntax) else {
         panic!("expected a first syntax error");
     };
@@ -153,8 +151,7 @@ fn strict_json_recovers_from_one_invalid_escape_in_a_key_or_value() {
             r#"{"p":0,"p":1,"items":["café\q",{"d":0,"d":1,"bad": }]}"#,
             r#"{"items":[{"wrong\q":1,"bad": }]}"#,
             r#"["first\q\"x","second\z","third\w"]"#,
-            "{\"a\": \"bad\\qline\n",
-            r#"{"a":"bad\q""#,
+            r#"{"a":"bad\q","b":[7"#,
         ] {
             assert_escape_recovery(&format!("{opening}{broken}{closing}"), r"\q", r"\/");
         }
@@ -178,14 +175,13 @@ fn strict_json_recovery_does_not_read_past_its_scratch_limit() {
     );
     assert_escape_recovery(&late, r"\q", r"\/");
     let boundary = |size| format!("[\"bad\\q\",?,\"{}\"]", "a".repeat(size));
-    // The restarted array and quote add two bytes to the seven fixed suffix bytes.
+    // The original escape and fixed suffix span nine bytes.
     assert_escape_recovery(&boundary((64 << 10) - 9), r"\q", r"\/");
     for text in [
         boundary((64 << 10) - 8),
         boundary(64 << 10),
         r#"["only\q",0]"#.to_owned(),
         r"{\q:0}".to_owned(),
-        r#"["incomplete\u12",?]"#.to_owned(),
     ] {
         assert_eq!(
             check(&text, &cap1).problems(),
@@ -223,9 +219,16 @@ fn strict_json_recovery_adds_no_events_or_edits() {
     assert_eq!(format_report.problems(), first.problems());
     for dialect in Dialect::ALL.iter().copied().filter(|&d| d != Dialect::Json) {
         let config = Config::new(dialect);
+        let first = check(text, &config);
+        let later = check(text, &config.clone().max_syntax_errors(2));
+        assert!(later.problems().starts_with(first.problems()));
         assert_eq!(
-            check(text, &config).problems(),
-            check(text, &config.clone().max_syntax_errors(2)).problems()
+            later.problems().len(),
+            if matches!(dialect, Dialect::JsonLines | Dialect::Json5) {
+                1
+            } else {
+                2
+            }
         );
     }
 }

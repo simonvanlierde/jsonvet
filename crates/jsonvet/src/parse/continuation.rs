@@ -1,0 +1,284 @@
+//! Syntax-only continuation on the original input. The first pass owns every other finding.
+
+use super::{Container, Frame, Parser, Resume, State, Stopped, is_json5_space, line_comment_end};
+use crate::problem::{Detail, SyntaxKind};
+use crate::{Config, Dialect, Problem, recover};
+
+const WORK_BYTES: usize = 64 * 1024;
+
+#[cold]
+pub(super) fn append<'a>(
+    text: &'a str,
+    config: &Config,
+    mut at: Resume,
+    stack: Vec<Frame<'a>>,
+    depth: usize,
+    first: Problem,
+    problems: &mut Vec<Problem>,
+) {
+    let start = at.token_start.unwrap_or(first.offset()).max(first.offset());
+    // Keep real EOF semantics. Do not feed the grammar an artificially truncated token.
+    if text.len() - start > WORK_BYTES {
+        return;
+    }
+    let mut parser = Parser::<false>::new(text, start, &recover::syntax_only(config), None, None);
+    parser.stack = stack;
+    parser.depth = depth;
+    let mut recovery = Recovery {
+        parser,
+        work: WORK_BYTES,
+    };
+    let mut failure = first;
+    let mut last = failure.offset();
+    let mut left = config.max_syntax_errors - 1;
+    loop {
+        let Some(mut state) = recovery.resume(at, &failure) else {
+            return;
+        };
+        let mut value_end = if at.token_start.is_some() {
+            recovery.parser.pos
+        } else {
+            at.value_end
+        };
+        // A repair is not evidence that the next error is independent. A real grammar step is.
+        let mut advanced = false;
+        loop {
+            match recovery.parser.document_step(state, value_end) {
+                Ok(None) => return,
+                Ok(Some(next)) => {
+                    advanced = true;
+                    state = next;
+                    value_end = recovery.parser.pos;
+                }
+                Err(Stopped { fail, at: stopped }) => {
+                    failure = recovery.parser.syntax_problem(fail);
+                    if advanced && failure.offset() > last {
+                        last = failure.offset();
+                        left -= 1;
+                        if left == 0 {
+                            problems.push(failure);
+                            return;
+                        }
+                        problems.push(failure.clone());
+                    }
+                    at = stopped;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+struct Recovery<'a> {
+    parser: Parser<'a, 'a, false>,
+    // Count repairs and examined ancestors, even when quiet mode doesn't emit a diagnostic.
+    work: usize,
+}
+
+impl Recovery<'_> {
+    fn resume(&mut self, at: Resume, problem: &Problem) -> Option<State> {
+        self.work = self.work.checked_sub(1)?;
+        let Detail::Syntax(error) = &problem.detail else {
+            return None;
+        };
+        let kind = &error.kind;
+        if matches!(
+            kind,
+            SyntaxKind::UnterminatedString
+                | SyntaxKind::UnterminatedComment
+                | SyntaxKind::Unclosed { .. }
+                | SyntaxKind::UnexpectedEnd { .. }
+                | SyntaxKind::TooDeep { .. }
+        ) {
+            return None;
+        }
+        let parser = &mut self.parser;
+        let Some(token) = at.token_start else {
+            parser.pos = comment_end(parser.text, problem.offset(), parser.dialect)?;
+            return Some(at.state);
+        };
+        if at.state == State::Done {
+            return None;
+        }
+        let byte = *parser.bytes.get(token)?;
+        parser.pos = token;
+        if let SyntaxKind::TrailingComma { close, .. } = *kind {
+            return parser.close(close, false).ok();
+        }
+        if let Some(container) = match byte {
+            b']' => Some(Container::Array),
+            b'}' => Some(Container::Object),
+            _ => None,
+        } {
+            for index in (0..parser.depth).rev() {
+                self.work = self.work.checked_sub(1)?;
+                if parser.stack[index].container == container {
+                    parser.depth = index;
+                    parser.pos += 1;
+                    return Some(parser.state_after_value());
+                }
+            }
+            // This closer does not belong to an open container. Leave the frames in place.
+            parser.pos += 1;
+            return Some(at.state);
+        }
+        match at.state {
+            State::AfterValue => {
+                let object = parser.top()?.container == Container::Object;
+                if matches!(kind, SyntaxKind::MissingComma) || starts_slot(parser, byte, object) {
+                    // Insert the separator in the grammar, not in the source.
+                    Some(if object {
+                        State::ObjectNext
+                    } else {
+                        State::ArrayNext
+                    })
+                } else if matches!(byte, b'[' | b'{') {
+                    // Inside an object this is neither a key nor a reliable skip point.
+                    None
+                } else {
+                    parser.pos = token_end(parser, token)?;
+                    Some(State::AfterValue)
+                }
+            }
+            State::Colon if starts_slot(parser, byte, false) => Some(State::Value),
+            State::Colon => {
+                let (end, next) = member_boundary(parser, token)?;
+                parser.pos = end;
+                Some(next)
+            }
+            State::ObjectFirst | State::ObjectNext => {
+                if matches!(byte, b'"' | b'\'') {
+                    parser.pos = string_end(parser, token, problem.offset())?;
+                    return Some(State::Colon);
+                }
+                let (end, next) = member_boundary(parser, token.max(problem.offset()))?;
+                parser.pos = end;
+                Some(next)
+            }
+            State::Value | State::ArrayFirst | State::ArrayNext => {
+                // No token to discard implies a missing value at the separator.
+                if matches!(byte, b'"' | b'\'') {
+                    parser.pos = string_end(parser, token, problem.offset())?;
+                } else {
+                    let start = problem.offset().max(token);
+                    parser.pos = if matches!(parser.bytes.get(start), Some(b',' | b']' | b'}'))
+                        || (start > token
+                            && (space(parser.char_at(start), parser.json5)
+                                || matches!(
+                                    parser.bytes.get(start),
+                                    Some(b'/' | b'"' | b'\'' | b'[' | b'{')
+                                ))) {
+                        start
+                    } else {
+                        token_end(parser, start)?
+                    };
+                }
+                Some(parser.state_after_value())
+            }
+            State::Done => None,
+        }
+    }
+}
+
+fn starts_slot(parser: &Parser<'_, '_, false>, b: u8, key: bool) -> bool {
+    if key {
+        parser.starts_item(b, true)
+    } else {
+        matches!(b, b'[' | b'{') || parser.starts_item(b, false)
+    }
+}
+
+fn space(c: char, json5: bool) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n') || (json5 && is_json5_space(c))
+}
+
+fn skip_space(parser: &Parser<'_, '_, false>, at: usize) -> usize {
+    parser.text[at..]
+        .char_indices()
+        .find(|&(_, c)| !space(c, parser.json5))
+        .map_or(parser.text.len(), |(n, _)| at + n)
+}
+
+/// Find the end of a broken key outside strings and comments. An opening bracket
+/// makes the owner of a later colon ambiguous.
+fn member_boundary(parser: &Parser<'_, '_, false>, mut at: usize) -> Option<(usize, State)> {
+    loop {
+        at = skip_space(parser, at);
+        match parser.bytes.get(at)? {
+            b':' => return Some((at, State::Colon)),
+            b',' | b']' | b'}' => return Some((at, State::AfterValue)),
+            b'[' | b'{' => return None,
+            _ => at = token_end(parser, at)?,
+        }
+    }
+}
+
+/// Skip one bad atom or quoted token, leaving structural delimiters for the grammar.
+fn token_end(parser: &Parser<'_, '_, false>, at: usize) -> Option<usize> {
+    let rest = parser.text.get(at..)?;
+    let first = rest.chars().next()?;
+    if matches!(first, '"' | '\'') {
+        return string_end(parser, at, at);
+    }
+    if rest.starts_with("//") || rest.starts_with("/*") {
+        return comment_end(parser.text, at, parser.dialect);
+    }
+    let from = first.len_utf8();
+    if ",:[]{}".contains(first) {
+        return Some(at + from);
+    }
+    let end = rest[from..]
+        .char_indices()
+        .find(|&(_, c)| space(c, parser.json5) || ",:[]{}\"'/".contains(c))
+        .map_or(rest.len(), |(n, _)| from + n);
+    Some(at + end)
+}
+
+/// Close a bad string at its matching quote or raw line break, whichever comes first.
+fn string_end(parser: &Parser<'_, '_, false>, quote_at: usize, failure_at: usize) -> Option<usize> {
+    let quote = parser.bytes[quote_at];
+    let start = (quote_at + 1).max(failure_at);
+    let mut chars = parser.text.get(start..)?.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => {
+                if chars.next()?.1 == '\r' && chars.clone().next().is_some_and(|(_, c)| c == '\n') {
+                    chars.next();
+                }
+            }
+            '\r' | '\n' => {
+                let line_break = start + at;
+                let next = skip_space(parser, line_break);
+                // A lone quote before a separator can be the stranded end of this string.
+                if parser.bytes.get(next) == Some(&quote)
+                    && matches!(
+                        parser.bytes.get(skip_space(parser, next + 1)),
+                        Some(b',' | b']' | b'}' | b':')
+                    )
+                {
+                    return Some(next + 1);
+                }
+                return Some(line_break);
+            }
+            c if u32::from(c) == u32::from(quote) => return Some(start + at + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn comment_end(text: &str, at: usize, dialect: Dialect) -> Option<usize> {
+    let rest = text.get(at..)?;
+    if rest.starts_with("//") {
+        let dialect = if dialect.comments() {
+            dialect
+        } else {
+            Dialect::Json5
+        };
+        Some(line_comment_end(text.as_bytes(), at + 2, dialect))
+    } else if let Some(body) = rest.strip_prefix("/*") {
+        Some(at + 4 + body.find("*/")?)
+    } else {
+        None
+    }
+}

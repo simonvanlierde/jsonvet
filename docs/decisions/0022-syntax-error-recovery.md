@@ -28,6 +28,17 @@ Use the separate recovery pass. Neither the document loop nor the JSON Lines loo
 state. Keep the existing report through the first syntax error, with the same diagnostic and span.
 A clean file never enters recovery. With recovery enabled, the verdict and exit code stay the same.
 
+For documents, the first failure records the grammar state and the original token position. The
+continuation takes the open containers and uses the same grammar step on the original input,
+with lint rules, event output and edit scanning off. There is no synthetic document to parse and
+no offset mapping. The recovery rules can skip a broken token, fill a missing grammar slot, or
+return to a matching open container. A repair alone does not make the next error independent.
+Wait for the grammar to consume a real token before reporting again.
+
+The continuation has a 64 KiB suffix limit and separately bounds the number of repairs and
+ancestor checks. If the remaining suffix does not fit, stop rather than feed the grammar a
+truncated token that can cause a false end-of-file diagnostic.
+
 Report at most 100 syntax errors per file, including the first, without a note at the cap. There
 is no user option. Tests can set the internal cap to 1 to get exactly the original report. Recovery
 must make progress or stop, and later syntax offsets must increase and stay on character boundaries
