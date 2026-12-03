@@ -3219,7 +3219,7 @@ mod tests {
             "{\"a\": 2}\n"
         );
 
-        // A bad record prevents fixing either comma, even though checking stops at the first one.
+        // Checking reports all three records, but the bad record prevents fixing either comma.
         let text = "[1,]\n?\n[2,]\n";
         std::fs::write(&path, text).expect("fixture written");
         client.notify(
@@ -3231,9 +3231,17 @@ mod tests {
         );
         let published = client.diagnostics();
         let diagnostics = &published["diagnostics"];
-        assert_eq!(diagnostics.as_array().map(Vec::len), Some(1));
-        assert_eq!(diagnostics[0]["code"], "syntax");
-        assert_eq!(diagnostics[0]["range"], range((0, 3), (0, 4)));
+        let items = diagnostics.as_array().expect("diagnostics");
+        let expected = [
+            range((0, 3), (0, 4)),
+            range((1, 0), (1, 1)),
+            range((2, 3), (2, 4)),
+        ];
+        assert_eq!(items.len(), expected.len());
+        for (item, expected) in items.iter().zip(expected) {
+            assert_eq!(item["code"], "syntax");
+            assert_eq!(item["range"], expected);
+        }
         assert_eq!(actions(&mut client, diagnostics), json!([]));
         assert_eq!(std::fs::read_to_string(&path).expect("file"), text);
         assert_eq!(cli(&["--fix"]), Ok(1));

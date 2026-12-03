@@ -65,6 +65,11 @@ fn recovers_at_the_next_independent_error() {
         ("missing value", "[1,, 7, ?]"),
         ("bad key", "[{! : 0}, 7, ?]"),
         ("missing colon", r#"[{"a" 0}, 7, ?]"#),
+        ("missing colon before a nested value", r#"[{"a" [0, ?]}]"#),
+        ("broken key before a nested value", "[{! : [0, ?]}]"),
+        ("missing comma before an object key", r#"{"a":1 "b":?}"#),
+        ("partial number before a new value", "[1e 7 ?]"),
+        ("bare slash between array elements", "[1 /, 7, ?]"),
         ("missing colon and broken value", r#"[{"a" !}, 7, ?]"#),
         ("missing comma", "[1 2, 7, ?]"),
         ("trailing comma", "[[1,], 7, ?]"),
@@ -173,6 +178,7 @@ fn recovery_stops_at_terminal_errors() {
         (Dialect::Jsonc, 32, "[/* never closed, 7, ?]"),
         (Dialect::Json, 1, "[[[0]], 7, ?]"),
         (Dialect::Json, 32, "0 1 ?"),
+        (Dialect::Json, 32, r#"{! ["a":0], "b":?}"#),
     ] {
         let config = Config::new(dialect).max_depth(depth);
         assert!(after_first(text, &config, 100).is_empty(), "{text:?}");
@@ -210,6 +216,18 @@ fn adjacent_bad_tokens_do_not_each_report_an_error() {
         after_first(text, &Config::new(Dialect::Json), 100)[0].offset(),
         text.rfind('?').expect("independent error"),
     );
+}
+
+#[test]
+fn the_recovery_byte_budget_includes_its_exact_boundary() {
+    let config = Config::new(Dialect::Json);
+    let at_limit = format!("[?, 7, ?{}]", " ".repeat(64 * 1024 - 8));
+    let later = after_first(&at_limit, &config, 100);
+    assert_eq!(later.len(), 1);
+    assert_eq!(Some(later[0].offset()), at_limit.rfind('?'));
+
+    let beyond_limit = format!("{at_limit} ");
+    assert_eq!(after_first(&beyond_limit, &config, 100), [] as [Problem; 0]);
 }
 
 #[test]

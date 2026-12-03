@@ -76,6 +76,10 @@ exclude_re = [
   # Speed only: a newline followed by a space misses the fast path and falls back to
   # skip_trivia, which decides every byte the same way.
   "parse.rs:.* replace != with == in Parser<.*>::trivia",
+  # Both lookaheads stay on the current whitespace byte, so they fall back to skip_trivia.
+  "parse.rs:\\d+:(31|45): replace \\+ with \\* in Parser<.*>::trivia$",
+  # The successful grammar step required by advanced consumes a byte before the next error.
+  "parse/continuation.rs:\\d+:53: replace > with >= in append$",
   # Speed only: `std::path::absolute` finds the working directory itself, once per path.
   "settings.rs:.* replace match guard .* with false in absolute",
   # Speed only: a chunk that ends after every file still prints the same.

@@ -146,7 +146,7 @@ impl Recovery<'_> {
         let state = match at.state {
             State::AfterValue => {
                 let object = parser.top()?.container == Container::Object;
-                if matches!(kind, SyntaxKind::MissingComma) || starts_slot(parser, byte, object) {
+                if parser.starts_item(byte, object) {
                     // Insert the separator in the grammar, not in the source.
                     Some(if object {
                         State::ObjectNext
@@ -161,7 +161,7 @@ impl Recovery<'_> {
                     Some(State::AfterValue)
                 }
             }
-            State::Colon if starts_slot(parser, byte, false) => Some(State::Value),
+            State::Colon if parser.starts_item(byte, false) => Some(State::Value),
             State::Colon => {
                 let (end, next) = member_boundary(parser, token)?;
                 parser.pos = end;
@@ -199,14 +199,6 @@ impl Recovery<'_> {
             State::Done => None,
         }?;
         Some((state, false))
-    }
-}
-
-fn starts_slot(parser: &Parser<'_, '_, false>, b: u8, key: bool) -> bool {
-    if key {
-        parser.starts_item(b, true)
-    } else {
-        matches!(b, b'[' | b'{') || parser.starts_item(b, false)
     }
 }
 
@@ -302,5 +294,64 @@ fn comment_end(text: &str, at: usize, dialect: Dialect) -> Option<usize> {
         Some(at + 4 + body.find("*/")?)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn value_recovery_preserves_a_boundary_only_after_the_bad_token() {
+        let config = Config::new(Dialect::Json);
+        for (text, next) in [
+            ("[/ junk, 7, ?]", " junk"),
+            ("[1ex, 7, ?]", ","),
+            ("[1e 7 ?]", " 7"),
+        ] {
+            let mut parser = Parser::new(text, 0, &config, None, None);
+            let mut at = None;
+            let fail = parser.document(Some(&mut at)).expect_err("bad value");
+            let problem = parser.syntax_problem(fail);
+            let mut recovery = Recovery { parser, work: 1 };
+
+            assert!(
+                recovery
+                    .resume(at.expect("resume point"), &problem)
+                    .is_some()
+            );
+            assert_eq!(
+                text.get(recovery.parser.pos..),
+                text.find(next).map(|pos| &text[pos..])
+            );
+        }
+    }
+
+    #[test]
+    fn token_skip_leaves_the_following_delimiter() {
+        let config = Config::new(Dialect::Json);
+        for (text, start, end) in [
+            ("[/* , */:]", 1, 8),
+            ("[// ,\n:]", 1, 5),
+            ("[é雪:]", 1, 6),
+            ("[é :]", 1, 3),
+            ("[::]", 1, 2),
+        ] {
+            let parser = Parser::new(text, 0, &config, None, None);
+            assert_eq!(token_end(&parser, start), Some(end), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn string_skip_only_consumes_the_lf_of_an_escaped_crlf() {
+        let config = Config::new(Dialect::Json5);
+        for (text, end) in [
+            ("[\"é\\\r\n\",]", 8),
+            ("[\"é\\\r\",]", 7),
+            ("[\"é\\\n\nrest\",]", 6),
+        ] {
+            let parser = Parser::new(text, 0, &config, None, None);
+            assert_eq!(string_end(&parser, 1, 1), Some(end), "{text:?}");
+        }
     }
 }

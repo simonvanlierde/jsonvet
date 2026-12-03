@@ -36,7 +36,7 @@ flowchart LR
    this resolver. Inspection reports the selected policy without validating or fetching schemas.
 2. The library's `parse.rs` reads the bytes with a stack of open containers instead of recursion
    and emits value events when the caller asks for them. The parser and inline suppressions
-   produce diagnostics with byte offsets. By default, checking stops at the first syntax error.
+   produce diagnostics with byte offsets. A separate pass looks only for further syntax errors.
 3. If a schema applies, the validator folds the same events into the values jsonschema checks
    (`crates/jsonvet-cli/src/schema/`) and places each schema error at its key or value.
    The CLI includes these errors in its report. The language server checks local schemas for
