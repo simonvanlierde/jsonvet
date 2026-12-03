@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::parse::{self, Eol, Member, Scan};
-use crate::{Config, Problem, Rule};
+use crate::{Config, Problem, Rule, recover};
 
 /// One fix that was applied.
 ///
@@ -85,7 +85,8 @@ pub struct Fixed {
 /// `Err` when nothing is fixed: there is nothing to fix, or the text has a syntax error the fixes
 /// would not remove, and such a text stays as it is. The `Err` holds the problems
 /// [`check`](crate::check) finds in `text`, so the caller need not check it again. That is `None`
-/// when the scan cannot tell them: it reads past a trailing comma that `check` stops at.
+/// if the scan read past a trailing comma that `check` stops at, or if `check` can recover
+/// after a syntax error that the scan stopped at.
 ///
 /// ```
 /// use jsonvet::{report, try_fix, Config, Dialect};
@@ -111,7 +112,7 @@ pub fn try_fix(
     // Without a trailing comma the scan reads the text as `check` does.
     let same = scan.commas.is_empty();
     if problems.iter().any(|p| p.rule() == Rule::Syntax) {
-        return Err(same.then_some(problems));
+        return Err((same && !recover::enabled(config)).then_some(problems));
     }
     // The file's own line ending, from its first one; JSON Lines knows only LF and CRLF.
     let eol = scan.target.map_or_else(

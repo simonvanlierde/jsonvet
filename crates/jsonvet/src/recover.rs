@@ -1,9 +1,13 @@
 use crate::{Config, Dialect, Problem, Rule, Severity, parse};
 
 #[inline]
+pub(crate) fn enabled(config: &Config) -> bool {
+    config.max_syntax_errors > 1 && config.dialect() == Dialect::JsonLines
+}
+
+#[inline]
 pub(crate) fn json_lines(text: &str, config: &Config, problems: &mut Vec<Problem>) {
-    if config.max_syntax_errors > 1
-        && config.dialect() == Dialect::JsonLines
+    if enabled(config)
         && let Some(first) = problems.last().filter(|p| p.rule() == Rule::Syntax)
     {
         after_error(text, config, problems, first.offset());

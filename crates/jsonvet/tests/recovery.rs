@@ -62,6 +62,35 @@ fn recovery_does_not_change_fix_or_format() {
 }
 
 #[test]
+fn an_unfixable_file_keeps_its_recovered_diagnostics() {
+    let text = "?\n?\n";
+    for config in [
+        Config::new(Dialect::JsonLines),
+        Config::new(Dialect::Json).max_syntax_errors(100),
+    ] {
+        let known = try_fix(text, &config, false, None)
+            .expect_err("no fix")
+            .expect("one pass gives the complete report");
+        assert_eq!(known, check(text, &config).problems());
+    }
+    for text in [text, "[1,]\n?\n"] {
+        for cap in [1, 2, 100] {
+            let config = Config::new(Dialect::JsonLines).max_syntax_errors(cap);
+            let known = try_fix(text, &config, false, None).expect_err("no fix");
+            let report = match known {
+                Some(problems) => jsonvet::report(text, problems, &config),
+                None => check(text, &config),
+            };
+            assert_eq!(
+                report.problems(),
+                check(text, &config).problems(),
+                "{text:?} at cap {cap}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_recovered_string_error_points_back_into_the_original_file() {
     let text = "?\n\"é\n?";
     let config = Config::new(Dialect::JsonLines).max_syntax_errors(3);
