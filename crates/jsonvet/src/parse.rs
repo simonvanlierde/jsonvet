@@ -177,19 +177,15 @@ fn walk_scan<'a, 's, const SCAN: bool>(
     if lines.start == 0 {
         parser.byte_order_mark(config.severity(Rule::ByteOrderMark));
     }
-    let (failure, resume) = if parser.json_lines {
-        (
-            parser
-                .json_lines(config.severity(Rule::MissingFinalNewline))
-                .err(),
-            None,
-        )
+    let mut resume = None;
+    let failure = if parser.json_lines {
+        parser.json_lines(config.severity(Rule::MissingFinalNewline))
+    } else if recover_document && config.max_syntax_errors > 1 {
+        parser.document::<true>(&mut resume)
     } else {
-        match parser.document() {
-            Ok(()) => (None, None),
-            Err(Stopped { fail, at }) => (Some(fail), Some(at)),
-        }
-    };
+        parser.document::<false>(&mut resume)
+    }
+    .err();
     let mut checked = usize::MAX;
     if let Some(fail) = failure {
         checked = fail.offset;
@@ -217,9 +213,7 @@ fn walk_scan<'a, 's, const SCAN: bool>(
             scan.target = Some(target_ending(first, dialect));
         }
     }
-    if recover_document
-        && config.max_syntax_errors > 1
-        && let Some(at) = resume
+    if let Some(at) = resume
         && let Some(first) = parser.problems.iter().find(|p| p.rule() == Rule::Syntax)
     {
         continuation::append(
@@ -510,11 +504,6 @@ struct Resume {
     state: State,
     value_end: usize,
     token_start: Option<usize>,
-}
-
-struct Stopped {
-    fail: Fail,
-    at: Resume,
 }
 
 /// Decode exactly one object key, using the same escape rules as the checker.
@@ -885,14 +874,35 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
 
     /// One document. A document only ends with every container closed, so in JSON Lines each
     /// line starts with an empty stack.
-    fn document(&mut self) -> Result<(), Stopped> {
+    fn document<const RESUME: bool>(&mut self, resume: &mut Option<Resume>) -> Result<(), Fail> {
         let mut state = State::Value;
         loop {
             let value_end = self.pos;
-            let Some(next) = self.document_step(state, value_end)? else {
-                return Ok(());
-            };
-            state = next;
+            if let Err(fail) = self.trivia() {
+                if RESUME {
+                    *resume = Some(Resume {
+                        state,
+                        value_end,
+                        token_start: None,
+                    });
+                }
+                return Err(fail);
+            }
+            let token_start = self.pos;
+            match self.document_step(state, value_end) {
+                Ok(Some(next)) => state = next,
+                Ok(None) => return Ok(()),
+                Err(fail) => {
+                    if RESUME {
+                        *resume = Some(Resume {
+                            state,
+                            value_end,
+                            token_start: Some(token_start),
+                        });
+                    }
+                    return Err(fail);
+                }
+            }
         }
     }
 
@@ -901,43 +911,35 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
         reason = "plain inline leaves a call per token in the release build's check loop"
     )]
     #[inline(always)]
-    fn document_step(&mut self, state: State, value_end: usize) -> Result<Option<State>, Stopped> {
-        self.trivia().map_err(|fail| Stopped {
-            fail,
-            at: Resume {
-                state,
-                value_end,
-                token_start: None,
-            },
-        })?;
-        let token_start = self.pos;
+    fn document_step(&mut self, state: State, value_end: usize) -> Result<Option<State>, Fail> {
         let next = match state {
             State::ArrayFirst | State::ArrayNext if self.peek() == Some(b']') => {
-                self.close(']', state == State::ArrayNext)
+                self.close(']', state == State::ArrayNext)?
             }
-            State::Value | State::ArrayFirst | State::ArrayNext => self.value(),
+            State::Value | State::ArrayFirst | State::ArrayNext => self.value()?,
             State::ObjectFirst | State::ObjectNext if self.peek() == Some(b'}') => {
-                self.close('}', state == State::ObjectNext)
+                self.close('}', state == State::ObjectNext)?
             }
-            State::ObjectFirst | State::ObjectNext => self.key().map(|()| State::Colon),
+            State::ObjectFirst | State::ObjectNext => {
+                self.key()?;
+                State::Colon
+            }
             State::Colon if self.peek() == Some(b':') => {
                 self.pos += 1;
-                Ok(State::Value)
+                State::Value
             }
-            State::Colon => Err(self.unexpected("`:`")),
-            State::AfterValue => self.after_value(value_end),
-            State::Done if self.peek().is_none() || self.line_end().is_some() => return Ok(None),
-            State::Done if self.json_lines => Err(self.unexpected("the end of the line")),
-            State::Done => Err(self.unexpected("the end of the file")),
+            State::Colon => return Err(self.unexpected("`:`")),
+            State::AfterValue => self.after_value(value_end)?,
+            State::Done => {
+                return match self.peek() {
+                    None => Ok(None),
+                    Some(_) if self.line_end().is_some() => Ok(None),
+                    Some(_) if self.json_lines => Err(self.unexpected("the end of the line")),
+                    Some(_) => Err(self.unexpected("the end of the file")),
+                };
+            }
         };
-        next.map(Some).map_err(|fail| Stopped {
-            fail,
-            at: Resume {
-                state,
-                value_end,
-                token_start: Some(token_start),
-            },
-        })
+        Ok(Some(next))
     }
 
     /// The innermost open container.
@@ -1112,7 +1114,7 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
                 Some(_) if self.line_end().is_some() => {
                     return Err(Fail::at(line_start, SyntaxKind::BlankLine));
                 }
-                Some(_) => self.document().map_err(|stopped| stopped.fail)?,
+                Some(_) => self.document::<false>(&mut None)?,
             }
             if let Some(len) = self.line_end() {
                 if self.endings.severity.is_on() {

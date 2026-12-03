@@ -1,6 +1,6 @@
 //! Syntax-only continuation on the original input. The first pass owns every other finding.
 
-use super::{Container, Frame, Parser, Resume, State, Stopped, is_json5_space, line_comment_end};
+use super::{Container, Frame, Parser, Resume, State, is_json5_space, line_comment_end};
 use crate::problem::{Detail, SyntaxKind};
 use crate::{Config, Dialect, Problem, recover};
 
@@ -44,7 +44,15 @@ pub(super) fn append<'a>(
         // A repair is not evidence that the next error is independent. A real grammar step is.
         let mut advanced = false;
         loop {
-            match recovery.parser.document_step(state, value_end) {
+            let parser = &mut recovery.parser;
+            let (step, token_start) = match parser.trivia() {
+                Ok(()) => {
+                    let token = parser.pos;
+                    (parser.document_step(state, value_end), Some(token))
+                }
+                Err(failure) => (Err(failure), None),
+            };
+            match step {
                 Ok(None) => return,
                 Ok(Some(next)) => {
                     // A separator immediately after a virtual empty slot does not confirm
@@ -58,7 +66,7 @@ pub(super) fn append<'a>(
                     state = next;
                     value_end = recovery.parser.pos;
                 }
-                Err(Stopped { fail, at: stopped }) => {
+                Err(fail) => {
                     failure = recovery.parser.syntax_problem(fail);
                     if advanced && failure.offset() > last {
                         last = failure.offset();
@@ -69,7 +77,11 @@ pub(super) fn append<'a>(
                         }
                         problems.push(failure.clone());
                     }
-                    at = stopped;
+                    at = Resume {
+                        state,
+                        value_end,
+                        token_start,
+                    };
                     break;
                 }
             }
