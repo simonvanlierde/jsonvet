@@ -42,10 +42,18 @@ fn json_lines_recovers_only_at_the_next_lf() {
 
 #[test]
 fn recovery_does_not_change_fix_or_format() {
-    let config = Config::new(Dialect::JsonLines).max_syntax_errors(2);
+    let config = Config::new(Dialect::JsonLines).max_syntax_errors(3);
     let options = FormatOptions::default();
-    let text = "[1,]\n?\n";
-    assert!(try_fix(text, &config, false, None).is_err());
+    let text = "[1,]\n?\n[2,]\n";
+    let recovered = check(text, &config);
+    let [_, _, later] = recovered.problems() else {
+        panic!("expected three syntax errors: {recovered:?}");
+    };
+    assert_eq!(later.rule(), Rule::Syntax);
+    assert_eq!(Some(later.offset()), text.rfind(']'));
+    for unsafe_fixes in [false, true] {
+        assert!(try_fix(text, &config, unsafe_fixes, None).is_err());
+    }
     assert!(format(text, &config, &options).is_err());
     assert_eq!(
         try_fix("[1,]\n", &config, false, None)

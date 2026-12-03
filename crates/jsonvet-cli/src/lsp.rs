@@ -3203,17 +3203,8 @@ mod tests {
             "{\"a\": 2}\n"
         );
 
-        // A bad record prevents fixing either comma, even the one recovery finds after it.
+        // A bad record prevents fixing either comma, even though checking stops at the first one.
         let text = "[1,]\n?\n[2,]\n";
-        let config = jsonvet::Config::new(jsonvet::Dialect::JsonLines);
-        assert_eq!(jsonvet::check(text, &config).problems().len(), 1);
-        let config = config.max_syntax_errors(3);
-        let recovered = jsonvet::check(text, &config);
-        let [_, _, later] = recovered.problems() else {
-            panic!("expected a recovered diagnosis: {recovered:?}");
-        };
-        assert_eq!(Some(later.offset()), text.rfind(']'));
-        assert!(jsonvet::try_fix(text, &config, true, None).is_err());
         std::fs::write(&path, text).expect("fixture written");
         client.notify(
             "textDocument/didChange",
@@ -3223,12 +3214,11 @@ mod tests {
             }),
         );
         let published = client.diagnostics();
-        let diagnostics = json!([published["diagnostics"][0], {
-            "code": later.rule().id(),
-            "range": Lines::new(text, false).span(later.offset()..later.end()),
-            "message": crate::messages::problem(later),
-        }]);
-        assert_eq!(actions(&mut client, &diagnostics), json!([]));
+        let diagnostics = &published["diagnostics"];
+        assert_eq!(diagnostics.as_array().map(Vec::len), Some(1));
+        assert_eq!(diagnostics[0]["code"], "syntax");
+        assert_eq!(diagnostics[0]["range"], range((0, 3), (0, 4)));
+        assert_eq!(actions(&mut client, diagnostics), json!([]));
         assert_eq!(std::fs::read_to_string(&path).expect("file"), text);
         assert_eq!(cli(&["--fix"]), Ok(1));
         assert_eq!(std::fs::read_to_string(&path).expect("file"), text);

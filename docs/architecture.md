@@ -24,9 +24,11 @@ flowchart LR
   cli --> parse
   lsp --> parse
   wasm --> parse
-  parse --> schema["CLI schema validation: jsonschema"]
-  report --> out["text, JSON, JSON Lines, SARIF, GitLab Code Quality"]
+  parse --> schema["schema validation: jsonschema (CLI and LSP only)"]
+  report --> out["CLI output"]
   schema --> out
+  report --> editor["editor diagnostics"]
+  schema --> editor
 ```
 
 1. The CLI's `settings.rs` resolves settings for each file, and `glob.rs` matches the file
@@ -35,10 +37,10 @@ flowchart LR
 2. The library's `parse.rs` reads the bytes with a stack of open containers instead of recursion
    and emits value events when the caller asks for them. The parser and inline suppressions
    produce diagnostics with byte offsets. By default, checking stops at the first syntax error.
-3. If a schema applies, the CLI folds the same events into the values jsonschema checks
-   (`crates/jsonvet-cli/src/schema/`) and places each schema error back at its key or value.
-   The language server also uses that schema code for local completion and hover. The browser
-   build uses only the core library and does not check schemas.
+3. If a schema applies, the validator folds the same events into the values jsonschema checks
+   (`crates/jsonvet-cli/src/schema/`) and places each schema error at its key or value.
+   The CLI includes these errors in its report. The language server checks local schemas for
+   diagnostics and uses them for completion and hover. The browser build does not check schemas.
 4. The CLI turns byte offsets into lines and columns and writes its report as text, JSON, JSON Lines,
    SARIF or GitLab Code Quality. `--fix` and `jsonvet fmt` write the result through `write.rs`, which
    replaces a file safely.
