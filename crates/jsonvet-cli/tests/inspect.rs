@@ -224,3 +224,17 @@ fn inspection_accounts_for_symlinks_and_parent_components() {
     let (policy, _) = run(&dir, &["--inspect", "link/../parent.json"], 0);
     assert!(policy.contains("Discovery: included"), "{policy}");
 }
+
+#[test]
+fn the_bare_inspect_flag_does_not_take_an_existing_files_name() {
+    let dir = workdir(&[("--inspect", "["), ("other.json", "{}")]);
+    for args in [&["--inspect"][..], &["--inspect", "other.json"]] {
+        let (checked, _) = run(&dir, args, 1);
+        assert!(
+            checked.contains("--inspect:1:") && checked.contains("error[syntax]"),
+            "{checked}"
+        );
+    }
+    let (policy, _) = run(&dir, &["--inspect=other.json"], 0);
+    assert!(policy.contains("Discovery: included"), "{policy}");
+}

@@ -65,6 +65,7 @@ Options:
       --no-config               Do not read a settings file.
       --inspect FILE            Show discovery, dialect and schema policy for FILE.
                                 Does not write files or fetch schemas.
+                                Use --inspect=FILE if a file is named --inspect.
       --list-rules              List the rules, with their default severities, and exit.
       --explain RULE            Explain RULE, with an example, and exit.
   -h, --help                    Print this help.
@@ -436,12 +437,12 @@ fn fmt_option(name: &str) -> String {
     messages::fill("error.fmt-option", &[("option", &name)])
 }
 
-/// The next argument if it can only be a file: not UTF-8, or an existing file named like
-/// `--dialect=json`.
+/// Keep option-like file paths that a check already accepts without `--`.
 fn raw_file(parser: &mut lexopt::Parser) -> Option<OsString> {
     parser.try_raw_args().and_then(|mut raw| {
         raw.next_if(|arg| match arg.to_str() {
             None => true,
+            Some("--inspect") => exists("--inspect"),
             Some(arg) => arg.starts_with("--") && arg.contains('=') && exists(arg),
         })
     })

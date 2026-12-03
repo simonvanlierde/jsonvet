@@ -36,7 +36,8 @@ lists the files that would change and writes nothing ([formatting](format.md)).
 Run `jsonvet --inspect path/to/file.json` to see whether `jsonvet .` would discover
 the file and whether naming it directly bypasses an exclusion. The report shows
 the selected dialect and schema source. If an option matches the two path spellings
-differently, the report shows both policies.
+differently, the report shows both policies. If a file is named `--inspect`, use
+`--inspect=FILE` for inspection. The bare `--inspect` still names that file for a check.
 
 Pass the same `--config`, `--no-config`, `--dialect`, `--schema`,
 `--schema-catalog` or `--require-schema-files` options you would use for a check. Inspection takes one existing
