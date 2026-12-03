@@ -23,8 +23,8 @@ events.jsonl:12:1: error[syntax] blank line; JSON Lines needs a value on every l
 ```
 
 <!-- speed:start -->
-On a 1.8 MB JSON5 file, jsonvet 4.1 took 10.4 ms and check-json5 1.4.1 took 22.4 s.
-On 1,100 config files, they took 6.8 ms and 54 ms.
+On a 1.8 MB JSON5 file, jsonvet 4.1 took 10.0 ms and check-json5 1.4.1 took 20.5 s.
+On 1,100 config files, they took 7.4 ms and 56 ms.
 <!-- speed:end -->
 See the [benchmark method and other results](https://github.com/simonvanlierde/jsonvet/blob/main/docs/design.md#speed).
 If you use the old hook, see [how to switch](#coming-from-check-json5).

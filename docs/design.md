@@ -55,19 +55,23 @@ are intended, besides the line ends and paths above:
 ## Speed
 
 <!-- speed:start -->
-Median of 40 runs of jsonvet from `uv run scripts/bench.py`, on 4 cores of an EPYC 7763 under Linux
-(2026-11-30), of 10 for 1.4.1 and of 3 for 1.0.1. Every tool gives the same verdict in every case:
+This [run](https://github.com/simonvanlierde/jsonvet/actions/runs/47007256225) used the unreleased
+jsonvet commit `08b2235`, not the 4.1.1 release binary.
 
-| Case                       | check-json5 1.0.1 | check-json5 1.4.1 | jsonvet 4.1 | Speed-up over 1.4.1 | over 1.0.1 |
-| -------------------------- | ----------------: | ----------------: | ----------: | ------------------: | ---------: |
-| 1,100 config files         |          3,540 ms |             54 ms |      6.8 ms |                  8x |       519x |
-| 2.7 MB JSON                |         19,009 ms |             59 ms |     10.6 ms |                  6x |     1,785x |
-| 2.7 MB JSON, duplicate key |         18,917 ms |            595 ms |     14.3 ms |                 42x |     1,326x |
-| 120 KB JSONC               |            948 ms |             31 ms |      2.0 ms |                 16x |       484x |
-| 1.8 MB JSON5               |         22,525 ms |         22,397 ms |     10.4 ms |              2,149x |     2,161x |
+Median of 40 runs of jsonvet from `uv run scripts/bench.py`, on 4 cores of an EPYC 9V74 under Linux
+(2026-12-03), of 10 for 1.4.1 and of 3 for 1.0.1. Every tool gives the same verdict in every case:
+
+| Case                                 | check-json5 1.0.1 | check-json5 1.4.1 | jsonvet 4.1 | Speed-up over 1.4.1 | over 1.0.1 |
+| ------------------------------------ | ----------------: | ----------------: | ----------: | ------------------: | ---------: |
+| 1,100 config files                   |          3,241 ms |             56 ms |      7.4 ms |                  8x |       439x |
+| 2.7 MB JSON                          |         17,788 ms |             62 ms |     10.5 ms |                  6x |     1,689x |
+| 2.7 MB JSON, duplicate key           |         17,722 ms |            547 ms |     14.5 ms |                 38x |     1,223x |
+| 120 KB JSONC                         |            871 ms |             32 ms |      2.0 ms |                 16x |       427x |
+| 1.8 MB JSON5                         |         20,566 ms |         20,489 ms |     10.0 ms |              2,044x |     2,052x |
+| 1,100 config files, `--format jsonl` |                 - |                 - |      8.7 ms |                   - |          - |
 <!-- speed:end -->
 
-The figures come from one `bench.yml` run on whatever runner it got, so they compare tools within a release, not across releases.
+The figures compare tools on the same runner, not different jsonvet releases.
 
 1.4 sent strict JSON and JSONC to Python's C parser, so those were already fast, and everything
 else through pure Python. 1.0.1, the original hook that pre-commit configs pin from GitHub, sent

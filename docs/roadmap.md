@@ -1,6 +1,6 @@
 # Roadmap
 
-See what is planned for jsonvet next: install channels, editor features, and speed.
+See what is planned for jsonvet next: syntax-error recovery and more ways to install it.
 
 The list covers the year to October 2027 in rough order, with no release dates. Last reviewed
 2026-12-02. Released work is in [CHANGELOG.md](../CHANGELOG.md), and
@@ -16,9 +16,8 @@ The list covers the year to October 2027 in rough order, with no release dates. 
    ([#209](https://github.com/simonvanlierde/jsonvet/issues/209)), then conda-forge, winget,
    nixpkgs, AUR and mise ([#210](https://github.com/simonvanlierde/jsonvet/issues/210)). Each
    channel installs the release archives or wheels, so it follows a release.
-4. **Faster I-JSON strings** with non-ASCII text
-   ([#353](https://github.com/simonvanlierde/jsonvet/issues/353)). Other speed work waits for a
-   file someone finds slow.
+
+Further speed work waits for a file someone finds slow.
 
 ## Not planned
 
