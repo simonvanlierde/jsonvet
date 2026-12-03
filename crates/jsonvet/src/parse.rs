@@ -180,10 +180,8 @@ fn walk_scan<'a, 's, const SCAN: bool>(
     let mut resume = None;
     let failure = if parser.json_lines {
         parser.json_lines(config.severity(Rule::MissingFinalNewline))
-    } else if recover_document && config.max_syntax_errors > 1 {
-        parser.document::<true>(&mut resume)
     } else {
-        parser.document::<false>(&mut resume)
+        parser.document((recover_document && config.max_syntax_errors > 1).then_some(&mut resume))
     }
     .err();
     let mut checked = usize::MAX;
@@ -901,12 +899,12 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
 
     /// One document. A document only ends with every container closed, so in JSON Lines each
     /// line starts with an empty stack.
-    fn document<const RESUME: bool>(&mut self, resume: &mut Option<Resume>) -> Result<(), Fail> {
+    fn document(&mut self, resume: Option<&mut Option<Resume>>) -> Result<(), Fail> {
         let mut state = State::Value;
         loop {
             let value_end = self.pos;
             if let Err(fail) = self.trivia() {
-                if RESUME {
+                if let Some(resume) = resume {
                     *resume = Some(Resume {
                         state,
                         value_end,
@@ -918,20 +916,18 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
             let token_start = self.pos;
             macro_rules! read {
                 ($read:expr) => {
-                    if RESUME {
-                        match $read {
-                            Ok(value) => value,
-                            Err(fail) => {
+                    match $read {
+                        Ok(value) => value,
+                        Err(fail) => {
+                            if let Some(resume) = resume {
                                 *resume = Some(Resume {
                                     state,
                                     value_end,
                                     token_start: Some(token_start),
                                 });
-                                return Err(fail);
                             }
+                            return Err(fail);
                         }
-                    } else {
-                        $read?
                     }
                 };
             }
@@ -968,11 +964,11 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
 
     /// The innermost open container.
     fn top(&self) -> Option<&Frame<'a>> {
-        self.stack[..self.depth].last()
+        self.stack.get(self.depth.wrapping_sub(1))
     }
 
     fn top_mut(&mut self) -> Option<&mut Frame<'a>> {
-        self.stack[..self.depth].last_mut()
+        self.stack.get_mut(self.depth.wrapping_sub(1))
     }
 
     /// The state after a complete value.
@@ -1148,7 +1144,7 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
                 Some(_) if self.line_end().is_some() => {
                     return Err(Fail::at(line_start, SyntaxKind::BlankLine));
                 }
-                Some(_) => self.document::<false>(&mut None)?,
+                Some(_) => self.document(None)?,
             }
             if let Some(len) = self.line_end() {
                 if self.endings.severity.is_on() {
@@ -1775,21 +1771,25 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
     /// dialect (see [`ends_trivia`]). It cut instructions by 21% on minified JSON.
     #[inline]
     fn trivia(&mut self) -> Result<(), Fail> {
-        if self.peek().is_none_or(ends_trivia) {
+        let Some(byte) = self.peek() else {
+            return Ok(());
+        };
+        if ends_trivia(byte) {
             return Ok(());
         }
         // The two common runs before a token are skipped here, as the call costs more than they
         // do: one space, as after `:`, and a line break plus an indent of spaces.
-        if self.peek() == Some(b' ')
-            && self.bytes[self.pos..]
-                .get(1)
+        if byte == b' '
+            && self
+                .bytes
+                .get(self.pos + 1)
                 .is_some_and(|&b| ends_trivia(b))
         {
             self.pos += 1;
             return Ok(());
         }
-        if self.peek() == Some(b'\n') && self.lf_fast {
-            let rest = &self.bytes[self.pos..][1..];
+        if byte == b'\n' && self.lf_fast {
+            let rest = &self.bytes[self.pos + 1..];
             if let Some(run) = rest.iter().position(|&b| b != b' ')
                 && ends_trivia(rest[run])
             {
