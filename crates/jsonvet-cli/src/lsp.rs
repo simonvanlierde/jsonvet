@@ -3154,6 +3154,129 @@ mod tests {
     }
 
     #[test]
+    fn cli_and_editor_agree_on_safe_fixes() {
+        let dir = folder("edit-safety");
+        let path = dir.join("a.jsonl");
+        let file = uri(&path);
+        let text = "{\"a\": 1, \"a\": 2,}\n";
+        let fixed = "{\"a\": 1, \"a\": 2}\n";
+        let (mut client, _) = Client::start(&json!({}));
+        let actions = |client: &mut Client, diagnostics: &Value| {
+            client.request(
+                "textDocument/codeAction",
+                json!({
+                    "textDocument": { "uri": file },
+                    "range": range((0, 0), (3, 0)),
+                    "context": { "diagnostics": diagnostics },
+                }),
+            )
+        };
+        let cli = |flags: &[&str]| {
+            crate::run_with(
+                flags
+                    .iter()
+                    .map(std::ffi::OsString::from)
+                    .chain([path.clone().into()]),
+                false,
+                crate::Terminal::default(),
+                Vec::new(),
+            )
+        };
+        std::fs::write(&path, text).expect("fixture written");
+        let published = client.open(&file, text);
+        let result = actions(&mut client, &published["diagnostics"]);
+        let result = result.as_array().expect("actions");
+        assert_eq!(result.len(), 2, "one quick fix and fix all: {result:?}");
+        assert_eq!(result[0]["kind"], "quickfix");
+        assert_eq!(result[1]["kind"], FIX_ALL);
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), text);
+        assert_eq!(cli(&["--fix"]), Ok(1), "the duplicate key remains");
+        let written = std::fs::read_to_string(&path).expect("fixed file");
+        assert_eq!(written, fixed);
+        for action in result {
+            let edits = parse_edits(text, &action["edit"]["changes"][&file]);
+            assert_eq!(apply_owned(text, &edits), written);
+        }
+        assert_eq!(cli(&["--fix", "--unsafe-fixes"]), Ok(0));
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("file"),
+            "{\"a\": 2}\n"
+        );
+
+        // A bad record prevents fixing either comma, even the one recovery finds after it.
+        let text = "[1,]\n?\n[2,]\n";
+        let config = jsonvet::Config::new(jsonvet::Dialect::JsonLines);
+        assert_eq!(jsonvet::check(text, &config).problems().len(), 1);
+        let config = config.max_syntax_errors(3);
+        let recovered = jsonvet::check(text, &config);
+        let [_, _, later] = recovered.problems() else {
+            panic!("expected a recovered diagnosis: {recovered:?}");
+        };
+        assert_eq!(Some(later.offset()), text.rfind(']'));
+        assert!(jsonvet::try_fix(text, &config, true, None).is_err());
+        std::fs::write(&path, text).expect("fixture written");
+        client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": { "uri": file, "version": 2 },
+                "contentChanges": [{ "text": text }],
+            }),
+        );
+        let published = client.diagnostics();
+        let diagnostics = json!([published["diagnostics"][0], {
+            "code": later.rule().id(),
+            "range": Lines::new(text, false).span(later.offset()..later.end()),
+            "message": crate::messages::problem(later),
+        }]);
+        assert_eq!(actions(&mut client, &diagnostics), json!([]));
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), text);
+        assert_eq!(cli(&["--fix"]), Ok(1));
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), text);
+        assert_eq!(cli(&["--fix", "--unsafe-fixes"]), Ok(1));
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), text);
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cli_and_editor_refuse_to_retarget_a_suppression() {
+        let dir = folder("sort-edit-safety");
+        std::fs::write(
+            dir.join("jsonvet.toml"),
+            "[rules]\ninvalid-number = \"warning\"\n[format]\nsort-keys = true\n",
+        )
+        .expect("settings written");
+        let path = dir.join("a.json5");
+        let file = uri(&path);
+        let text = "{\n// jsonvet-ignore invalid-number\nb: 1e999,\na: 2e999\n}";
+        std::fs::write(&path, text).expect("fixture written");
+        let (mut client, _) = Client::start(&json!({}));
+        client.open(&file, text);
+        assert_eq!(
+            client.request(
+                "textDocument/formatting",
+                json!({
+                    "textDocument": { "uri": file }, "options": {},
+                })
+            ),
+            Value::Null
+        );
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), text);
+        assert_eq!(
+            crate::run_with(
+                ["fmt".into(), path.clone().into()],
+                false,
+                crate::Terminal::default(),
+                Vec::new()
+            ),
+            Ok(1)
+        );
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), text);
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn formatting_gives_what_fmt_gives() {
         let dir = folder("formatting");
         std::fs::write(
