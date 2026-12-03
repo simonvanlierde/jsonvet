@@ -355,10 +355,8 @@ pub(crate) fn own_policy(
     text: &str,
     config: &jsonvet::Config,
     root: &impl Fn(&Path) -> PathBuf,
-    catalog_miss: bool,
 ) -> OwnPolicy {
-    // After an unsuccessful catalog lookup, the check runs the local resolver even for JSON Lines.
-    if !catalog_miss && (config.dialect() == Dialect::JsonLines || !may_name_a_path(text)) {
+    if !may_name_a_path(text) {
         return OwnPolicy::Absent;
     }
     let (report, own) = parse_own(text, config);

@@ -126,7 +126,13 @@ fn policy(path: &Path, text: &str, args: &Args, resolver: &mut Resolver) -> Resu
         None => {
             let config = settings.config(&name, dialect);
             let root = |path: &Path| resolver.root(path);
-            match own_policy(&name, text, &config, &root, false) {
+            let own = || own_policy(&name, text, &config, &root);
+            let declared = if dialect == Dialect::JsonLines {
+                OwnPolicy::Absent
+            } else {
+                own()
+            };
+            match declared {
                 OwnPolicy::Absent if args.schema_catalog => {
                     match Catalog::new()
                         .ok()
@@ -137,8 +143,9 @@ fn policy(path: &Path, text: &str, args: &Args, resolver: &mut Resolver) -> Resu
                             source_for(&printable(url), messages::text("inspect.catalog"))
                         }
                         Some(result @ (CachedMatch::NoMatch | CachedMatch::Blocked)) => {
+                            // A catalog miss sends JSON Lines through the check's local resolver.
                             let local = if dialect == Dialect::JsonLines {
-                                own_policy(&name, text, &config, &root, true)
+                                own()
                             } else {
                                 OwnPolicy::Absent
                             };

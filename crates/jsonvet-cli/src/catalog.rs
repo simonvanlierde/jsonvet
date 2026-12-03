@@ -195,7 +195,7 @@ impl Catalog {
     /// Match against the same index as a check, but only when it needs no refresh.
     pub(crate) fn cached_match(&self, name: &str) -> Option<CachedMatch> {
         let (body, time) = cached(&self.cache, CATALOG, CATALOG_BYTES).ok()??;
-        if !fresh(time) {
+        if !fresh(time, now()) {
             return None;
         }
         let entries = entries(&body).ok()?;
@@ -451,9 +451,8 @@ fn save(cache: &Path, url: &str, body: &str) -> Result<(), String> {
     result.map_err(|error: std::io::Error| error.to_string())
 }
 
-fn fresh(time: u64) -> bool {
-    let now = now();
-    time <= now && now - time < WEEK
+fn fresh(time: u64, now: u64) -> bool {
+    now.checked_sub(time).is_some_and(|age| age < WEEK)
 }
 
 fn resource<T>(
@@ -467,7 +466,7 @@ fn resource<T>(
     allowed(url)?;
     let old = cached(cache, url, max).ok().flatten();
     if let Some((body, time)) = &old
-        && fresh(*time)
+        && fresh(*time, now())
     {
         // The copy was checked before it was saved, so a fresh one that fails now fails on this
         // run's limits, and a download would bring the same body.
@@ -517,6 +516,19 @@ fn resource<T>(
 mod tests {
     #![allow(clippy::expect_used, reason = "test setup must fail loudly")]
     use super::*;
+
+    #[test]
+    fn catalog_cache_expires_at_one_week_and_rejects_future_timestamps() {
+        let now = 2 * WEEK;
+        for (fetched, expected) in [
+            (now, true),
+            (WEEK + 1, true),
+            (WEEK, false),
+            (now + 1, false),
+        ] {
+            assert_eq!(fresh(fetched, now), expected, "{fetched}");
+        }
+    }
 
     fn resource<T>(
         cache: &Path,

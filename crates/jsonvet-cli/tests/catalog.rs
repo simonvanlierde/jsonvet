@@ -449,6 +449,13 @@ fn inspection_matches_the_json_lines_check_when_the_catalog_has_no_match() {
     let path = setup();
     std::fs::write(path.join("local.json"), r#"{"type":"string"}"#).expect("schema");
     std::fs::write(path.join("other.jsonl"), "{\"$schema\":\"local.json\"}\n").expect("document");
+    let plain = run(&path, &["--no-config", "--inspect", "other.jsonl"]);
+    assert!(
+        String::from_utf8_lossy(&plain.stdout)
+            .contains("a document $schema does not apply to JSON Lines"),
+        "{plain:?}"
+    );
+    assert!(run(&path, &["--no-config", "other.jsonl"]).status.success());
     let checked = run(&path, &["--no-config", "--schema-catalog", "other.jsonl"]);
     assert_eq!(checked.status.code(), Some(1), "{checked:?}");
     assert!(String::from_utf8_lossy(&checked.stdout).contains("error[schema]"));

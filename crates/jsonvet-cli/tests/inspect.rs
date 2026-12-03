@@ -105,7 +105,7 @@ schemas = [{files = "config.json", schema = "own.schema.json"}, {files = "config
         let (policy, _) = run(&dir, &args, 0);
         assert!(policy.contains(source), "{policy}");
         if file == "config.json" {
-            assert!(policy.contains("Dialect: json5"), "{policy}");
+            assert!(policy.contains("Dialect: json5 (config)"), "{policy}");
         }
         let mut args = flags.to_vec();
         args.push(file);
@@ -146,12 +146,16 @@ fn no_schema_reasons_match_checks_and_inspection_is_read_only() {
     assert!(policy.contains("Dialect: jsonc (automatic)"), "{policy}");
     assert!(policy.contains("no usable fresh cached index"), "{policy}");
     assert!(!dir.join("cache").exists());
-    let original = common::read(&dir, file);
-    run(&dir, &["--fix", "--inspect", file], 2);
-    assert_eq!(common::read(&dir, file), original);
-    run(&dir, &["--inspect", "."], 2);
-    run(&dir, &["--inspect", "-"], 2);
-    run(&dir, &["--inspect", file, "remote.json"], 2);
+    let (policy, _) = run(
+        &dir,
+        &["--require-schema-files", "--inspect", "missing.json"],
+        0,
+    );
+    assert!(
+        policy.contains("an error with --require-schema-files"),
+        "{policy}"
+    );
+    run(&dir, &["--require-schema-files", "missing.json"], 1);
     assert!(
         run(&dir, &["--explain", "duplicate-key"], 0)
             .0
@@ -172,4 +176,51 @@ fn an_absolute_path_can_match_a_different_command_line_override() {
     run(&dir, &[&flags[..], &["."]].concat(), 0);
     let (checked, _) = run(&dir, &[&flags[..], &[path]].concat(), 1);
     assert!(checked.contains("[syntax]"), "{checked}");
+}
+
+#[test]
+fn inspection_rejects_extra_paths_and_other_command_modes() {
+    let file = "trailing.json";
+    let original = r#"{"x":0,}"#;
+    let dir = workdir(&[(file, original)]);
+    for flags in [
+        &["--fix"][..],
+        &["--unsafe-fixes"],
+        &["--stdin-filename", file],
+        &["--list-rules"],
+        &["--explain", "duplicate-key"],
+        &["--format", "json"],
+        &["--color", "always"],
+        &["--max-warnings", "0"],
+        &["--ignore", "duplicate-key"],
+        &["--inspect", file],
+        &[file],
+    ] {
+        run(
+            &dir,
+            &[&["--inspect", file, "--dialect", "json"][..], flags].concat(),
+            2,
+        );
+        assert_eq!(common::read(&dir, file), original);
+    }
+    for path in [".", "-"] {
+        run(&dir, &["--inspect", path], 2);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn inspection_accounts_for_symlinks_and_parent_components() {
+    let dir = workdir(&[
+        ("target/parent.json", "{}"),
+        ("target/sub/nested.json", "{}"),
+    ]);
+    std::os::unix::fs::symlink("target/sub", dir.join("link")).expect("symlink");
+    let (policy, _) = run(&dir, &["--inspect", "link/nested.json"], 0);
+    assert!(
+        policy.contains("the walk does not follow symlinks"),
+        "{policy}"
+    );
+    let (policy, _) = run(&dir, &["--inspect", "link/../parent.json"], 0);
+    assert!(policy.contains("Discovery: included"), "{policy}");
 }
