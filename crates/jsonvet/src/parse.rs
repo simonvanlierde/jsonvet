@@ -47,7 +47,8 @@ pub(crate) fn check<'a>(
 ) -> (Vec<Problem>, Vec<Event<'a>>) {
     let mut list = Vec::new();
     let mut push = |event| list.push(event);
-    let problems = walk(text, 0..text.len(), config, events.then_some(&mut push));
+    let mut problems = walk(text, 0..text.len(), config, events.then_some(&mut push));
+    crate::recover::json_lines(text, config, &mut problems);
     (problems, list)
 }
 
@@ -135,7 +136,7 @@ pub(crate) struct Member {
     pub(crate) comma: usize,
 }
 
-/// Check the whole `text` as [`check`] does, and note what the fixes need.
+/// Check the whole `text` without recovery, and note what the fixes need.
 pub(crate) fn scan(text: &str, config: &Config, keep_members: bool) -> (Vec<Problem>, Scan) {
     let mut scan = Scan {
         keep_members,

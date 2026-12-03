@@ -1848,6 +1848,25 @@ mod tests {
             .iter()
             .filter(|finding| finding.message.contains("not checked"));
         assert_eq!(unchecked.count(), 8);
+
+        // The first failing part was checked at the schema's depth limit, not the CLI default.
+        let text = format!(
+            "{{\"a\":\"bad\"}}\n?\n\"{}\"\n{deep}?\n",
+            "x".repeat(SPLIT_BYTES)
+        );
+        let config = jsonvet::Config::new(Dialect::JsonLines).max_syntax_errors(100);
+        let ranges = split(&text, Dialect::JsonLines, 8);
+        assert!(ranges.len() > 1);
+        let (whole, errors) = schema.check(&text, &config);
+        assert_eq!(errors, [] as [crate::schema::Diagnostic; 0]);
+        assert_eq!(whole.problems().len(), 3);
+        let lines = ranges
+            .into_iter()
+            .map(|range| schema.check_lines(&text, range, &config).0)
+            .collect();
+        let (joined, failed) = jsonvet::join_lines(&text, lines);
+        assert!(failed);
+        assert_eq!(joined.problems(), whole.problems());
     }
 
     #[test]

@@ -357,11 +357,21 @@ proptest! {
     fn json_lines_checked_in_parts_report_what_one_pass_does(
         text in prop_oneof![json_lines(), soup()],
         events in any::<bool>(),
+        cap in prop::sample::select(vec![1, 2, 100]),
     ) {
         let config = Config::new(Dialect::JsonLines)
             .rule(Rule::InvalidNumber, Severity::Error)
             .max_depth(8);
+        let first = check(&text, &config);
+        let config = config.max_syntax_errors(cap);
         let (whole, whole_events) = parse(&text, &config);
+        prop_assert!(whole.problems().starts_with(first.problems()));
+        prop_assert_eq!(whole.passed(), first.passed());
+        let extra = &whole.problems()[first.problems().len()..];
+        prop_assert!(extra.len() < usize::from(cap));
+        prop_assert!(extra.iter().all(|p| p.rule() == Rule::Syntax && text.is_char_boundary(p.offset())));
+        prop_assert!(whole.problems().iter().filter(|p| p.rule() == Rule::Syntax)
+            .map(jsonvet::Problem::offset).is_sorted_by(|a, b| a < b));
         for parts in 1..=8 {
             let ranges = line_parts(&text, parts);
             prop_assert_eq!(ranges.first().map(|r| r.start), Some(0));

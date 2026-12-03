@@ -169,6 +169,7 @@ impl fmt::Display for Severity {
 pub struct Config {
     dialect: Dialect,
     overrides: [Option<Severity>; Rule::ALL.len()],
+    pub(crate) max_syntax_errors: u8,
     pub(crate) max_depth: usize,
 }
 
@@ -182,6 +183,7 @@ impl Config {
         Config {
             dialect,
             overrides: [None; Rule::ALL.len()],
+            max_syntax_errors: 1,
             max_depth: Self::DEFAULT_MAX_DEPTH,
         }
     }
@@ -190,6 +192,14 @@ impl Config {
     #[must_use]
     pub fn max_depth(mut self, depth: usize) -> Self {
         self.max_depth = depth;
+        self
+    }
+
+    /// Set the syntax-error cap for recovery tests, between 1 and 100 inclusive.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn max_syntax_errors(mut self, max: u8) -> Self {
+        self.max_syntax_errors = max.clamp(1, 100);
         self
     }
 
