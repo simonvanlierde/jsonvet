@@ -2,7 +2,7 @@ use crate::parse::{self, Container};
 use crate::problem::{Detail, SyntaxError, SyntaxKind};
 use crate::{Config, Dialect, Problem, Rule, Severity};
 
-const MAX_ESCAPE_REPLAY_BYTES: usize = 64 * 1024;
+const MAX_STRING_REPLAY_BYTES: usize = 64 * 1024;
 
 #[inline]
 pub(crate) fn enabled(config: &Config) -> bool {
@@ -17,7 +17,8 @@ pub(crate) fn needs_recheck(config: &Config, last: Option<&Problem>) -> bool {
                 matches!(
                     p.detail,
                     Detail::Syntax(SyntaxError {
-                        kind: SyntaxKind::InvalidEscape { .. },
+                        kind: SyntaxKind::InvalidEscape { .. }
+                            | SyntaxKind::ControlCharacter { .. },
                         ..
                     })
                 )
@@ -51,7 +52,7 @@ fn after_error(text: &str, config: &Config, problems: &mut Vec<Problem>, mut off
 }
 
 #[cold]
-pub(crate) fn escape(
+pub(crate) fn string(
     text: &str,
     config: &Config,
     frames: impl Iterator<Item = (Container, usize)>,
@@ -60,7 +61,7 @@ pub(crate) fn escape(
     key: bool,
 ) -> Option<Problem> {
     let tail = text.get(start..)?;
-    let budget = MAX_ESCAPE_REPLAY_BYTES.checked_sub(tail.len() + 1)?;
+    let budget = MAX_STRING_REPLAY_BYTES.checked_sub(tail.len() + 1)?;
     let mut shadow = String::new();
     let mut openings = Vec::new();
     let mut frames = frames.peekable();

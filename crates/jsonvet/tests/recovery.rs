@@ -103,7 +103,7 @@ fn a_recovered_string_error_points_back_into_the_original_file() {
     assert_eq!(last.offset(), 6);
 }
 
-fn assert_escape_recovery(text: &str, from: &str, to: &str) {
+fn assert_string_recovery(text: &str, from: &str, to: &str) {
     let (cap1, cap2) = (
         Config::new(Dialect::Json),
         Config::new(Dialect::Json).max_syntax_errors(2),
@@ -156,16 +156,50 @@ fn strict_json_recovers_from_one_invalid_escape_in_a_key_or_value() {
             "{\"a\": \"bad\\qline\n",
             r#"{"a":"bad\q""#,
         ] {
-            assert_escape_recovery(&format!("{opening}{broken}{closing}"), r"\q", r"\/");
+            assert_string_recovery(&format!("{opening}{broken}{closing}"), r"\q", r"\/");
         }
     }
-    assert_escape_recovery(r#"["a\é",?]"#, r"\é", r"\/ ");
-    assert_escape_recovery("[\"a\\\n\",?]", "\\\n", r"\/");
-    assert_escape_recovery(
+    assert_string_recovery(r#"["a\é",?]"#, r"\é", r"\/ ");
+    assert_string_recovery("[\"a\\\n\",?]", "\\\n", r"\/");
+    assert_string_recovery(
         &format!("{{\"key\":{}\"bad\\q\",\"b\": }}", " ".repeat(4096)),
         r"\q",
         r"\/",
     );
+}
+
+#[test]
+fn strict_json_recovers_from_one_unescaped_control_character() {
+    let c1 = Config::new(Dialect::Json);
+    let c2 = c1.clone().max_syntax_errors(2);
+    for ch in ['\0', '\t', '\u{001f}'] {
+        let control = ch.to_string();
+        for text in [
+            format!("[\"café{ch}\",?]"),
+            format!("{{\"p\":[{{\"key{ch}\":0,\"missing\":}}]}}"),
+            format!("{{\"key{ch}\""),
+        ] {
+            assert_string_recovery(&text, &control, " ");
+            let first = check(&text, &c1);
+            assert_eq!(
+                try_fix(&text, &c1, false, None)
+                    .expect_err("no changes")
+                    .as_deref(),
+                Some(first.problems())
+            );
+            assert_eq!(
+                try_fix(&text, &c2, false, None).expect_err("no changes"),
+                None
+            );
+        }
+        let only = format!("[\"x{ch}\",0]");
+        assert_eq!(check(&only, &c1).problems(), check(&only, &c2).problems());
+    }
+
+    for eol in ["\r", "\n", "\r\n"] {
+        let text = format!("[\"a{eol}\",?]");
+        assert_eq!(check(&text, &c1).problems(), check(&text, &c2).problems());
+    }
 }
 
 #[test]
@@ -176,10 +210,10 @@ fn strict_json_recovery_does_not_read_past_its_scratch_limit() {
         "{{\"padding\":\"{}\",\"items\":[\"bad\\q\",?]}}",
         "a".repeat(2 << 20)
     );
-    assert_escape_recovery(&late, r"\q", r"\/");
+    assert_string_recovery(&late, r"\q", r"\/");
     let boundary = |size| format!("[\"bad\\q\",?,\"{}\"]", "a".repeat(size));
     // The restarted array and quote add two bytes to the seven fixed suffix bytes.
-    assert_escape_recovery(&boundary((64 << 10) - 9), r"\q", r"\/");
+    assert_string_recovery(&boundary((64 << 10) - 9), r"\q", r"\/");
     for text in [
         boundary((64 << 10) - 8),
         boundary(64 << 10),

@@ -153,7 +153,7 @@ fn walk_scan<'a, 's, const SCAN: bool>(
     config: &Config,
     sink: Option<&'s mut dyn FnMut(Event<'a>)>,
     scan: Option<&'s mut Scan>,
-    recover_escape: bool,
+    recover_string: bool,
 ) -> Walked {
     let dialect = config.dialect();
     let text = &text[..lines.end];
@@ -184,8 +184,8 @@ fn walk_scan<'a, 's, const SCAN: bool>(
     if let Err(mut fail) = outcome {
         checked = fail.offset;
         parser.unclosed(&mut fail);
-        let next = if recover_escape && config.max_syntax_errors > 1 {
-            parser.recover_escape(&fail, config)
+        let next = if recover_string && config.max_syntax_errors > 1 {
+            parser.recover_string(&fail, config)
         } else {
             None
         };
@@ -303,9 +303,9 @@ struct Fail {
 enum FailureStart {
     None,
     Related(usize),
-    // The opening quote guides recovery, but an invalid escape never highlights it.
-    EscapedValue(usize),
-    EscapedKey(usize),
+    // Keep the opening quote for recovery without adding it to the first diagnostic.
+    StringValue(usize),
+    StringKey(usize),
 }
 
 impl FailureStart {
@@ -337,8 +337,8 @@ impl Fail {
 
     #[cold]
     fn in_key(mut self) -> Self {
-        if let FailureStart::EscapedValue(quote) = self.start {
-            self.start = FailureStart::EscapedKey(quote);
+        if let FailureStart::StringValue(quote) = self.start {
+            self.start = FailureStart::StringKey(quote);
         }
         self
     }
@@ -676,23 +676,25 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
     }
 
     #[cold]
-    fn recover_escape(&self, fail: &Fail, config: &Config) -> Option<Problem> {
-        let SyntaxKind::InvalidEscape { found } = fail.kind else {
-            return None;
-        };
+    fn recover_string(&self, fail: &Fail, config: &Config) -> Option<Problem> {
         let (quote, key) = match fail.start {
-            FailureStart::EscapedKey(quote) => (quote, true),
-            FailureStart::EscapedValue(quote) => (quote, false),
+            FailureStart::StringKey(quote) => (quote, true),
+            FailureStart::StringValue(quote) => (quote, false),
             _ => return None,
         };
-        crate::recover::escape(
+        let skip = match fail.kind {
+            SyntaxKind::InvalidEscape { found } => 1 + found.len_utf8(),
+            SyntaxKind::ControlCharacter { .. } => 1,
+            _ => return None,
+        };
+        crate::recover::string(
             self.text,
             config,
             self.stack[..self.depth]
                 .iter()
                 .map(|f| (f.container, f.opened)),
             quote,
-            fail.offset + 1 + found.len_utf8(),
+            fail.offset + skip,
             key,
         )
     }
@@ -1267,6 +1269,15 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
 
     // --- strings ---------------------------------------------------------------------------
 
+    #[cold]
+    fn recoverable_string_failure(&self, at: usize, kind: SyntaxKind, quote: usize) -> Fail {
+        let mut fail = Fail::at(at, kind);
+        if self.dialect == Dialect::Json {
+            fail.start = FailureStart::StringValue(quote);
+        }
+        fail
+    }
+
     /// Scan a string starting at its quote. With `decode`, return its value; without, `None`.
     fn string(&mut self, quote: u8, decode: bool) -> Result<Option<Key<'a>>, Fail> {
         let start = self.pos;
@@ -1315,9 +1326,13 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
                 // Outside JSON5 only: string_stops lets JSON5 pass control characters.
                 0..0x20 => {
                     debug_assert!(!self.json5);
-                    return Err(self.fail(SyntaxKind::ControlCharacter {
-                        found: char::from(b),
-                    }));
+                    return Err(self.recoverable_string_failure(
+                        self.pos,
+                        SyntaxKind::ControlCharacter {
+                            found: char::from(b),
+                        },
+                        start,
+                    ));
                 }
                 // Past ASCII: string_stops stops there only with the invalid-code-point check on.
                 _ => {
@@ -1384,16 +1399,13 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
             return self.unicode_escape(at).map(Some);
         }
         if !self.json5 {
-            let mut fail = Fail::at(
+            return Err(self.recoverable_string_failure(
                 at,
                 SyntaxKind::InvalidEscape {
                     found: self.char_at(at + 1),
                 },
-            );
-            if self.dialect == Dialect::Json {
-                fail.start = FailureStart::EscapedValue(string_start);
-            }
-            return Err(fail);
+                string_start,
+            ));
         }
         match b {
             b'v' => Ok(Some(0xB)),
