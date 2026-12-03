@@ -156,6 +156,7 @@ pub(crate) struct FormatSettings {
     pub(crate) normalize_json5: Option<bool>,
     pub(crate) bracket_spacing: Option<bool>,
     pub(crate) fill_numbers: Option<bool>,
+    pub(crate) sort_keys: Option<bool>,
 }
 
 impl FormatSettings {
@@ -166,6 +167,7 @@ impl FormatSettings {
             normalize_json5: later.normalize_json5.or(self.normalize_json5),
             bracket_spacing: later.bracket_spacing.or(self.bracket_spacing),
             fill_numbers: later.fill_numbers.or(self.fill_numbers),
+            sort_keys: later.sort_keys.or(self.sort_keys),
         }
     }
 }
@@ -974,6 +976,8 @@ fn format_table<'t>(
             ("bracket-spacing", _) => return Err(wrong("config.format-bracket-spacing")),
             ("fill-numbers", DeValue::Boolean(on)) => format.fill_numbers = Some(*on),
             ("fill-numbers", _) => return Err(wrong("config.format-fill-numbers")),
+            ("sort-keys", DeValue::Boolean(on)) => format.sort_keys = Some(*on),
+            ("sort-keys", _) => return Err(wrong("config.format-sort-keys")),
             ("indent", _) => return Err(wrong("config.format-indent")),
             ("width", _) => return Err(wrong("config.format-width")),
             ("normalize-json5", _) => return Err(wrong("config.format-normalize")),
@@ -986,6 +990,7 @@ fn format_table<'t>(
                         "normalize-json5",
                         "bracket-spacing",
                         "fill-numbers",
+                        "sort-keys",
                     ],
                 );
                 return Err(at(

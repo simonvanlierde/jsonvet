@@ -363,6 +363,7 @@ test("each page has a canonical address and the social card's tags", () => {
     ])
       assert.ok(text.includes(tag), `${path} ${tag}`);
     assert.ok(text.includes(`property="og:image" content="${card}"`), `${path}: the playground's card`);
+    assert.ok(!/&amp;(?:amp|quot|lt|gt|#39);/.test(text), `${path}: the card's alt text is escaped once`);
     const canonical = text.match(/rel="canonical" href="([^"]+)"/)[1];
     assert.equal(text.match(/property="og:url" content="([^"]+)"/)[1], canonical, path);
   }

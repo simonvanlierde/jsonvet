@@ -15,7 +15,13 @@ import { docBoxes, docLinks } from "./markdown.mjs";
 const playground = resolve(import.meta.dirname, "../../playground");
 // The social card is the playground's: the same image, alt text and cache-busting hash.
 const card = readFileSync(resolve(playground, "og.png"));
-const alt = readFileSync(resolve(playground, "index.html"), "utf8").match(/og:image:alt" content="([^"]*)"/)[1];
+const alt = readFileSync(resolve(playground, "index.html"), "utf8")
+  .match(/og:image:alt" content="([^"]*)"/)[1]
+  .replaceAll("&quot;", '"')
+  .replaceAll("&#39;", "'")
+  .replaceAll("&lt;", "<")
+  .replaceAll("&gt;", ">")
+  .replaceAll("&amp;", "&"); // last, so an escaped entity is not decoded twice
 const cardUrl = `${SITE}og.png?v=${createHash("sha256").update(card).digest("hex").slice(0, 8)}`;
 const meta = (attrs) => ({ tag: "meta", attrs });
 

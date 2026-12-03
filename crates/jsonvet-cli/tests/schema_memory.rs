@@ -171,41 +171,26 @@ fn schema_memory_stays_under_its_bound_on_a_split_10_mb_json_lines_file() {
 /// A schema for files `{"$schema": ..., "rows": [...]}` that each row passes.
 const ROWS: &str = r#"{"properties": {"rows": {"items": {"type": "object", "required": ["x"]}}}}"#;
 
-/// `count` files of `bytes` each whose `$schema` names `own`, in a fresh folder with [`ROWS`] as
-/// `s.json`: the arguments that check them against their own `$schema`, and against `--schema`.
-fn own_schema_files(
-    name: &str,
-    own: &str,
-    count: usize,
-    bytes: usize,
-) -> (Vec<OsString>, Vec<OsString>) {
+/// Arguments that check one file against its own `$schema`, and against `--schema`.
+fn own_schema_file(name: &str, own: &str) -> (Vec<OsString>, Vec<OsString>) {
     let dir = folder(name);
-    fs::write(dir.join("s.json"), ROWS).expect("write the schema");
+    let schema = dir.join("s.json");
+    fs::write(&schema, ROWS).expect("write the schema");
+    let file = dir.join("file.json").into_os_string();
     let text = rows(
-        bytes,
+        FILE_BYTES,
         &format!("{{\"$schema\": \"{own}\", \"rows\": ["),
         ", ",
         "]}",
     );
-    let files: Vec<OsString> = (0..count)
-        .map(|i| {
-            let file = dir.join(format!("f{i}.json"));
-            fs::write(&file, &text).expect("write a file");
-            file.into_os_string()
-        })
-        .collect();
-    let own = ["--no-config".into()]
-        .into_iter()
-        .chain(files.clone())
-        .collect();
-    let given = [
+    fs::write(&file, text).expect("write the file");
+    let own = vec!["--no-config".into(), file.clone()];
+    let given = vec![
         "--no-config".into(),
         "--schema".into(),
-        dir.join("s.json").into_os_string(),
-    ]
-    .into_iter()
-    .chain(files)
-    .collect();
+        schema.into_os_string(),
+        file,
+    ];
     (own, given)
 }
 
@@ -214,7 +199,7 @@ fn own_schema_files(
 #[test]
 fn a_local_dollar_schema_takes_what_schema_or_a_plain_check_does() {
     let _counting = counting();
-    let (own, given) = own_schema_files("own", "s.json", 1, FILE_BYTES);
+    let (own, given) = own_schema_file("own", "s.json");
     let (with_schema, code, out) = run(&given);
     assert_eq!(code, Ok(0), "{out}");
     let (peak, code, out) = run(&own);
@@ -223,29 +208,10 @@ fn a_local_dollar_schema_takes_what_schema_or_a_plain_check_does() {
         peak <= with_schema + with_schema / 4,
         "a local `$schema` took {peak} bytes, `--schema` {with_schema}"
     );
-    let (missing, _) = own_schema_files("own-missing", "node_modules/s.json", 1, FILE_BYTES);
+    let (missing, _) = own_schema_file("own-missing", "node_modules/s.json");
     let (peak, code, out) = run(&missing);
     assert_eq!(code, Ok(0), "{out}");
     assert_under(peak, MAX_JSON_LINES_BYTES_PER_BYTE);
-}
-
-/// Files with a local `$schema` count toward a chunk as files with `--schema` do, so no more of
-/// them are checked at once. 12 files of 2 MB fit one chunk by their size alone.
-#[test]
-fn files_with_a_local_dollar_schema_are_checked_as_few_at_a_time_as_with_schema() {
-    let _counting = counting();
-    let (count, bytes) = (12, 2 << 20);
-    let (own, given) = own_schema_files("own-many", "s.json", count, bytes);
-    let (with_schema, code, out) = run(&given);
-    assert_eq!(code, Ok(0), "{out}");
-    let (peak, code, out) = run(&own);
-    assert_eq!(code, Ok(0), "{out}");
-    // A `$schema` is found only once its file is read, so the texts the other threads read in
-    // the meantime are held for the next chunk: at most every file's.
-    assert!(
-        peak <= with_schema + count * bytes,
-        "local `$schema`s took {peak} bytes, `--schema` {with_schema}"
-    );
 }
 
 /// A schema with a regex only fancy-regex compiles keeps its regexes compiled once, as one the

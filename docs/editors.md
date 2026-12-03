@@ -1,25 +1,38 @@
 # Editors
 
-Set up jsonvet in VS Code, Neovim, Helix, Zed or another editor to see problems as you type and apply
-fixes. The language server (`jsonvet lsp`) speaks the Language Server Protocol on standard input
-and output.
+Set up jsonvet in VS Code, Neovim, Helix, Zed or another editor to see problems as you type and
+apply fixes. The language server (`jsonvet lsp`) speaks the Language Server Protocol on standard
+input and output.
 
 - **Problems** in each open file, checked as `jsonvet FILE` would check it. The dialect, rules and
   schema come from the nearest `jsonvet.toml` and the file's own `$schema`
   ([configuration](usage.md#configuration-file)), but the config search stops at the workspace
   folder (below). A config file or schema that cannot be used is one error at the start of the
   file.
+- **Schema completion and hover** in JSON, JSONC, JWCC and JSON5. Completion suggests property
+  names and enum values as you type. Hover over a property name to see its schema's title and
+  description. Both use the same local schema as diagnostics, with `jsonvet.toml` taking
+  precedence over the file's `$schema`. They work offline and do not fetch schemas or references.
 - **Quick fixes** for the problems that have a safe fix, as `--fix` makes it
   ([fixing](usage.md#fixing)), and one action that applies them all, of the kind
   `source.fixAll.jsonvet`. Duplicate keys get no fix: dropping one changes what the file means.
   Clients that support code-action resolution receive edits when they request an action.
   Other clients receive the edits with the full action list.
 - **Formatting** of the whole file, as `jsonvet fmt` does, with the same settings
-  ([formatting](format.md#settings)). The editor's own tab size is not used, so `jsonvet fmt
-  --check` agrees with the editor.
+  ([formatting](format.md#settings)), [`sort-keys`](format.md#sort-keys) included. The editor's
+  own tab size is not used, so `jsonvet fmt --check` agrees with the editor.
 - **Range formatting**: only the edits inside the selection, so the rest of the file stays byte
   for byte as it was. An edit that would break the file without one outside the selection, such as
-  a comma the formatter moves to the other side of a comment, is left out.
+  a comma the formatter moves to the other side of a comment, is left out. Range formatting never
+  sorts keys.
+
+Suggestions follow named properties, array items, local `$ref`s, and `allOf`, `anyOf` and
+`oneOf` branches. They also follow `additionalProperties` in maps without `patternProperties`.
+Enum suggestions combine explicit enum constraints on the value being edited and on its
+containing object. If some but not all values fit the complete scalar members near the edit,
+those values come first and the server marks the first match as preferred. The other values
+stay in the list, marked "Doesn't match the other members". The server pools candidates across
+alternatives and does not validate the whole document for each suggestion.
 
 The server checks documents with a `file:` URI so it can pick settings by path. This includes a
 new file that has a path before its first save. A file with a syntax error is not formatted.
@@ -49,7 +62,8 @@ diagnostics. Checking and quick fixes still use the whole file.
 ## VS Code
 
 The extension in [editors/vscode](../editors/vscode/README.md) is a thin client for `jsonvet lsp`,
-and comes with its own jsonvet on Windows, macOS and Linux. Its README says how it shares JSON and JSONC files with VS Code's own JSON validation.
+and comes with its own jsonvet on Windows, macOS and Linux. Its README says how it shares JSON and
+JSONC files with VS Code's own JSON validation.
 
 Install it from the VS Code Marketplace or Open VSX:
 
@@ -130,9 +144,9 @@ Zed starts only the language servers that it or an extension registers, so keep 
 }
 ```
 
-This replaces Zed's JSON server, so problems do not show twice, and Zed's schema completion and
-hover for JSON go with it. The `formatter` lines make Format Document use `jsonvet fmt` instead of
-Prettier. If Zed cannot find `jsonvet`, give the full path. JSON5 and JSON Lines files are not
+This replaces Zed's JSON server, so problems do not show twice. Schema completion and hover
+come from jsonvet's local schemas. The `formatter` lines make Format Document use `jsonvet fmt`
+instead of Prettier. If Zed cannot find `jsonvet`, give the full path. JSON5 and JSON Lines files are not
 covered, as only the JSON and JSONC languages use that server.
 
 ## Other editors

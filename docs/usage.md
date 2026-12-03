@@ -423,8 +423,8 @@ dialect = "jwcc"
   ([JSON Schema limits](#json-schema-limits)).
 - `per-file-format` overrides formatting settings for files matching a glob, in entry order
   ([format settings](format.md#settings)).
-- `format` is a table of `indent`, `width`, `normalize-json5`, `bracket-spacing` and
-  `fill-numbers` for `jsonvet fmt` ([formatting](format.md#settings)).
+- `format` is a table of `indent`, `width`, `normalize-json5`, `bracket-spacing`,
+  `fill-numbers` and `sort-keys` for `jsonvet fmt` ([formatting](format.md#settings)).
 
 ## GitHub Action
 
@@ -678,8 +678,10 @@ and the language server stay offline. Repository settings cannot enable download
 `--schema` takes precedence, then a matching `schemas` entry in the configuration, then a
 document's local `$schema` declaration. The catalog is the fallback. A local declaration
 keeps precedence even if its file is missing. Document `$schema` URLs are never fetched.
-Catalog patterns without `/` match file names; others match the normalized path. A leading
-`**/` also matches zero directories. `--stdin-filename` supplies the path for standard input.
+Catalog patterns are read as SchemaStore writes them (minimatch style): without `/` they match
+file names at any depth, others match the normalized path. `*` and `?` stop at `/`, `**/` matches
+any number of directories including none, and `{a,b}` and `[a-z]` work. Matching is
+case-sensitive. `--stdin-filename` supplies the path for standard input.
 For JSON Lines, a matching schema checks each document separately.
 
 The first matching entry wins. Downloads and redirects support only `https://schemastore.org`,

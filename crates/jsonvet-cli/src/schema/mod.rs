@@ -2,6 +2,7 @@
 //! value it is about. The schema's size limits are in `limits`, the targets for placing errors in
 //! `place`, folding events into a tree of the values in `fold`, and the tree in `nodes`.
 
+pub(crate) mod assistance;
 mod fold;
 mod limits;
 mod nodes;
@@ -305,7 +306,7 @@ struct Split {
 /// A validator and the schema it was built from, which its errors' schema paths point into.
 struct Compiled {
     validator: Validator<Own>,
-    schema: Value,
+    schema: Arc<Value>,
     /// For the part of a split schema checked on each element or member: the path in the
     /// whole schema that its [`EACH`] stands for.
     moved: Option<&'static str>,
@@ -751,7 +752,7 @@ impl Schema {
                 return Ok(Schema {
                     compiled: Compiled {
                         validator,
-                        schema: schema.clone(),
+                        schema: Arc::new(schema.clone()),
                         moved: None,
                     },
                     items: OnceLock::new(),
@@ -1056,7 +1057,7 @@ fn split(
         let validator = options.build(&schema).ok()?;
         Some(Compiled {
             validator,
-            schema,
+            schema: Arc::new(schema),
             moved,
         })
     };
@@ -1172,7 +1173,7 @@ mod tests {
     use jsonvet::{Config, Dialect};
     use proptest::prelude::*;
     use serde_json::{Value, json};
-    use std::sync::OnceLock;
+    use std::sync::{Arc, OnceLock};
 
     use super::fold::documents;
     use super::fold::tests::any_json;
@@ -1319,7 +1320,7 @@ mod tests {
             let schema = Schema {
                 compiled: Compiled {
                     validator: options.build(schema).expect("a schema"),
-                    schema: schema.clone(),
+                    schema: Arc::new(schema.clone()),
                     moved: None,
                 },
                 items: OnceLock::from(items),
@@ -1414,7 +1415,7 @@ mod tests {
         let schema = Schema {
             compiled: Compiled {
                 validator: options.build(&schema_val).expect("a schema"),
-                schema: schema_val,
+                schema: Arc::new(schema_val),
                 moved: None,
             },
             items: OnceLock::new(),
