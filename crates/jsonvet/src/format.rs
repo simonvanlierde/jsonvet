@@ -233,7 +233,8 @@ fn format_inner<'a>(
                 continue;
             }
             parser.reset(line);
-            if let Some(value) = parser.document().value {
+            let doc = parser.document().ok_or(FormatError::SuppressionTargets)?;
+            if let Some(value) = doc.value {
                 w.flat_value(&parser.t, value);
                 w.newline();
             }
@@ -241,9 +242,9 @@ fn format_inner<'a>(
         return w.finish();
     }
     let mut parser = Parser::new(body, dialect, norm, eol, options.sort_keys);
-    parser.pad = options.bracket_spacing;
-    parser.reserve();
-    let doc = parser.document();
+    let doc = parser
+        .formatted_document(options.bracket_spacing, bom.len(), &hidden)
+        .ok_or(FormatError::SuppressionTargets)?;
     // Dropping the leading blank line could turn an ordinary comment into a dialect directive.
     let keep_blank = preserve_modeline
         && doc.leading.first().is_some_and(|&comment| {
@@ -274,9 +275,9 @@ fn format_inner<'a>(
         .chain(&doc.leading)
         .chain(&doc.trailing)
         .any(|&c| crate::suppress::has_target(parser.t.comment(c)))
-        && suppressed(text, dialect, &problems, &hidden) != {
-            let (problems, _, hidden) = check_ending(&out, config);
-            suppressed(&out, dialect, &problems, &hidden)
+        && suppressed(text, dialect, &hidden) != {
+            let (_, _, hidden) = check_ending(&out, config);
+            suppressed(&out, dialect, &hidden)
         }
     {
         return Err(FormatError::SuppressionTargets);
@@ -284,15 +285,13 @@ fn format_inner<'a>(
     Ok(out)
 }
 
-/// Each problem in `text` that a suppression could hide, as its token's ordinal, its rule and,
-/// when one hides it, the ordinal of that suppression. Token ordinals survive white space changes
-/// and JSON5 normalization. Commas can be added or removed by normalization, so they have no
-/// identity here.
-fn suppressed<'a>(
+/// Each hidden problem's token ordinal, rule and suppression ordinal. Token ordinals survive
+/// white space changes and JSON5 normalization. Normalization can add or remove commas, so they
+/// have no identity here.
+fn suppressed(
     text: &str,
     dialect: Dialect,
-    problems: &'a [Problem],
-    hidden: &'a [(usize, Problem)],
+    hidden: &[(usize, Problem)],
 ) -> Vec<(usize, &'static str, Option<usize>)> {
     let mut lexer = Lexer {
         text,
@@ -314,15 +313,13 @@ fn suppressed<'a>(
         }
     }
     let token = |p: &Problem| tokens.partition_point(|&start| start <= p.offset());
-    let mut list: Vec<_> = problems
+    let mut list: Vec<_> = hidden
         .iter()
-        .filter(|p| crate::suppress::hideable(p.rule()))
-        .map(|p| (token(p), p.rule().id(), None))
-        .chain(hidden.iter().map(|(comment, p)| {
+        .map(|(comment, p)| {
             // Each comment that hides a problem names a rule it can hide, so it is listed.
             let by = suppressions.binary_search(comment).ok();
             (token(p), p.rule().id(), by)
-        }))
+        })
         .collect();
     list.sort_unstable();
     list
@@ -367,18 +364,18 @@ mod tests {
     #[test]
     fn equal_counts_with_other_hidden_tokens_differ() {
         let list = |text| {
-            let (problems, _, hidden) = check_ending(text, &numbers());
-            suppressed(text, Dialect::Json5, &problems, &hidden)
+            let (_, _, hidden) = check_ending(text, &numbers());
+            suppressed(text, Dialect::Json5, &hidden)
         };
         // Each token's number counts the tokens up to it, from 1 at the `[`.
         let number = "invalid-number";
         assert_eq!(
             list("[\n// jsonvet-ignore invalid-number\n1e999,\n2e999\n]"),
-            [(2, number, Some(0)), (3, number, None)]
+            [(2, number, Some(0))]
         );
         assert_eq!(
             list("[\n1e999,\n// jsonvet-ignore invalid-number\n2e999\n]"),
-            [(2, number, None), (3, number, Some(0))]
+            [(3, number, Some(0))]
         );
     }
 }
@@ -457,6 +454,7 @@ struct List {
 struct Container {
     object: bool,
     trailing_comma: bool,
+    protects_suppression: bool,
     /// The width on one line, or `NONE` if a comment inside forces lines.
     flat: u32,
     /// Comments on the line of the opening bracket, after it.
@@ -562,7 +560,7 @@ impl<'a> Tree<'a> {
     /// Put each object's members in key order, a stable sort so duplicate keys keep theirs. A
     /// member's comments go with it, but the comments on the lines before the first key move to the
     /// object's `heads` so they stay first.
-    fn sort_keys(&mut self) {
+    fn sort_keys(&mut self) -> bool {
         let mut order: Vec<usize> = Vec::new();
         let mut place: Vec<u32> = Vec::new();
         let mut moved: Vec<Member> = Vec::new();
@@ -583,6 +581,10 @@ impl<'a> Tree<'a> {
             order.sort_by(|&a, &b| keys[a].order(&keys[b]));
             if order.windows(2).all(|pair| pair[0] < pair[1]) {
                 continue;
+            }
+            if c.protects_suppression {
+                // After a reorder, a token or comment ordinal can name a different item.
+                return false;
             }
             moved.clear();
             moved.extend(order.iter().map(|&i| members[i]));
@@ -628,6 +630,7 @@ impl<'a> Tree<'a> {
                 self.heads.push((narrow(index), head));
             }
         }
+        true
     }
 
     fn clear(&mut self, text: &'a str) {
@@ -671,6 +674,8 @@ struct Parser<'a> {
     pad: bool,
     /// Whether [`Parser::document`] sorts each object's keys.
     sort: bool,
+    /// Source offsets of suppressions and the problems they hide, in order.
+    suppression_offsets: Vec<u32>,
     t: Tree<'a>,
     /// The members of every open container, innermost last, so one vector serves them all.
     open: Vec<Member>,
@@ -692,6 +697,7 @@ impl<'a> Parser<'a> {
             eol,
             pad: false,
             sort,
+            suppression_offsets: Vec::new(),
             t: Tree {
                 text,
                 ..Tree::default()
@@ -777,20 +783,39 @@ impl<'a> Parser<'a> {
         List { start, len }
     }
 
-    fn document(&mut self) -> Document {
+    fn formatted_document(
+        &mut self,
+        pad: bool,
+        bom: usize,
+        hidden: &[(usize, Problem)],
+    ) -> Option<Document> {
+        self.pad = pad;
+        if self.sort {
+            self.suppression_offsets = hidden
+                .iter()
+                .flat_map(|(comment, problem)| [*comment, problem.offset()])
+                .map(|offset| narrow(offset - bom))
+                .collect();
+            self.suppression_offsets.sort_unstable();
+        }
+        self.reserve();
+        self.document()
+    }
+
+    fn document(&mut self) -> Option<Document> {
         let leading = self.comments();
         let value_blank = self.cur.is_some_and(|t| t.nl >= 2);
         let value = matches!(self.kind(), Some(Kind::Open | Kind::Atom)).then(|| self.value().0);
         let trailing = self.comments();
-        if self.sort {
-            self.t.sort_keys();
+        if self.sort && !self.t.sort_keys() {
+            return None;
         }
-        Document {
+        Some(Document {
             leading,
             value_blank,
             value,
             trailing,
-        }
+        })
     }
 
     /// A value, and its width on one line, or `None` if a comment inside forces lines.
@@ -954,9 +979,8 @@ impl<'a> Parser<'a> {
 
     fn container(&mut self) -> usize {
         let text = self.t.text;
-        let object = self
-            .cur
-            .is_some_and(|t| text.as_bytes().get(t.start as usize) == Some(&b'{'));
+        let opened = self.cur.map_or(NONE, |tok| tok.start);
+        let object = text.as_bytes().get(opened as usize) == Some(&b'{');
         self.advance();
         let first = self.comments();
         let (open_trailing, mut pending) = self.split_trailing(first);
@@ -1013,9 +1037,16 @@ impl<'a> Parser<'a> {
         } else {
             narrow(width).min(NONE - 1)
         };
+        let protects_suppression = object
+            && !self.suppression_offsets.is_empty()
+            && self
+                .suppression_offsets
+                .get(self.suppression_offsets.partition_point(|&at| at < opened))
+                .is_some_and(|&at| at < self.cur.map_or(NONE, |tok| tok.start));
         self.t.containers.push(Container {
             object,
             trailing_comma,
+            protects_suppression,
             flat,
             open_trailing,
             tail,

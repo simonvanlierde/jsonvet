@@ -1207,6 +1207,45 @@ fn sorted_keys_take_their_comments_and_leave_the_others_in_place() {
 }
 
 #[test]
+fn sorting_does_not_move_a_suppression_to_another_problem() {
+    let config = Config::new(Dialect::Json5).rule(Rule::InvalidNumber, jsonvet::Severity::Warning);
+    let text = "{\n// jsonvet-ignore invalid-number\nb: 1e999,\na: 2e999\n}";
+    for text in [text.to_owned(), format!("\u{feff}{{outer: {text}}}")] {
+        let report = check(&text, &config);
+        let mut warnings = report
+            .problems()
+            .iter()
+            .filter(|p| p.rule() == Rule::InvalidNumber);
+        let warning = warnings.next().expect("one problem should be visible");
+        assert_eq!(&text[warning.offset()..warning.end()], "2e999");
+        assert!(warnings.next().is_none());
+        assert!(format(&text, &config, &FormatOptions::default()).is_ok());
+        assert!(matches!(
+            format(&text, &config, &sorted()),
+            Err(jsonvet::FormatError::SuppressionTargets)
+        ));
+    }
+}
+
+#[test]
+fn sorting_another_object_keeps_a_suppression_unchanged() {
+    let config = Config::new(Dialect::Json5).rule(Rule::InvalidNumber, jsonvet::Severity::Warning);
+    let text = "[\n// jsonvet-ignore invalid-number\n1e999,\n{b: 2e999, a: 2}\n]";
+    let formatted = format(text, &config, &sorted()).expect("unrelated sorting is allowed");
+    assert!(formatted.contains("{ a: 2, b: 2e999 }"));
+    let report = check(&formatted, &config);
+    let [warning] = report.problems() else {
+        panic!("one warning should remain visible: {report:?}");
+    };
+    assert_eq!(warning.rule(), Rule::InvalidNumber);
+    assert_eq!(&formatted[warning.offset()..warning.end()], "2e999");
+
+    let text = "{\n// jsonvet-ignore invalid-number\na: 1e999,\nb: 2e999\n}";
+    let formatted = format(text, &config, &sorted()).expect("keys are already in order");
+    assert!(formatted.contains("a: 1e999,\n  b: 2e999"));
+}
+
+#[test]
 fn keys_sort_by_code_point_after_their_escapes_are_read() {
     // U+FFFF sorts before U+1F600, which UTF-16 order would put first; `\u0062` is `b`.
     assert_eq!(

@@ -163,8 +163,9 @@ fn fmt_rewrites_files_in_place_and_leaves_no_temporary_file() {
     assert_eq!(run(&dir, &["fmt", "--check", "."], "").0, 0);
 }
 
+// docs/format.md: list files that need formatting without rewriting them.
 #[test]
-fn check_writes_nothing_and_lists_the_files_that_would_change() {
+fn documented_fmt_check() {
     let dir = workdir(&[
         ("a.json", UGLY),
         ("done.json", PRETTY),
@@ -179,19 +180,20 @@ fn check_writes_nothing_and_lists_the_files_that_would_change() {
         (code, out.as_str(), err.as_str()),
         (1, "a.json\nb.jsonc\n", "")
     );
-    assert_eq!(read(&dir, "a.json"), UGLY);
-    assert_eq!(read(&dir, "b.jsonc"), "[1,2]");
     assert_eq!(
         run(&dir, &["fmt", "--check", "done.json"], ""),
         (0, String::new(), String::new())
     );
     // A directory stands for the files under it.
+    let (code, out, err) = run(&dir, &["fmt", "--check", "."], "");
+    let out = out.replace(std::path::MAIN_SEPARATOR, "/");
     assert_eq!(
-        run(&dir, &["fmt", "--check", "."], "")
-            .1
-            .replace(std::path::MAIN_SEPARATOR, "/"),
-        "./a.json\n./b.jsonc\n"
+        (code, out.as_str(), err.as_str()),
+        (1, "./a.json\n./b.jsonc\n", "")
     );
+    assert_eq!(read(&dir, "a.json"), UGLY);
+    assert_eq!(read(&dir, "b.jsonc"), "[1,2]");
+    assert_eq!(read(&dir, "done.json"), PRETTY);
 }
 
 #[test]

@@ -148,6 +148,28 @@ fn a_file_with_another_syntax_error_is_left_alone() {
     assert_eq!(err, "");
 }
 
+// docs/usage.md, Standard input: pipe fixed text onward without mixing in diagnostics.
+#[test]
+fn documented_fix_stdin() {
+    let dir = common::workdir(&[]);
+    let args = ["--fix", "-"];
+    let (code, out, err) = run_stdin(&dir, &args, "{\n  \"a\": 1\r\n}\n");
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (0, "{\n  \"a\": 1\n}\n", "fixed 1 problem in 1 file\n")
+    );
+
+    let (code, out, err) = run_stdin(&dir, &args, "{\n  \"a\": 1,\r\n  \"a\": 2\n}\n");
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (
+            1,
+            "{\n  \"a\": 1,\n  \"a\": 2\n}\n",
+            "-:3:3: error[duplicate-key] duplicate key $.a (first at 2:3)\nfixed 1 problem in 1 file\n"
+        )
+    );
+}
+
 #[test]
 fn standard_input_is_fixed_to_standard_output() {
     let dir = workdir(&[]);

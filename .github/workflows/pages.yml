@@ -118,6 +118,8 @@ jobs:
           grep -q "style.css?v=${COMMIT}" site/index.html
           grep -q "jsonvet_wasm_bg.wasm?v=${COMMIT}" site/index.html
           ! grep -E '(href|src)="[^"]*\.(mjs|js|css|wasm)"' site/index.html
+      - name: Check page-weight budgets
+        run: node playground/e2e.mjs --page-weight
       # Chrome is on the runner. It loads the stamped page from a local server and reads its status,
       # loads a docs page under its CSP, and drives the page through the saved draft and Restore,
       # the drop errors, typing that overtakes a drop, hosts.json or a shared link, the jump to a

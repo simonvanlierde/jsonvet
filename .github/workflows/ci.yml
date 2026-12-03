@@ -76,7 +76,9 @@ jobs:
         with:
           version: ${{ env.PINNED_UV }}
           save-cache: ${{ github.event_name != 'pull_request' }}
-      # The checks and why each runs: the justfile's lint recipe.
+      - name: List dependency licenses
+        run: cargo deny --locked list --layout crate
+      # The justfile's lint recipe enforces the license allow-list in deny.toml.
       - run: just lint
         # The token turns on zizmor's online audits, so a stale pin comment fails here too.
         env:

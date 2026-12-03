@@ -29,6 +29,23 @@ pub(crate) fn with_schema(((settings, schema), _): &Job, name: &OsStr, text: &st
 /// A file to check, with its settings and the schema it is checked against, if any.
 pub(crate) type Job = ((Arc<Settings>, Option<Arc<Schema>>), OsString);
 
+pub(crate) enum ConfiguredSchema<'a> {
+    Explicit(&'a Path),
+    Config(&'a settings::SchemaPattern),
+}
+
+pub(crate) fn configured_schema<'a>(
+    given: Option<&'a Path>,
+    settings: &'a Settings,
+    name: &OsStr,
+) -> Option<ConfiguredSchema<'a>> {
+    given.map(ConfiguredSchema::Explicit).or_else(|| {
+        settings
+            .schema_for(&name.to_string_lossy())
+            .map(ConfiguredSchema::Config)
+    })
+}
+
 /// Each file, shown by the name `shown` gives it, with its settings and schema: the one at
 /// `given`, from `--schema`, or else the one its config file names, through `load`.
 pub(crate) fn jobs(
@@ -39,7 +56,7 @@ pub(crate) fn jobs(
     load: &impl Fn(&Path, bool) -> Loaded,
 ) -> Result<Vec<Job>, String> {
     // `--schema` is the user's own choice, so it may be anywhere and its errors quote it.
-    let given = given
+    let explicit = given
         .map(|path| load(path, false))
         .transpose()
         .map_err(|e| output::printable(&e))?;
@@ -52,18 +69,17 @@ pub(crate) fn jobs(
             let settings = settings_for(Path::new(&name))?;
             // A schema the config names is read even if no file matches its glob, so a missing
             // one is never passed over. `--schema` replaces them all.
-            if given.is_none() && walked.insert(Arc::as_ptr(&settings)) {
+            if explicit.is_none() && walked.insert(Arc::as_ptr(&settings)) {
                 for entry in &settings.schemas {
                     load(&entry.schema, entry.confined).map_err(|e| output::printable(&e))?;
                 }
             }
-            let schema = match &given {
-                Some(schema) => Some(Arc::clone(schema)),
-                None => settings
-                    .schema_for(&name.to_string_lossy())
-                    .map(|entry| load(&entry.schema, entry.confined))
-                    .transpose()
-                    .map_err(|e| output::printable(&e))?,
+            let schema = match configured_schema(given, &settings, &name) {
+                Some(ConfiguredSchema::Explicit(_)) => explicit.clone(),
+                Some(ConfiguredSchema::Config(entry)) => {
+                    Some(load(&entry.schema, entry.confined).map_err(|e| output::printable(&e))?)
+                }
+                None => None,
             };
             Ok(((settings, schema), file))
         })
@@ -111,6 +127,15 @@ pub(crate) struct OwnSchemaFile {
 }
 
 impl OwnSchemaFile {
+    fn new(name: &str, path: String, root: &impl Fn(&Path) -> PathBuf) -> Self {
+        let name = Path::new(name);
+        Self {
+            folder: name.parent().unwrap_or(Path::new("")).to_owned(),
+            name: path,
+            root: root(name),
+        }
+    }
+
     pub(crate) fn path(&self) -> PathBuf {
         self.folder.join(&self.name)
     }
@@ -295,9 +320,7 @@ pub(crate) fn names_local_schema(name: &str, text: &str, settings: &Settings) ->
     if config.dialect() == Dialect::JsonLines || !may_name_a_path(text) {
         return false;
     }
-    let mut own = OwnSchema::default();
-    jsonvet::parse_with(text, &config, &mut |event| own.event(&event));
-    own.found.is_some()
+    parse_own(text, &config).1.found.is_some()
 }
 
 /// Whether the pre-scan [`may_name_a_path`] would skip a document that does name a local schema:
@@ -308,9 +331,42 @@ pub(crate) fn prescan_misses(name: &str, text: &str, settings: &Settings) -> boo
     if config.dialect() == Dialect::JsonLines || may_name_a_path(text) {
         return false;
     }
+    parse_own(text, &config).1.found.is_some()
+}
+
+fn parse_own<'t>(text: &'t str, config: &jsonvet::Config) -> (jsonvet::Report<'t>, OwnSchema) {
     let mut own = OwnSchema::default();
-    jsonvet::parse_with(text, &config, &mut |event| own.event(&event));
-    own.found.is_some()
+    let report = jsonvet::parse_with(text, config, &mut |event| own.event(&event));
+    (report, own)
+}
+
+fn has_syntax_error(report: &jsonvet::Report<'_>) -> bool {
+    report.problems().iter().any(|p| p.rule() == Rule::Syntax)
+}
+
+pub(crate) enum OwnPolicy {
+    Absent,
+    InvalidDocument,
+    Local(OwnSchemaFile),
+}
+
+pub(crate) fn own_policy(
+    name: &str,
+    text: &str,
+    config: &jsonvet::Config,
+    root: &impl Fn(&Path) -> PathBuf,
+) -> OwnPolicy {
+    if !may_name_a_path(text) {
+        return OwnPolicy::Absent;
+    }
+    let (report, own) = parse_own(text, config);
+    let Some((_, path)) = own.found else {
+        return OwnPolicy::Absent;
+    };
+    if has_syntax_error(&report) {
+        return OwnPolicy::InvalidDocument;
+    }
+    OwnPolicy::Local(OwnSchemaFile::new(name, path, root))
 }
 
 impl OwnSchema {
@@ -424,9 +480,8 @@ pub(crate) fn check_own_schema<'t>(
     let config = settings.config_for(name, text);
     // With the file's own depth limit, so a file with no usable `$schema` gets the report a
     // plain check gives, without a second parse.
-    let mut own = OwnSchema::default();
-    let report = jsonvet::parse_with(text, &config, &mut |event| own.event(&event));
-    let syntax_error = report.problems().iter().any(|p| p.rule() == Rule::Syntax);
+    let (report, own) = parse_own(text, &config);
+    let syntax_error = has_syntax_error(&report);
     let found = if !syntax_error {
         own.found
     } else if schemas.editor && (own.found.is_some() || !own.done) {

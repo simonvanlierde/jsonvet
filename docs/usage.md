@@ -24,11 +24,30 @@ To get started, see [how to install jsonvet](../README.md#quick-start).
 - `--list-rules` lists the rules and their default severities. `--explain RULE` explains a rule
   and gives an example. Both print text only, so `--format` other than `text` is a usage error.
   With both, `--list-rules` wins, but an unknown rule is still a usage error.
+- `--inspect FILE` [shows the file policy](#inspect-a-file) without checking or changing the file.
 - `jsonvet fmt FILE...` [formats files](format.md). `jsonvet lsp` runs the
   [language server for editors](editors.md).
 
 `jsonvet --help` prints the same list with more detail. `jsonvet fmt` also takes `--check`, which
 lists the files that would change and writes nothing ([formatting](format.md)).
+
+## Inspect a file
+
+Run `jsonvet --inspect path/to/file.json` to see whether `jsonvet .` would discover
+the file and whether naming it directly bypasses an exclusion. The report shows
+the selected dialect and schema source. If an option matches the two path spellings
+differently, the report shows both policies. If a file is named `--inspect`, use
+`--inspect=FILE` for inspection. The bare `--inspect` still names that file for a check.
+
+Pass the same `--config`, `--no-config`, `--dialect`, `--schema`,
+`--schema-catalog` or `--require-schema-files` options you would use for a check. Inspection takes one existing
+file. It reads the file to pick up a JSONC modeline or local `$schema`, but does not
+validate it against a schema. It writes no files and makes no network requests.
+With SchemaStore enabled, only a fresh cached catalog index can identify a match.
+
+Inspection prints text and exits 0 when it can report the policy, even for an
+excluded file. An invalid invocation or an unreadable file or config exits 2.
+Use `--explain RULE` for rule help.
 
 ## Fixing
 
@@ -175,8 +194,9 @@ standard output or standard error, such as a full disk, ends the run with exit 2
 `-` reads standard input, named `-` and checked as JSON5. `--stdin-filename PATH` names it `PATH`
 instead, in the output and for picking its dialect and settings, and makes the `-` optional. Empty
 input is a syntax error. To check a file named `-`, pass `./-`. jsonvet reads standard input only
-when asked, so `echo '{}' | jsonvet` checks nothing and exits 0. With `--fix`, the fixed text goes
-to standard output ([Fixing](#fixing)).
+when asked, so `echo '{}' | jsonvet` checks nothing and exits 0. Use
+`jsonvet --fix - < in.json > fixed.json` to write the fixed text to standard output. Any remaining
+problems go to standard error ([Fixing](#fixing)).
 
 ## File names that look like options
 
@@ -457,6 +477,56 @@ wheel came from jsonvet's `release.yml`, run for a release tag
 ([how](../SECURITY.md#verifying-a-release)). On a runner without `gh`, or for a `version` that
 only releases before 3.1.0 match (`3.0.0`, `3.0.*`), it installs the wheel unchecked, with a
 notice. Set `verify: false` on GitHub Enterprise Server.
+
+## Check only changed files in CI
+
+Use this recipe to start checking new changes when your repository already has lint errors.
+It checks each selected file in full. A new key can make jsonvet report a duplicate on an
+unchanged line.
+
+Save the script as `check-changed.sh`. With jsonvet on `PATH`, run
+`bash check-changed.sh "$BASE_REF"` from the root of a clean CI checkout. Set `BASE_REF` to the
+target branch or its commit SHA. Fetch enough Git history to find its merge base with `HEAD`.
+
+```bash
+#!/usr/bin/env bash
+set -eo pipefail
+
+base=$(git merge-base -- "${1:?pass the target branch or commit}" HEAD)
+changed=$(mktemp)
+trap 'rm -f "$changed"' EXIT
+git diff --name-only -z --no-renames "$base" HEAD -- >"$changed"
+
+files=()
+while IFS= read -r -d '' path; do
+  case "/$path" in
+    */jsonvet.toml | */pyproject.toml | */.gitattributes | */.gitignore | */.ignore | \
+      /schemas/* | *.schema.json)
+      jsonvet .
+      exit
+      ;;
+  esac
+  case "/$path" in
+    *.json | *.jsonc | *.json5 | *.jsonl | *.ndjson | *.geojson | *.jsonld | \
+      *.hujson | *.jwcc | *.code-workspace | *.code-snippets | *.webmanifest | */.babelrc)
+      if [[ -f "$path" && ! -L "$path" ]]; then
+        files+=("$path")
+      fi
+      ;;
+  esac
+done <"$changed"
+
+if ((${#files[@]})); then
+  printf '%s\0' "${files[@]}" | xargs -0 jsonvet --
+fi
+```
+
+The first pattern list triggers a full scan even if the change removed a settings file or schema.
+A change to `.gitattributes` can alter the checked-out bytes of paths Git does not list as changed.
+Add any other settings, schema paths and local schema dependencies your checks use to that list.
+The second list selects candidates by name. Skip any paths you would normally exclude before
+adding them to `files`. Explicit paths bypass the [folder walk's ignore rules](#folders).
+`xargs -0` batches the paths to fit system command-line limits. A failed batch still fails the job.
 
 ## Trunk Code Quality
 

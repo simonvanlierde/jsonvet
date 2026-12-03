@@ -63,6 +63,9 @@ Options:
                                 and settings by PATH. With no FILE, check standard input.
       --config FILE             Read settings from FILE instead of searching for one.
       --no-config               Do not read a settings file.
+      --inspect FILE            Show discovery, dialect and schema policy for FILE.
+                                Does not write files or fetch schemas.
+                                Use --inspect=FILE if a file is named --inspect.
       --list-rules              List the rules, with their default severities, and exit.
       --explain RULE            Explain RULE, with an example, and exit.
   -h, --help                    Print this help.
@@ -97,7 +100,8 @@ output, while --fix - copies the input there unchanged.
 Examples:
   jsonvet .                                  Check every JSON file under the current folder.
   jsonvet --fix --format json config.json    Fix what is safe, then report the rest as JSON.
-  jsonvet --schema app.schema.json app.json  Check app.json against a JSON Schema.";
+  jsonvet --schema app.schema.json app.json  Check app.json against a JSON Schema.
+  jsonvet --inspect app.json                 Show how a check would treat app.json.";
 
 /// Where settings come from besides the command line.
 #[derive(Debug, PartialEq, Eq)]
@@ -134,6 +138,7 @@ pub(crate) struct Args {
 #[derive(Debug)]
 pub(crate) enum Command {
     Check(Box<Args>),
+    Inspect(OsString, Box<Args>),
     Help,
     Version,
     ListRules,
@@ -233,7 +238,7 @@ pub(crate) fn error_output(args: &[OsString]) -> ErrorOutput {
             Ok(Some(Long("stdin-filename"))) => named_stdin |= parser.value().is_ok(),
             Ok(Some(Long(
                 "dialect" | "error" | "warn" | "ignore" | "max-warnings" | "color" | "config"
-                | "explain" | "schema",
+                | "explain" | "schema" | "inspect",
             ))) => {
                 let _ = parser.value();
             }
@@ -258,6 +263,10 @@ pub(crate) fn error_output(args: &[OsString]) -> ErrorOutput {
 }
 
 /// A check or `jsonvet fmt`, or what an option asks for instead.
+#[expect(
+    clippy::too_many_lines,
+    reason = "flag parsing and conflicting modes are kept together"
+)]
 fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
     // `fmt` as the first argument is the subcommand; anywhere else it is a file.
     let mut args = args.into_iter().peekable();
@@ -277,6 +286,7 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
     let mut require_schema_files = false;
     // Kept until every flag is read, so `--format` can come on either side of them.
     let (mut list_rules, mut explain) = (false, None);
+    let mut inspect = None;
     loop {
         // lexopt reads a non-UTF-8 argument that starts with `-` lossily. No option has such a
         // name, so it is a file, kept as given. An existing file named like `--dialect=json`
@@ -312,6 +322,12 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
             Long("color") => color = parse_color(&value(&mut parser)?)?,
             Long("config") => config = ConfigSource::File(PathBuf::from(value(&mut parser)?)),
             Long("no-config") => config = ConfigSource::None,
+            Long("inspect") => {
+                if inspect.is_some() {
+                    return Err(messages::text("error.inspect-file").to_owned());
+                }
+                inspect = Some(parser.value().map_err(|e| e.to_string())?);
+            }
             Long("list-rules") => list_rules = true,
             Long("explain") => {
                 explain = Some(crate::rules::explain(&value(&mut parser)?).map(Command::Explain));
@@ -337,6 +353,23 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
             }
         }
     }
+    if let Some(path) = &inspect {
+        if path == STDIN || !files.is_empty() {
+            return Err(messages::text("error.inspect-file").to_owned());
+        }
+        if fix
+            || unsafe_fixes
+            || stdin_filename.is_some()
+            || list_rules
+            || explain.is_some()
+            || format != Format::Text
+            || color.is_some()
+            || max_warnings.is_some()
+            || !settings.rules.is_empty()
+        {
+            return Err(messages::text("error.inspect-options").to_owned());
+        }
+    }
     if list_rules || explain.is_some() {
         if format != Format::Text {
             return Err(messages::fill("error.info-format", &[]));
@@ -349,7 +382,7 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
         };
     }
     finish_files(&mut files, stdin_filename.is_some(), fix, unsafe_fixes)?;
-    Ok(Command::Check(Box::new(Args {
+    let args = Box::new(Args {
         fmt: fmt.then_some(check_only),
         files,
         settings,
@@ -363,7 +396,11 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
         schema_catalog,
         require_schema_files,
         stdin_filename,
-    })))
+    });
+    Ok(match inspect {
+        Some(file) => Command::Inspect(file, args),
+        None => Command::Check(args),
+    })
 }
 
 /// `jsonvet lsp` with the arguments after `lsp`: `--stdio`, which names the transport the
@@ -382,6 +419,7 @@ fn lsp(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
 
 /// The options that are for checking, and an error under `jsonvet fmt`.
 const CHECK_ONLY: &[&str] = &[
+    "inspect",
     "format",
     "color",
     "schema",
@@ -399,12 +437,12 @@ fn fmt_option(name: &str) -> String {
     messages::fill("error.fmt-option", &[("option", &name)])
 }
 
-/// The next argument if it can only be a file: not UTF-8, or an existing file named like
-/// `--dialect=json`.
+/// Keep option-like file paths that a check already accepts without `--`.
 fn raw_file(parser: &mut lexopt::Parser) -> Option<OsString> {
     parser.try_raw_args().and_then(|mut raw| {
         raw.next_if(|arg| match arg.to_str() {
             None => true,
+            Some("--inspect") => exists("--inspect"),
             Some(arg) => arg.starts_with("--") && arg.contains('=') && exists(arg),
         })
     })

@@ -131,6 +131,8 @@ pub(crate) fn parse_rule(id: &str) -> Result<Rule, String> {
 /// Dialect patterns, rule severities and excluded paths, merged from every source in order.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Settings {
+    /// The config file, if any, underneath the command line settings.
+    pub(crate) source: Option<PathBuf>,
     pub(crate) dialects: Vec<DialectPattern>,
     /// In the order they apply: a config file's `rules`, then its `per-file-rules`, then the
     /// command line's.
@@ -240,16 +242,21 @@ impl Settings {
 
     /// The checking config for one file: the last matching dialect pattern wins.
     pub(crate) fn config_for(&self, path: &str, text: &str) -> Config {
+        self.config(path, self.dialect_for(path, text).0)
+    }
+
+    pub(crate) fn dialect_for(&self, path: &str, text: &str) -> (Dialect, Option<&DialectPattern>) {
         let auto = || Dialect::for_path_and_text(Path::new(path), text).unwrap_or(Dialect::Json5);
         let mut located = Located::new(path);
-        let dialect = self
+        let pattern = self
             .dialects
             .iter()
             .rev()
-            .find(|rule| located.matches(rule.files.as_ref(), rule.base.as_deref()))
-            .and_then(|rule| rule.dialect)
-            .unwrap_or_else(auto);
-        self.config(path, dialect)
+            .find(|rule| located.matches(rule.files.as_ref(), rule.base.as_deref()));
+        (
+            pattern.and_then(|rule| rule.dialect).unwrap_or_else(auto),
+            pattern,
+        )
     }
 
     /// The checking config for the file at `path` in `dialect`: the severity of each rule is the
@@ -728,7 +735,9 @@ pub(crate) fn load(path: &Path, root: Option<&Path>) -> Result<Settings, String>
     // A symlink can lead to any file on the machine, such as a secret that a pull request links
     // to, so an error in one names the place only, never a key or value from it.
     let linked = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
-    load_str(path, &text, linked, root)
+    let mut settings = load_str(path, &text, linked, root)?;
+    settings.source = Some(path.to_owned());
+    Ok(settings)
 }
 
 /// [`load`] on text already read from `path`, which `linked` says is a symlink.

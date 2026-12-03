@@ -211,27 +211,26 @@ jobs:
             dist/jsonvet-*.whl
             release/jsonvet-*.tar.gz
             release/jsonvet-*.zip
-      # The bundles let `gh attestation verify --bundle` check a file without fetching the
-      # attestations from GitHub. Added after SHA256SUMS and the attestations, which do not cover
-      # them.
+      # Check the payloads and their build provenance before drafting the release.
+      - name: Verify the attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          (cd release && sha256sum -c SHA256SUMS)
+          for file in release/* dist/*; do
+            gh attestation verify "$file" --repo "$REPO" --bundle "$PROVENANCE" \
+              --signer-workflow "$REPO/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF"
+          done
+      # Attach the bundles after verification. They are not subjects of their own attestations.
       - env:
           PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
           SBOM: ${{ steps.sbom.outputs.bundle-path }}
         run: |
           cp "$PROVENANCE" release/jsonvet.intoto.jsonl
           cp "$SBOM" release/jsonvet.cdx.intoto.jsonl
-      # Check what the bundle vouches for before the release is drafted: every file still matches
-      # SHA256SUMS, and every archive and wheel verifies against the provenance bundle.
-      - name: Verify the attestations
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          (cd release && sha256sum -c SHA256SUMS)
-          for file in release/jsonvet-*.tar.gz release/jsonvet-*.zip dist/*; do
-            gh attestation verify "$file" --repo "$REPO" --bundle release/jsonvet.intoto.jsonl \
-              --signer-workflow "$REPO/.github/workflows/release.yml"
-          done
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}

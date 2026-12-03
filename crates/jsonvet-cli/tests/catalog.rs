@@ -214,6 +214,22 @@ fn an_unusable_catalog_schema_after_stdin_diagnostics_adds_no_second_json_docume
     assert_eq!(stderr.matches("\"schema_version\"").count(), 1, "{stderr}");
     assert!(stderr.contains("\"rule\":\"schema\""), "{stderr}");
     assert!(stderr.contains("unsupported catalog URL"), "{stderr}");
+    let inspect = run(
+        &path,
+        &[
+            "--no-config",
+            "--schema-catalog",
+            "--inspect",
+            "package.json",
+        ],
+    );
+    assert!(inspect.status.success(), "{inspect:?}");
+    let policy = String::from_utf8_lossy(&inspect.stdout);
+    assert!(
+        policy.contains("the matching SchemaStore URL is not allowed"),
+        "{policy}"
+    );
+    assert!(!policy.contains("127.0.0.1"), "{policy}");
     let _ = std::fs::remove_dir_all(path);
 }
 
@@ -246,6 +262,19 @@ fn stale_cache_is_used_with_a_warning_when_the_refresh_fails() {
         CATALOG,
         &serde_json::json!({"schemas":[{"url":SCHEMA,"fileMatch":["package.json"]}]}).to_string(),
         week_and_a_day,
+    );
+    let inspect = run(
+        &path,
+        &[
+            "--no-config",
+            "--schema-catalog",
+            "--inspect",
+            "package.json",
+        ],
+    );
+    assert!(
+        String::from_utf8_lossy(&inspect.stdout).contains("no usable fresh cached index"),
+        "{inspect:?}"
     );
     // The test transport answers any URL containing "/json" with a canned body that fails catalog
     // parsing, which takes the same stale path as a network failure.
@@ -382,4 +411,65 @@ fn catalog_schemas_past_the_run_pattern_limit_stop_the_run_without_a_note() {
     assert_eq!(result.status.code(), Some(2), "{stderr}");
     assert!(!stderr.contains("checked without a schema"), "{stderr}");
     let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn inspection_uses_the_cached_catalog_match_without_loading_its_schema() {
+    let path = setup();
+    let cache = path.join("cache/jsonvet/schemastore");
+    let schema = std::fs::read_dir(&cache)
+        .expect("cache")
+        .map(|entry| entry.expect("entry").path())
+        .find(|path| {
+            std::fs::read_to_string(path)
+                .expect("envelope")
+                .contains("properties")
+        })
+        .expect("schema envelope");
+    std::fs::remove_file(&schema).expect("remove cached schema");
+    let inspect = run(
+        &path,
+        &[
+            "--no-config",
+            "--schema-catalog",
+            "--inspect",
+            "package.json",
+        ],
+    );
+    assert!(inspect.status.success(), "{inspect:?}");
+    assert!(
+        String::from_utf8_lossy(&inspect.stdout).contains(SCHEMA),
+        "{inspect:?}"
+    );
+    assert!(!schema.exists());
+}
+
+#[test]
+fn inspection_matches_the_json_lines_check_when_the_catalog_has_no_match() {
+    let path = setup();
+    std::fs::write(path.join("local.json"), r#"{"type":"string"}"#).expect("schema");
+    std::fs::write(path.join("other.jsonl"), "{\"$schema\":\"local.json\"}\n").expect("document");
+    let plain = run(&path, &["--no-config", "--inspect", "other.jsonl"]);
+    assert!(
+        String::from_utf8_lossy(&plain.stdout)
+            .contains("a document $schema does not apply to JSON Lines"),
+        "{plain:?}"
+    );
+    assert!(run(&path, &["--no-config", "other.jsonl"]).status.success());
+    let checked = run(&path, &["--no-config", "--schema-catalog", "other.jsonl"]);
+    assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+    assert!(String::from_utf8_lossy(&checked.stdout).contains("error[schema]"));
+    let inspect = run(
+        &path,
+        &[
+            "--no-config",
+            "--schema-catalog",
+            "--inspect",
+            "other.jsonl",
+        ],
+    );
+    assert!(
+        String::from_utf8_lossy(&inspect.stdout).contains("local.json ($schema)"),
+        "{inspect:?}"
+    );
 }
