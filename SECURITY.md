@@ -77,10 +77,10 @@ Fixes go into the newest jsonvet release.
 
 ## Verifying a release
 
-Every file a release builds has a build provenance attestation: the PyPI wheels and sdist, the
-binary archives on the GitHub release, and its SBOM. It records that the file came from this
-repository's `release.yml`, for that tag. Releases up to 3.0.0 have no attestations. To check a
-file, use the [GitHub CLI](https://cli.github.com/):
+The PyPI wheels and sdist, binary archives, VS Code extensions, SBOM and `SHA256SUMS` each have
+a build provenance attestation. It records that the file came from this repository's
+`release.yml` for that tag. Releases up to 3.0.0 have no attestations. To check a file, use the
+[GitHub CLI](https://cli.github.com/):
 
 ```bash
 gh attestation verify jsonvet-x86_64-unknown-linux-gnu.tar.gz --repo simonvanlierde/jsonvet \
