@@ -20,6 +20,7 @@ mod format;
 mod frame;
 mod gitlab;
 mod glob;
+mod inspect;
 mod json;
 mod lsp;
 mod messages;
@@ -305,6 +306,7 @@ fn run_checked(
         Command::ListRules => return print(out, &rules::list()),
         Command::Explain(text) => return print(out, &text),
         Command::Lsp => return lsp::run(),
+        Command::Inspect(file, args) => return inspect::run(&file, *args, out),
         Command::Check(args) => *args,
     };
     messages::english_only(args.format != Format::Text);
@@ -671,7 +673,7 @@ fn expand(
             None => distinct = false,
         }
         let global = global.get_or_insert_with(|| Arc::new(Gitignore::global().0));
-        walk(&arg, above, global, resolver, &mut files)?;
+        walk(&arg, above, global, resolver, &mut files, None)?;
         ids.resize(files.len(), None);
         files[start..].sort_unstable();
     }
@@ -687,6 +689,21 @@ fn expand(
     Ok(unique(files, ids, threads))
 }
 
+/// For inspection, walk only the path and its ancestors, recording the first reason it is skipped.
+#[derive(Clone)]
+struct WalkTarget {
+    path: PathBuf,
+    skipped: Arc<Mutex<Option<String>>>,
+}
+
+impl WalkTarget {
+    fn record(&self, path: &Path, id: &str) {
+        let path = output::printable(&path.display().to_string());
+        let reason = messages::text(id);
+        *lock(&self.skipped) = Some(format!("{path}: {reason}"));
+    }
+}
+
 /// Add to `files` the files under the folder `arg` that jsonvet checks by default, in the order
 /// the walk finds them. `above` is the folder as a canonical path, if it has one, and `global`
 /// the rules of the user's global git ignore file.
@@ -696,6 +713,7 @@ fn walk(
     global: &Arc<Gitignore>,
     resolver: &Arc<Mutex<Resolver>>,
     files: &mut Vec<OsString>,
+    target: Option<WalkTarget>,
 ) -> Result<(), String> {
     let global = Arc::clone(global);
     // The rules of the folders above the walk, from `/` down, then of the walk's own.
@@ -716,7 +734,7 @@ fn walk(
     folders.insert(root.clone(), rules);
     let folders = Mutex::new(folders);
     let skipped = Arc::new(Mutex::new(None));
-    let skip = Arc::clone(&skipped);
+    let walk_errors = Arc::clone(&skipped);
     // The filter must own what it reads.
     let resolver = Arc::clone(resolver);
     // A config file that cannot be read excludes nothing here: the run reports it when it
@@ -726,10 +744,26 @@ fn walk(
         .standard_filters(false)
         .filter_entry(move |entry| {
             let path = entry.path();
-            let dir = entry.file_type().is_some_and(|t| t.is_dir());
+            if target
+                .as_ref()
+                .is_some_and(|target| !target.path.starts_with(path))
+            {
+                return false;
+            }
+            let skip = |reason| {
+                if let Some(target) = &target {
+                    target.record(path, reason);
+                }
+                false
+            };
+            let kind = entry.file_type();
+            let dir = kind.is_some_and(|t| t.is_dir());
+            if target.is_some() && kind.is_some_and(|t| t.is_symlink()) {
+                return skip("inspect.symlink");
+            }
             // A name alone rules a file out, before any ignore rule or setting is looked up.
             if !dir && Dialect::for_path(path).is_none() {
-                return false;
+                return skip("inspect.name");
             }
             let mut folders = folders
                 .lock()
@@ -743,12 +777,15 @@ fn walk(
                 let absolute = || absolute.join(path.strip_prefix(&root).unwrap_or(path));
                 rules.matched(path, dir, absolute, &global)
             });
-            if matched.is_ignore() || (matched.is_none() && hidden(entry)) {
-                return false;
+            if matched.is_ignore() {
+                return skip("inspect.ignored");
+            }
+            if matched.is_none() && hidden(entry) {
+                return skip("inspect.hidden");
             }
             let settings = lock(&resolver).for_file(path);
             if settings.is_ok_and(|settings| settings.excluded(path)) {
-                return false;
+                return skip("inspect.config-exclude");
             }
             if dir {
                 match folder_rules(rules.as_ref(), path, false) {
@@ -757,7 +794,8 @@ fn walk(
                     }
                     Err(problem) => {
                         // A poisoned lock still holds the message.
-                        skip.lock()
+                        walk_errors
+                            .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .get_or_insert(problem);
                         return false;
@@ -835,8 +873,8 @@ fn unique(files: Vec<OsString>, ids: Vec<Option<Identity>>, threads: usize) -> V
 }
 
 /// The resolver, even if a panic elsewhere left its lock poisoned: it holds only a cache.
-fn lock(resolver: &Mutex<Resolver>) -> std::sync::MutexGuard<'_, Resolver> {
-    resolver
+fn lock<T>(cache: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    cache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

@@ -78,6 +78,65 @@ const ENGLISH: &[(&str, &str)] = &[
         "catalog.fetch",
         "cannot load {url} and no usable cached copy exists: {error}",
     ),
+    (
+        "inspect.both",
+        "Discovery: included\nExplicit path: included\n{policy}",
+    ),
+    (
+        "inspect.different",
+        "Discovery: included as {path}\n{walked}\n\nExplicit path: included\n{explicit}",
+    ),
+    (
+        "inspect.excluded",
+        "Discovery: excluded ({reason})\nExplicit path: included (bypasses discovery)\n{policy}",
+    ),
+    (
+        "inspect.policy",
+        "Config: {config}\nDialect: {dialect} ({source})\nSchema: {schema}",
+    ),
+    ("inspect.source", "{path} ({source})"),
+    ("inspect.config", "config"),
+    ("inspect.automatic", "automatic"),
+    ("inspect.auto", "{source}, auto"),
+    ("inspect.none", "none"),
+    ("inspect.no-schema", "none ({reason})"),
+    ("inspect.outside", "outside the current directory"),
+    ("inspect.not-regular", "not a regular file in the walk"),
+    ("inspect.symlink", "the walk does not follow symlinks"),
+    ("inspect.name", "not a supported file name"),
+    ("inspect.ignored", "excluded by an ignore rule"),
+    ("inspect.hidden", "hidden"),
+    ("inspect.config-exclude", "excluded by the exclude setting"),
+    ("inspect.catalog", "SchemaStore, from cached index"),
+    (
+        "inspect.catalog-unknown",
+        "unknown (SchemaStore enabled, no usable fresh cached index)",
+    ),
+    (
+        "inspect.catalog-blocked",
+        "the matching SchemaStore URL is not allowed",
+    ),
+    (
+        "inspect.catalog-no-match",
+        "no match in the cached SchemaStore index",
+    ),
+    (
+        "inspect.lines",
+        "a document $schema does not apply to JSON Lines",
+    ),
+    (
+        "inspect.no-local",
+        "no local $schema, document URLs are not followed",
+    ),
+    (
+        "inspect.syntax",
+        "syntax errors prevent using the local $schema",
+    ),
+    ("inspect.missing", "local $schema {path} is missing"),
+    (
+        "inspect.missing-required",
+        "local $schema {path} is missing, an error with --require-schema-files",
+    ),
     ("help", crate::args::HELP),
     ("related.first-at", "first at {line}:{column}"),
     ("related.opened-at", "opened at {line}:{column}"),
@@ -86,6 +145,14 @@ const ENGLISH: &[(&str, &str)] = &[
     ("related.opened-here", "opened here"),
     ("related.starts-here", "starts here"),
     ("hint.did-you-mean", " (did you mean `{name}`?)"),
+    (
+        "error.inspect-file",
+        "--inspect takes one file path, not a directory or standard input",
+    ),
+    (
+        "error.inspect-options",
+        "--inspect takes only file policy options: --config, --no-config, --dialect, --schema, --schema-catalog and --require-schema-files",
+    ),
     ("error.usage", "{error}\n\nRun `jsonvet --help` for usage."),
     (
         "error.format",
@@ -718,6 +785,7 @@ mod tests {
         let sources = [
             include_str!("args.rs"),
             include_str!("lib.rs"),
+            include_str!("inspect.rs"),
             include_str!("lsp.rs"),
             include_str!("output.rs"),
             include_str!("rules.rs"),
@@ -735,6 +803,7 @@ mod tests {
             "explain",
             "fmt.",
             "hint.",
+            "inspect.",
             "list.",
             "lsp.",
             "output.",

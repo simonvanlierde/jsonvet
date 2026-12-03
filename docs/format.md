@@ -221,9 +221,10 @@ It is off by default.
 
 `jsonvet fmt` takes `--check`, `--dialect`, `--config`, `--no-config` and
 `--stdin-filename`. `--no-config` skips the project and personal jsonvet settings. The formatter
-still reads `.editorconfig`. The options for checking (`--format`, `--color`,
-`--schema`, `--schema-catalog`, `--require-schema-files`, `--max-warnings`, `--error`, `--warn`, `--ignore`, `--fix` and `--unsafe-fixes`) are a
-usage error under `fmt`.
+still reads `.editorconfig`. The check options `--format`, `--color`, `--schema`,
+`--schema-catalog`, `--require-schema-files`, `--max-warnings`, `--error`, `--warn`,
+`--ignore`, `--fix` and `--unsafe-fixes` are usage errors under `fmt`. So is
+[`--inspect`](usage.md#inspect-a-file), which reports a file's check policy.
 With no files, `jsonvet fmt` does nothing, as a bare `jsonvet` does. With `--check` nothing is
 written. Each file that would change is printed, and the exit status is 1 if there is one.
 Standard input goes to standard output; with `--check` it prints only its name.

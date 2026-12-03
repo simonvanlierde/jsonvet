@@ -24,11 +24,29 @@ To get started, see [how to install jsonvet](../README.md#quick-start).
 - `--list-rules` lists the rules and their default severities. `--explain RULE` explains a rule
   and gives an example. Both print text only, so `--format` other than `text` is a usage error.
   With both, `--list-rules` wins, but an unknown rule is still a usage error.
+- `--inspect FILE` [shows the file policy](#inspect-a-file) without checking or changing the file.
 - `jsonvet fmt FILE...` [formats files](format.md). `jsonvet lsp` runs the
   [language server for editors](editors.md).
 
 `jsonvet --help` prints the same list with more detail. `jsonvet fmt` also takes `--check`, which
 lists the files that would change and writes nothing ([formatting](format.md)).
+
+## Inspect a file
+
+Run `jsonvet --inspect path/to/file.json` to see whether `jsonvet .` would discover
+the file and whether naming it directly bypasses an exclusion. The report shows
+the selected dialect and schema source. If an option matches the two path spellings
+differently, the report shows both policies.
+
+Pass the same `--config`, `--no-config`, `--dialect`, `--schema`,
+`--schema-catalog` or `--require-schema-files` options you would use for a check. Inspection takes one existing
+file. It reads the file to pick up a JSONC modeline or local `$schema`, but does not
+validate it against a schema. It writes no files and makes no network requests.
+With SchemaStore enabled, only a fresh cached catalog index can identify a match.
+
+Inspection prints text and exits 0 when it can report the policy, even for an
+excluded file. An invalid invocation or an unreadable file or config exits 2.
+Use `--explain RULE` for rule help.
 
 ## Fixing
 
