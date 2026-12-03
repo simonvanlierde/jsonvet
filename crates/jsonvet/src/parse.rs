@@ -896,7 +896,11 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
         }
     }
 
-    #[inline]
+    #[expect(
+        clippy::inline_always,
+        reason = "plain inline leaves a call per token in the release build's check loop"
+    )]
+    #[inline(always)]
     fn document_step(&mut self, state: State, value_end: usize) -> Result<Option<State>, Stopped> {
         self.trivia().map_err(|fail| Stopped {
             fail,
