@@ -129,6 +129,19 @@ fn the_syntax_cap_counts_independent_errors_not_the_prefix() {
 }
 
 #[test]
+fn the_default_cap_is_100_for_documents_and_json_lines() {
+    let document = format!("[0{}]", ", 7, ?".repeat(125));
+    let records = "?\n".repeat(125);
+    for (dialect, text) in [(Dialect::Json, document), (Dialect::JsonLines, records)] {
+        let config = Config::new(dialect);
+        let report = check(&text, &config);
+        assert_eq!(report.problems().len(), 100, "{dialect:?}");
+        let explicit = check(&text, &config.max_syntax_errors(100));
+        assert_eq!(report.problems(), explicit.problems(), "{dialect:?}");
+    }
+}
+
+#[test]
 fn accepted_dialect_syntax_is_not_a_repair() {
     let text = "[/* ] } , */ 0, 7, ?]";
     let question = text.rfind('?').expect("independent error");
@@ -217,7 +230,7 @@ fn unmatched_closers_cannot_search_the_whole_stack_indefinitely() {
 fn trivia_findings_after_a_missing_comma_are_still_from_the_first_pass() {
     let text = "{\"a\":1,\r\n\"b\":2 \n\"c\":3,\"d\":?}";
     let config = Config::new(Dialect::Json).rule(Rule::MixedLineEndings, Severity::Warning);
-    let first = check(text, &config);
+    let first = check(text, &config.clone().max_syntax_errors(1));
     assert_eq!(
         first
             .problems()

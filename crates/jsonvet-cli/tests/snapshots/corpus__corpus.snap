@@ -25,6 +25,7 @@ json/leading-zero.json -> 1
 json/lone-surrogates-are-distinct-keys.json -> 0
 json/nan-and-infinity.json -> 1
     json/nan-and-infinity.json:1:7: error[syntax] NaN and Infinity are not allowed in json; the json5 dialect allows this
+    json/nan-and-infinity.json:2:8: error[syntax] NaN and Infinity are not allowed in json; the json5 dialect allows this
 json/nan-runs-on.json -> 1
     json/nan-runs-on.json:1:2: error[syntax] NaN and Infinity are not allowed in json; the json5 dialect allows this
 json/negative-infinity-runs-on.json -> 1
@@ -153,6 +154,7 @@ jsonl/two-values-on-a-line.jsonl -> 1
 jsonl/valid.jsonl -> 0
 jsonl/value-across-lines.jsonl -> 1
     jsonl/value-across-lines.jsonl:1:6: error[syntax] expected a value, found the end of the line
+    jsonl/value-across-lines.jsonl:2:2: error[syntax] expected the end of the line, found `}`
 jwcc/single-quotes.json -> 1
     jwcc/single-quotes.json:1:2: error[syntax] single-quoted strings are not allowed in jwcc; the json5 dialect allows this
 jwcc/trailing-comma-and-comment.json -> 0

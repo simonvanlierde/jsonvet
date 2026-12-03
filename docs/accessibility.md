@@ -30,7 +30,8 @@ WebAssembly in the browser:
   and an `aria-live` verdict region that says whether the text parses and how many problems a rule found. The region is emptied when the verdict changes and filled again a second later. A screen reader never reads the old verdict beside the new one.
 - F8 and Shift+F8 jump to the next and previous problem.
 - Colour schemes follow the system's light or dark mode, and a button in the header
-  switches between them. Both use high-contrast ink. Problem counts and severity indicators accompany colour markings. Each dialect's count is written out ("1 error", "stops at 2:3"), not shown as bare numbers.
+  switches between them. Both use high-contrast ink. Each dialect spells out its count and the
+  first problem's position ("1 error", "first syntax at 2:3").
 
 ### Tested with
 

@@ -16,7 +16,9 @@ fn json_lines_recovers_only_at_the_next_lf() {
         ("?", vec![0]),
         ("1\n2", vec![]),
     ] {
-        let base = Config::new(Dialect::JsonLines).rule(Rule::MissingFinalNewline, Severity::Error);
+        let base = Config::new(Dialect::JsonLines)
+            .rule(Rule::MissingFinalNewline, Severity::Error)
+            .max_syntax_errors(1);
         let first = check(text, &base);
         let config = base.max_syntax_errors(100);
         let recovered = check(text, &config);
@@ -105,7 +107,7 @@ fn a_recovered_string_error_points_back_into_the_original_file() {
 
 fn assert_escape_recovery(text: &str, from: &str, to: &str) {
     let (cap1, cap2) = (
-        Config::new(Dialect::Json),
+        Config::new(Dialect::Json).max_syntax_errors(1),
         Config::new(Dialect::Json).max_syntax_errors(2),
     );
     let first = check(text, &cap1);
@@ -167,7 +169,7 @@ fn strict_json_recovers_from_one_invalid_escape_in_a_key_or_value() {
 
 #[test]
 fn strict_json_recovery_does_not_read_past_its_scratch_limit() {
-    let cap1 = Config::new(Dialect::Json);
+    let cap1 = Config::new(Dialect::Json).max_syntax_errors(1);
     let cap2 = cap1.clone().max_syntax_errors(2);
     let late = format!(
         "{{\"padding\":\"{}\",\"items\":[\"bad\\q\",?]}}",
@@ -192,7 +194,7 @@ fn strict_json_recovery_does_not_read_past_its_scratch_limit() {
 
 #[test]
 fn strict_json_recovery_adds_no_events_or_edits() {
-    let cap1 = Config::new(Dialect::Json);
+    let cap1 = Config::new(Dialect::Json).max_syntax_errors(1);
     let cap2 = cap1.clone().max_syntax_errors(2);
     let text = r#"[0,"first\q",?]"#;
     let first = check(text, &cap1);
@@ -218,7 +220,7 @@ fn strict_json_recovery_adds_no_events_or_edits() {
     };
     assert_eq!(format_report.problems(), first.problems());
     for dialect in Dialect::ALL.iter().copied().filter(|&d| d != Dialect::Json) {
-        let config = Config::new(dialect);
+        let config = Config::new(dialect).max_syntax_errors(1);
         let first = check(text, &config);
         let later = check(text, &config.clone().max_syntax_errors(2));
         assert!(later.problems().starts_with(first.problems()));
@@ -236,7 +238,7 @@ fn strict_json_recovery_adds_no_events_or_edits() {
 #[test]
 fn strict_json_escape_recovery_keeps_the_depth_limit() {
     let text = r#"["first\q",[[[]]]]"#;
-    let baseline = Config::new(Dialect::Json).max_depth(2);
+    let baseline = Config::new(Dialect::Json).max_depth(2).max_syntax_errors(1);
     let first = check(text, &baseline);
     let repaired = text.replacen(r"\q", r"\/", 1);
     let next = check(&repaired, &baseline);
@@ -251,7 +253,7 @@ fn strict_json_escape_recovery_keeps_the_depth_limit() {
 #[test]
 fn json_lines_recovery_keeps_prefix_events_and_one_cap_across_parts() {
     let text = format!("{{\"a\":0,\"a\":1}}\n[\n{}", "0\n?\n".repeat(125));
-    let config = Config::new(Dialect::JsonLines);
+    let config = Config::new(Dialect::JsonLines).max_syntax_errors(1);
     let mut prefix = Vec::new();
     let first = parse_with(&text, &config, &mut |event| prefix.push(event));
     assert_eq!(first.problems()[0].rule(), Rule::DuplicateKey);

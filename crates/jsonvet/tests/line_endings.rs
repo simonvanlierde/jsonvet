@@ -236,13 +236,13 @@ fn the_rule_can_be_turned_off_or_raised() {
 
 #[test]
 fn a_syntax_error_after_the_mix_keeps_the_warning() {
-    let problems = check("[1,\n2,\r\n3,,]", &Config::new(Dialect::Json));
+    let problems = check("[1,\n2,\r\nTrue,False]", &Config::new(Dialect::Json));
     let rules: Vec<_> = problems
         .problems()
         .iter()
         .map(jsonvet::Problem::rule)
         .collect();
-    assert_eq!(rules, [Rule::MixedLineEndings, Rule::Syntax]);
+    assert_eq!(rules, [Rule::MixedLineEndings, Rule::Syntax, Rule::Syntax]);
 }
 
 #[test]

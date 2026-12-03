@@ -362,7 +362,7 @@ proptest! {
         let config = Config::new(Dialect::JsonLines)
             .rule(Rule::InvalidNumber, Severity::Error)
             .max_depth(8);
-        let first = check(&text, &config);
+        let first = check(&text, &config.clone().max_syntax_errors(1));
         let config = config.max_syntax_errors(cap);
         let (whole, whole_events) = parse(&text, &config);
         prop_assert!(whole.problems().starts_with(first.problems()));

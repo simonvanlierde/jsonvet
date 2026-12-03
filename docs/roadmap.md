@@ -1,6 +1,6 @@
 # Roadmap
 
-See what is planned for jsonvet next: syntax-error recovery and more ways to install it.
+The next plans for jsonvet are more listings and more ways to install it.
 
 The list covers the year to October 2027 in rough order, with no release dates. Last reviewed
 2026-12-02. Released work is in [CHANGELOG.md](../CHANGELOG.md), and
@@ -9,10 +9,8 @@ The list covers the year to October 2027 in rough order, with no release dates. 
 
 ## Planned
 
-1. **Every syntax error in a file**, not only the first, with exit codes unchanged
-   ([#364](https://github.com/simonvanlierde/jsonvet/issues/364)).
-2. **Listings in linter registries and tool managers:** aqua and Trunk first, then MegaLinter.
-3. **More ways to install.** A Homebrew tap
+1. **Listings in linter registries and tool managers:** aqua and Trunk first, then MegaLinter.
+2. **More ways to install.** A Homebrew tap
    ([#209](https://github.com/simonvanlierde/jsonvet/issues/209)), then conda-forge, winget,
    nixpkgs, AUR and mise ([#210](https://github.com/simonvanlierde/jsonvet/issues/210)). Each
    channel installs the release archives or wheels, so it follows a release.

@@ -1095,6 +1095,34 @@ fn sarif_columns_count_code_points() {
     );
 }
 
+#[test]
+fn recovered_syntax_preserves_the_first_machine_diagnostic_and_exit_code() {
+    let dir = workdir(&[]);
+    for (format, list, rule) in [
+        ("json", "/diagnostics", "rule"),
+        ("sarif", "/runs/0/results", "ruleId"),
+    ] {
+        let run = |input| {
+            let args = ["--format", format, "--stdin-filename", "a.json", "-"];
+            let (code, out, err) = jsonvet_stdin(&dir, &args, input);
+            assert_eq!((code, err.as_str()), (1, ""), "{format}");
+            let report: serde_json::Value = serde_json::from_str(&out).expect("JSON output");
+            report
+                .pointer(list)
+                .and_then(serde_json::Value::as_array)
+                .expect("diagnostics")
+                .clone()
+        };
+
+        let first = run(r#"["😀", ?, 7, 0]"#);
+        let full = run(r#"["😀", ?, 7, ?]"#);
+        assert_eq!(first.len(), 1, "{format}: {first:?}");
+        assert_eq!(full.len(), 2, "{format}: {full:?}");
+        assert_eq!(full[0], first[0], "{format}");
+        assert_eq!(full[1][rule], "syntax", "{format}");
+    }
+}
+
 /// `--format json` holds every problem, schema errors and unreadable files included, one
 /// diagnostic per line, in the order text output prints them, with its exit codes.
 #[test]
@@ -1925,7 +1953,7 @@ fn list_rules_and_explain() {
     let (code, out) = jsonvet(&dir, &["--list-rules"]);
     assert_eq!(code, 0);
     assert!(
-        out.starts_with("syntax (error)\n    the first syntax error"),
+        out.starts_with("syntax (error)\n    up to 100 syntax errors"),
         "{out}"
     );
     let (code, out) = jsonvet(&dir, &["--list-rules", "--format", "text"]);

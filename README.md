@@ -166,7 +166,7 @@ include I-JSON.
 
 | Rule                    | Reports                                                           | Default                                          |
 | ----------------------- | ----------------------------------------------------------------- | ------------------------------------------------ |
-| `syntax`                | the first syntax error; checking stops there                      | error                                            |
+| `syntax`                | up to 100 syntax errors in the file                                | error                                            |
 | `duplicate-key`         | a key repeated in one object, with both positions and its path    | error                                            |
 | `invalid-number`        | a number a double cannot hold, or an integer past ±(2⁵³ − 1)      | error in `i-json`, off elsewhere                 |
 | `invalid-code-point`    | a lone surrogate or a noncharacter in a string                    | error in `i-json`, off elsewhere                 |

@@ -223,8 +223,9 @@ below. SARIF output links each rule to its section here.
 ### syntax
 
 The file is not valid in its dialect: a missing or extra comma, a comment in strict JSON, an
-unclosed string. jsonvet reports the first one and stops there, since what follows cannot be read
-reliably. `--fix` removes a trailing comma where the dialect forbids it. Always an error.
+unclosed string. jsonvet reports up to 100 syntax errors per file. After the first, it looks only
+for more syntax errors and can stop early if it cannot reliably continue. If trailing commas are
+the only syntax errors, `--fix` can remove them. Always an error.
 
 ```text
 Bad (json):  {"a": 1,}

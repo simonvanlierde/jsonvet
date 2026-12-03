@@ -9,3 +9,17 @@ error[syntax]: expected a value, found U+001B
   |           ^
   |
   = help: https://simonvanlierde.com/jsonvet/docs/usage.html#syntax
+error[syntax]: expected `,` or `]`, found `J`
+ --> f:1:14
+  |
+1 | ["##�x�", �[2J�]
+  |              ^
+  |
+  = help: https://simonvanlierde.com/jsonvet/docs/usage.html#syntax
+error[syntax]: unclosed `[`: expected `,` or `]`, found the end of the file
+ --> f:1:17
+  |
+1 | ["##�x�", �[2J�]
+  | - here          ^
+  |
+  = help: https://simonvanlierde.com/jsonvet/docs/usage.html#syntax

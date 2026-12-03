@@ -89,14 +89,15 @@ pub struct Fixed {
 /// and the scan stopped at an error.
 ///
 /// ```
-/// use jsonvet::{report, try_fix, Config, Dialect};
+/// use jsonvet::{check, try_fix, Config, Dialect};
 ///
 /// let config = Config::new(Dialect::Json);
 /// let fixed = try_fix("[1, 2,]", &config, false, None).unwrap();
 /// assert_eq!(fixed.text, "[1, 2]");
 ///
-/// let problems = try_fix("[1,, 2]", &config, false, None).unwrap_err().unwrap();
-/// assert_eq!(report("[1,, 2]", problems, &config).problems().len(), 1);
+/// let text = "[1,, 2]";
+/// assert!(try_fix(text, &config, false, None).unwrap_err().is_none());
+/// assert!(!check(text, &config).passed());
 /// ```
 ///
 /// Public for jsonvet-cli and jsonvet-wasm only and outside the semver contract: it can change in

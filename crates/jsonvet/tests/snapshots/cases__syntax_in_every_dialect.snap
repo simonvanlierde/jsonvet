@@ -98,6 +98,10 @@ json "{\"a\": True}"
        1:7 error[syntax] expected a value, found `True`; did you mean `true`?
 json "[False, None, NULL, undefined, nil]"
        1:2 error[syntax] expected a value, found `False`; did you mean `false`?
+       1:9 error[syntax] expected a value, found `None`; did you mean `null`?
+       1:15 error[syntax] expected a value, found `NULL`; did you mean `null`?
+       1:21 error[syntax] expected a value, found `undefined`; did you mean `null`?
+       1:32 error[syntax] expected a value, found `nil`; did you mean `null`?
 json5 "{\"a\": None}"
        1:7 error[syntax] expected a value, found `None`; did you mean `null`?
 json5 "[Nope]"

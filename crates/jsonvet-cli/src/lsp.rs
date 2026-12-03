@@ -2300,6 +2300,22 @@ mod tests {
     }
 
     #[test]
+    fn recovered_syntax_diagnostics_use_utf16_ranges() {
+        let dir = folder("recovered-syntax");
+        let (client, result) = Client::start(&json!({}));
+        assert_eq!(result["capabilities"]["positionEncoding"], "utf-16");
+        let published = client.open(&uri(&dir.join("a.json")), r#"["😀", ?, 7, ?]"#);
+        let diagnostics = published["diagnostics"].as_array().expect("diagnostics");
+        assert_eq!(diagnostics.len(), 2);
+        for (diagnostic, column) in diagnostics.iter().zip([7, 13]) {
+            assert_eq!(diagnostic["code"], "syntax");
+            assert_eq!(diagnostic["range"], range((0, column), (0, column + 1)));
+        }
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn an_unsaved_jsonc_modeline_applies_to_diagnostics_fixes_and_formatting() {
         let dir = folder("jsonc-modeline");
         let file = uri(&dir.join("a.json"));

@@ -75,15 +75,16 @@ The figures compare tools on the same runner, not different jsonvet releases.
 
 1.4 sent strict JSON and JSONC to Python's C parser, so those were already fast, and everything
 else through pure Python. 1.0.1, the original hook that pre-commit configs pin from GitHub, sent
-every file through pure Python. jsonvet reads each file once with one parser, and checks files on every
-core.
+every file through pure Python. jsonvet uses one parser and checks files on every core. A separate
+pass looks only for more syntax errors after the first one.
 
 A JSON Lines file of 1 MB or more is cut at newlines into parts, one for each core that is free,
 and the parts are checked at once. That is safe because every raw newline ends a record: a JSON
 string must escape it, and JSON Lines has no comments. Each part counts offsets from the start of
-the file and stops at its first syntax error, so the output matches one pass. With `--schema`,
-each line is its own document and the error cap counts per document, so the parts' errors joined
-in order are the ones one pass finds.
+the file and stops at its first syntax error. After joining the parts through the first failing
+record, recovery looks for syntax errors in later records, up to the file's cap. With `--schema`,
+each line is its own document and the schema error cap counts per document. A syntax error in any
+part discards all schema errors from that file.
 
 A speed-up must measure faster beyond noise with the same output, and no slower on other cases.
 One that adds a dependency or a slower build must also be worth that cost

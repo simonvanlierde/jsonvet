@@ -7,7 +7,7 @@ use crate::Dialect;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Rule {
-    /// The first syntax error. Checking stops there, and its severity is always error.
+    /// Syntax errors in the file. This rule's severity is always error.
     Syntax,
     /// A key repeated in the same object.
     DuplicateKey,
@@ -55,7 +55,7 @@ impl Rule {
     /// A one-line description of what the rule reports, such as `a key repeated in one object`.
     pub fn description(self) -> &'static str {
         match self {
-            Rule::Syntax => "the first syntax error; checking stops there",
+            Rule::Syntax => "up to 100 syntax errors in the file",
             Rule::DuplicateKey => "a key repeated in one object",
             Rule::InvalidNumber => "a number a double cannot hold, or an integer past 2^53 - 1",
             Rule::InvalidCodePoint => "a lone surrogate or a noncharacter in a string",
@@ -174,6 +174,8 @@ pub struct Config {
 }
 
 impl Config {
+    const MAX_SYNTAX_ERRORS: u8 = 100;
+
     /// How deep objects and arrays may nest by default: about where check-json5 1.4 stopped
     /// (9,998 levels), so files it passed still pass, and the same as Go's `encoding/json`.
     pub const DEFAULT_MAX_DEPTH: usize = 10_000;
@@ -183,7 +185,7 @@ impl Config {
         Config {
             dialect,
             overrides: [None; Rule::ALL.len()],
-            max_syntax_errors: 1,
+            max_syntax_errors: Self::MAX_SYNTAX_ERRORS,
             max_depth: Self::DEFAULT_MAX_DEPTH,
         }
     }
@@ -199,7 +201,7 @@ impl Config {
     #[doc(hidden)]
     #[must_use]
     pub fn max_syntax_errors(mut self, max: u8) -> Self {
-        self.max_syntax_errors = max.clamp(1, 100);
+        self.max_syntax_errors = max.clamp(1, Self::MAX_SYNTAX_ERRORS);
         self
     }
 

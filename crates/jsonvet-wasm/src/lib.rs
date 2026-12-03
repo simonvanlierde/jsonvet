@@ -76,8 +76,9 @@ pub fn check(text: &str, dialect: &str) -> Result<String, String> {
 /// nothing to fix, or the text has a syntax error the fixes would not remove, otherwise an object
 /// with `text` (the fixed text) and `fixes`: each with `rule`, `index` (where the problem was in
 /// the original text, in UTF-16 units), `safe` and `problems`: the `index` of each problem the fix
-/// targets, so a caller need not match them by rule or message. Some can lie past where `check`
-/// stops (after a trailing comma), and problems inside a member the fix drops are not listed.
+/// targets, so a caller need not match them by rule or message. Some can lie after a trailing
+/// comma where `check` reports only syntax errors. Problems inside a member the fix drops are not
+/// listed.
 /// A duplicate-key fix also has `key`, the same for every fix of one key and different for each
 /// key. Only the first of them in `fixes` lists its `problems`, the key's later copies, and the
 /// others have `[]`, so m copies take O(m) output, not O(m^2). `only`, when not empty, limits the
@@ -538,10 +539,14 @@ mod tests {
     }
 
     #[test]
-    fn a_trailing_comma_fix_names_problems_past_where_check_stops() {
-        // `check` stops at the first trailing comma (its bracket at 4); the fixes read on.
+    fn trailing_comma_fixes_name_both_syntax_errors() {
+        let text = "[[1,],]";
+        let problems = check(text, "json").unwrap();
+        assert_eq!(problems.matches(r#""rule":"syntax""#).count(), 2);
+        assert!(problems.contains(r#""index":4,"severity":"error""#));
+        assert!(problems.contains(r#""index":6,"severity":"error""#));
         assert_eq!(
-            fix("[[1,],]", "json", false, &[]).as_deref(),
+            fix(text, "json", false, &[]).as_deref(),
             Ok(concat!(
                 r#"{"text":"[[1]]","fixes":["#,
                 r#"{"rule":"syntax","index":3,"safe":true,"problems":[4]},"#,

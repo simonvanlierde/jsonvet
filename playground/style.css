@@ -152,9 +152,8 @@ main > h1 { margin: 22px 0 0; font-size: 1.25rem; font-weight: 600; line-height:
 .layer div, .gutter div { min-height: var(--lh); }
 .layer div.active, .gutter div.active { background: var(--active); }
 .gutter div.active { color: var(--faint); }
-/* Proofreader's marks: a caret under the line where the token starts, the token struck out (or,
-   where checking stopped, underlined), and the place a problem names, such as a first copy,
-   ringed. */
+/* A caret at the start of the token, which is underlined for a syntax error or struck out for
+   another problem. Ring related places such as a duplicate key's first copy. */
 .layer mark { position: relative; color: transparent; background: none; text-decoration-color: var(--pen); text-decoration-thickness: 1.5px; }
 .layer mark:not(.rel)::before { content: "‸"; position: absolute; left: -.42ch; top: .05em; color: var(--pen); font: 700 16px/1 var(--mono); }
 .layer mark.dele { text-decoration-line: line-through; }

@@ -194,7 +194,7 @@ footer line with the name.
 A radio group of six buttons (`role="radio"`), one tab stop, arrow keys and Home/End to move and
 choose. Each shows its name and, in red mono, its error and warning counts with a square or a
 triangle; a tick when clean; "not checked" for a long text. The
-selected stage has the tint and a 2px ink bar at its foot. Each shows its counts in words ("1 error", "2 warnings", "✓ no problems") and, below them, "first at 2:3", or "stops at 2:3" where a syntax error ended the check. One italic hint under the row, one sentence of about 100 characters, says what the
+selected stage has the tint and a 2px ink bar at its foot. Each shows its counts in words ("1 error", "2 warnings", "✓ no problems") and, below them, "first at 2:3" or "first syntax at 2:3". One italic hint under the row, one sentence of about 100 characters, says what the
 dialect adds, names a common file that is one where there is one (`package.json`, `tsconfig.json`) and says which files the CLI checks in it.
 
 #### Actions
@@ -228,8 +228,8 @@ Focus draws a 2px ink rule down the proof's left edge. A dragged file gets a das
 #### Proofreader's marks
 
 The signature. A caret `‸` under the line where the problem starts. A problem from any rule but
-`syntax` has its token struck through (dele); a syntax error has its token underlined, as the
-place checking stopped. The place a problem names (a duplicate key's first copy, the bracket an
+`syntax` has its token struck through (dele). A syntax error has its token underlined.
+The place a problem names (a duplicate key's first copy, the bracket an
 unclosed value opened at) is ringed. A byte order mark, which has no width, gets a 3px bar. The
 token is a quoted string, a run of word characters, or one character (`tokenEnd` in `proof.mjs`).
 
@@ -252,8 +252,8 @@ gutter.
 The verdict distinguishes syntax errors from text that parses but breaks a rule, and links to
 project settings below. On narrow screens the first problem appears beside the verdict as a
 button that moves the caret to the problem. A hidden live region repeats the verdict a second
-after the last change. Italic asides follow: where checking
-stopped after a syntax error, a byte order mark that the dialect does not flag, and why the marks
+after the last change. Italic asides explain why the check reports only syntax after the first
+syntax error, a byte order mark that the dialect does not flag, and why the marks
 are off for a big text. The paste-and-F8 line sits above the proof, and a line under the heading
 says the page is the successor of check-json5, with a link that opens the hook.
 

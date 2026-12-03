@@ -17,7 +17,7 @@ const margin = $("margin");
 const sheet = $("sheet");
 const paths = $("paths");
 const list = $("problems");
-const stopped = $("stopped");
+const syntaxNote = $("syntax-note");
 const bomNote = $("bom");
 const bigNote = $("big");
 const hint = $("dialect-hint");
@@ -185,11 +185,10 @@ function mark(d, problems) {
   if (count.errors) parts.push(el("span", "error shape", plural(count.errors, "error")));
   if (count.warnings) parts.push(el("span", "warning shape", plural(count.warnings, "warning")));
   if (!parts.length) parts.push(el("span", "ok", "✓ no problems"));
-  // Where checking stops at a syntax error, else where the first problem is, so dialects that
-  // fail on different things look different.
+  // Show the first syntax error or other problem so dialects that disagree look different.
   const syntax = problems.find((p) => p.rule === "syntax");
   const first = syntax ?? problems[0];
-  const at = first && `${syntax ? "stops at" : "first at"} ${first.line}:${first.column}`;
+  const at = first && `${syntax ? "first syntax at" : "first at"} ${first.line}:${first.column}`;
   if (at) parts.push(el("span", "none", at));
   v.replaceChildren(...parts);
   r.setAttribute("aria-label", [nameOf(d), summary(count).toLowerCase(), at].filter(Boolean).join(", "));
@@ -419,7 +418,7 @@ function run() {
     };
     shown.forEach((p, i) => {
       if (!numbers.has(p.row)) numbers.set(p.row, String(i + 1));
-      // A syntax error marks where checking stopped; any other rule marks a token to take out.
+      // Mark syntax errors separately from tokens that other rules flag.
       put(p.row, p.index - starts[p.row - 1], p.severity, p.rule === "syntax" ? "at" : "dele");
       for (const r of p.related) put(r.row, r.index - starts[r.row - 1], p.severity, "rel");
     });
@@ -470,9 +469,8 @@ function verdict(problems) {
     rich(verdictProblem, `${first.message} at ${first.line}:${first.column}${firstPlace}`, first.path);
   }
   status.className = count.errors ? "bad" : count.warnings ? "warn" : "ok";
-  // A syntax error is always the last problem: checking stops there.
-  stopped.hidden = !syntax;
-  if (syntax) stopped.textContent = `Checking stopped at the syntax error on line ${syntax.line}, so later problems are not shown.`;
+  syntaxNote.hidden = !syntax;
+  if (syntax) syntaxNote.textContent = `After finding the first syntax error on line ${syntax.line}, jsonvet checks only for more syntax errors.`;
   // A byte order mark only some dialects flag: say so where nothing else does.
   const bom = input.value.startsWith("\uFEFF") && !problems.some((p) => p.rule === "byte-order-mark");
   bomNote.hidden = !bom;
