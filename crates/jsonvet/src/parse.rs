@@ -985,6 +985,11 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
     }
 
     /// `,` or the closing bracket after a value that ended at `value_end`.
+    #[expect(
+        clippy::inline_always,
+        reason = "sharing the grammar otherwise leaves this call in the release parser loop"
+    )]
+    #[inline(always)]
     fn after_value(&mut self, value_end: usize) -> Result<State, Fail> {
         let object = self.top().is_some_and(|f| f.container == Container::Object);
         match self.peek() {
@@ -1085,6 +1090,11 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
         })
     }
 
+    #[expect(
+        clippy::inline_always,
+        reason = "sharing the grammar otherwise leaves this call in the release parser loop"
+    )]
+    #[inline(always)]
     fn value(&mut self) -> Result<State, Fail> {
         let start = self.pos;
         let Some(b) = self.peek() else {
@@ -1154,6 +1164,11 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
 
     // --- keys and duplicates ---------------------------------------------------------------
 
+    #[expect(
+        clippy::inline_always,
+        reason = "sharing the grammar otherwise leaves this call in the release parser loop"
+    )]
+    #[inline(always)]
     fn key(&mut self) -> Result<(), Fail> {
         let start = self.pos;
         // Without the duplicate check, quoted keys are only scanned: nothing reads their value.
@@ -1210,30 +1225,32 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
     }
 
     /// Report `key`, found at `start`, if the current object already has it; record it if not.
+    #[inline]
     fn check_duplicate(&mut self, start: usize, key: &Key<'a>) {
-        let Some(frame) = self.top_mut() else {
-            return;
-        };
-        match frame.keys.first_or_insert(key, start) {
-            None => {}
-            Some(first) => {
-                // Each open container's step to its child, then the duplicate key itself.
-                let stack = &self.stack[..self.depth];
-                let path = path::path_of(stack.len(), |i| match stack.get(i + 1) {
-                    None => PathStep::Key(key),
-                    Some(_) => match stack[i].container {
-                        Container::Object => PathStep::Key(&stack[i].current_key),
-                        Container::Array => PathStep::Index(stack[i].element_index),
-                    },
-                });
-                self.report(
-                    start,
-                    self.pos,
-                    self.duplicate_key,
-                    Detail::DuplicateKey { first, path },
-                );
-            }
+        if let Some(frame) = self.top_mut()
+            && let Some(first) = frame.keys.first_or_insert(key, start)
+        {
+            self.duplicate_problem(start, first, key);
         }
+    }
+
+    #[cold]
+    fn duplicate_problem(&mut self, start: usize, first: usize, key: &Key<'a>) {
+        // Each open container's step to its child, then the duplicate key itself.
+        let stack = &self.stack[..self.depth];
+        let path = path::path_of(stack.len(), |i| match stack.get(i + 1) {
+            None => PathStep::Key(key),
+            Some(_) => match stack[i].container {
+                Container::Object => PathStep::Key(&stack[i].current_key),
+                Container::Array => PathStep::Index(stack[i].element_index),
+            },
+        });
+        self.report(
+            start,
+            self.pos,
+            self.duplicate_key,
+            Detail::DuplicateKey { first, path },
+        );
     }
 
     fn identifier_start(&self, at: usize) -> bool {
