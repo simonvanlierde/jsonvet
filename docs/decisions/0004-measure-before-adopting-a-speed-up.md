@@ -74,6 +74,12 @@ Kept under the rule: checking files on every core (#62, 1,100 files 14.2 to 4.0 
 large JSON Lines files (#68, 78 MB 264 to 89 ms), and a byte table for strings (#116: 9 MB of
 short keys 27.5 to 25.3 ms, files full of escapes or JSON5 tabs 10 to 25% faster, up to 6% on
 `scripts/bench.py`).
+The I-JSON scanner (#367) searches ahead for noncharacters only in dense non-ASCII text and
+only after reading the first 1/64 of the chunk. When it finds none, it stops decoding ordinary
+non-ASCII characters one at a time. Before the final conflict resolution, I-JSON wall time fell
+59 to 60% on one long CJK string and about 55% on a CJK document. No slowdown repeated in both
+run orders, including on strings with one accent and on early syntax errors.
+
 A speed-up on one kind of file counts, if it is no slower on the others. Until 2026-11-30 a
 speed-up with a cost had to be at least 5% faster end to end. A fixed bar turned down a clear
 small gain from a well-kept crate, and said nothing about how heavy the cost was, so the cost is
