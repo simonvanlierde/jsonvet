@@ -39,6 +39,11 @@ breaking public contract.
   everything is resolved on demand. Code actions on the same text reuse the first one's scan, so
   a second request on a large file costs about a quarter less, or almost nothing when the editor
   resolves fixing everything on demand.
+- I-JSON strings with text past ASCII check faster: the check looks ahead for a raw
+  noncharacter instead of stopping at every such byte. CJK text is 55% faster, strings.json 8 to
+  9% and twitter.json 11%; other dialects are unchanged.
+- A run over many small files is 2.4% faster: the results of the files checked in parallel are put
+  in order in place, without a sort.
 
 ### Removed
 
