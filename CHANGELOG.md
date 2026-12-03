@@ -11,6 +11,9 @@ breaking public contract.
 
 ### Added
 
+- `jsonvet --inspect FILE` shows whether jsonvet discovers or excludes a file, and which
+  dialect and schema it would use. It makes no writes or network requests
+  ([Inspect a file](docs/usage.md#inspect-a-file)).
 - Color follows `CLICOLOR_FORCE` (on unless it is `0`), `CLICOLOR=0` and `TERM=dumb` (off). The
   order is `--color`, `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR_FORCE`, then `CLICOLOR=0` and
   `TERM=dumb` ([Output](docs/usage.md#output)).
@@ -53,6 +56,8 @@ breaking public contract.
 
 ### Fixed
 
+- Key sorting leaves a file unchanged if it could move a suppression away from the problem
+  it hides or make it hide a different one ([sort-keys](docs/format.md#sort-keys)).
 - `jsonvet fmt` and the language server now read `.editorconfig` sections whose glob holds a
   path, such as `[src/**.json]` or `[docs/*.json]`. They were skipped, so their settings did not
   apply. `indent_size = tab` with `indent_style = space` takes `tab_width`
