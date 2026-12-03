@@ -31,7 +31,7 @@ pub(crate) fn marked(body: &[u8]) -> bool {
 
 /// Whether a suppression can hide one of `rule`'s problems on a line: the per-line rules other
 /// than `unused-suppression`, whose problems are added after the suppressions apply.
-pub(crate) fn hideable(rule: Rule) -> bool {
+fn hideable(rule: Rule) -> bool {
     hides(rule) && rule != Rule::UnusedSuppression
 }
 

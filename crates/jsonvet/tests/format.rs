@@ -1230,10 +1230,15 @@ fn sorting_does_not_move_a_suppression_to_another_problem() {
 #[test]
 fn sorting_another_object_keeps_a_suppression_unchanged() {
     let config = Config::new(Dialect::Json5).rule(Rule::InvalidNumber, jsonvet::Severity::Warning);
-    let text = "[\n// jsonvet-ignore invalid-number\n1e999,\n{b: 1, a: 2}\n]";
+    let text = "[\n// jsonvet-ignore invalid-number\n1e999,\n{b: 2e999, a: 2}\n]";
     let formatted = format(text, &config, &sorted()).expect("unrelated sorting is allowed");
-    assert!(formatted.contains("{ a: 2, b: 1 }"));
-    assert_eq!(check(&formatted, &config).problems(), []);
+    assert!(formatted.contains("{ a: 2, b: 2e999 }"));
+    let report = check(&formatted, &config);
+    let [warning] = report.problems() else {
+        panic!("one warning should remain visible: {report:?}");
+    };
+    assert_eq!(warning.rule(), Rule::InvalidNumber);
+    assert_eq!(&formatted[warning.offset()..warning.end()], "2e999");
 
     let text = "{\n// jsonvet-ignore invalid-number\na: 1e999,\nb: 2e999\n}";
     let formatted = format(text, &config, &sorted()).expect("keys are already in order");

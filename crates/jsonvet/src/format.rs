@@ -275,9 +275,9 @@ fn format_inner<'a>(
         .chain(&doc.leading)
         .chain(&doc.trailing)
         .any(|&c| crate::suppress::has_target(parser.t.comment(c)))
-        && suppressed(text, dialect, &problems, &hidden) != {
-            let (problems, _, hidden) = check_ending(&out, config);
-            suppressed(&out, dialect, &problems, &hidden)
+        && suppressed(text, dialect, &hidden) != {
+            let (_, _, hidden) = check_ending(&out, config);
+            suppressed(&out, dialect, &hidden)
         }
     {
         return Err(FormatError::SuppressionTargets);
@@ -285,15 +285,13 @@ fn format_inner<'a>(
     Ok(out)
 }
 
-/// Each problem in `text` that a suppression could hide, as its token's ordinal, its rule and,
-/// when one hides it, the ordinal of that suppression. Token ordinals survive white space changes
-/// and JSON5 normalization. Commas can be added or removed by normalization, so they have no
-/// identity here.
-fn suppressed<'a>(
+/// Each hidden problem's token ordinal, rule and suppression ordinal. Token ordinals survive
+/// white space changes and JSON5 normalization. Normalization can add or remove commas, so they
+/// have no identity here.
+fn suppressed(
     text: &str,
     dialect: Dialect,
-    problems: &'a [Problem],
-    hidden: &'a [(usize, Problem)],
+    hidden: &[(usize, Problem)],
 ) -> Vec<(usize, &'static str, Option<usize>)> {
     let mut lexer = Lexer {
         text,
@@ -315,15 +313,13 @@ fn suppressed<'a>(
         }
     }
     let token = |p: &Problem| tokens.partition_point(|&start| start <= p.offset());
-    let mut list: Vec<_> = problems
+    let mut list: Vec<_> = hidden
         .iter()
-        .filter(|p| crate::suppress::hideable(p.rule()))
-        .map(|p| (token(p), p.rule().id(), None))
-        .chain(hidden.iter().map(|(comment, p)| {
+        .map(|(comment, p)| {
             // Each comment that hides a problem names a rule it can hide, so it is listed.
             let by = suppressions.binary_search(comment).ok();
             (token(p), p.rule().id(), by)
-        }))
+        })
         .collect();
     list.sort_unstable();
     list
@@ -368,18 +364,18 @@ mod tests {
     #[test]
     fn equal_counts_with_other_hidden_tokens_differ() {
         let list = |text| {
-            let (problems, _, hidden) = check_ending(text, &numbers());
-            suppressed(text, Dialect::Json5, &problems, &hidden)
+            let (_, _, hidden) = check_ending(text, &numbers());
+            suppressed(text, Dialect::Json5, &hidden)
         };
         // Each token's number counts the tokens up to it, from 1 at the `[`.
         let number = "invalid-number";
         assert_eq!(
             list("[\n// jsonvet-ignore invalid-number\n1e999,\n2e999\n]"),
-            [(2, number, Some(0)), (3, number, None)]
+            [(2, number, Some(0))]
         );
         assert_eq!(
             list("[\n1e999,\n// jsonvet-ignore invalid-number\n2e999\n]"),
-            [(2, number, None), (3, number, Some(0))]
+            [(3, number, Some(0))]
         );
     }
 }
