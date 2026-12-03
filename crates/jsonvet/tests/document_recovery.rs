@@ -69,6 +69,7 @@ fn recovers_at_the_next_independent_error() {
         ("missing comma", "[1 2, 7, ?]"),
         ("trailing comma", "[[1,], 7, ?]"),
         ("closer matches an ancestor", r#"[{"a":[1}, 7, ?]"#),
+        ("square closer matches an ancestor", r#"[[{"a":1], 7, ?]"#),
         ("closer matches no ancestor", "[1}, 7, ?]"),
     ] {
         let later = after_first(text, &config, 100);
@@ -163,6 +164,28 @@ fn recovery_stops_at_terminal_errors() {
         let config = Config::new(dialect).max_depth(depth);
         assert!(after_first(text, &config, 100).is_empty(), "{text:?}");
     }
+}
+
+#[test]
+fn a_virtual_empty_slot_does_not_make_its_separator_an_independent_error() {
+    let config = Config::new(Dialect::Json);
+    for text in ["[,]", "[,,]", r#"{"missing":,}"#] {
+        assert_eq!(after_first(text, &config, 100), [] as [Problem; 0]);
+    }
+    let text = "[, 7, ?]";
+    assert_eq!(
+        after_first(text, &config, 100)[0].offset(),
+        text.rfind('?').expect("independent error"),
+    );
+}
+
+#[test]
+fn adjacent_bad_tokens_do_not_each_report_an_error() {
+    let text = "[? ! !, 7, ?]";
+    assert_eq!(
+        after_first(text, &Config::new(Dialect::Json), 100)[0].offset(),
+        text.rfind('?').expect("independent error"),
+    );
 }
 
 #[test]

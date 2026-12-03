@@ -35,6 +35,7 @@ pub(super) fn append<'a>(
         let Some(mut state) = recovery.resume(at, &failure) else {
             return;
         };
+        let consumed = recovery.parser.pos > at.token_start.unwrap_or(failure.offset());
         let mut value_end = if at.token_start.is_some() {
             recovery.parser.pos
         } else {
@@ -46,7 +47,14 @@ pub(super) fn append<'a>(
             match recovery.parser.document_step(state, value_end) {
                 Ok(None) => return,
                 Ok(Some(next)) => {
-                    advanced = true;
+                    // A separator immediately after a virtual empty slot does not confirm
+                    // that the slot existed. For example, don't call the comma in [,] trailing.
+                    let separator = matches!(
+                        (state, next),
+                        (State::AfterValue, State::ArrayNext | State::ObjectNext)
+                            | (State::Colon, State::Value)
+                    );
+                    advanced |= consumed || !separator;
                     state = next;
                     value_end = recovery.parser.pos;
                 }
