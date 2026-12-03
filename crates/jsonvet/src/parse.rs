@@ -62,7 +62,7 @@ pub(crate) fn walk<'a>(
     config: &Config,
     sink: Option<&mut dyn FnMut(Event<'a>)>,
 ) -> Vec<Problem> {
-    walk_scan::<false>(text, lines, config, sink, None).problems
+    walk_scan::<false>(text, lines, config, sink, None, true).problems
 }
 
 /// What `--fix` needs besides the problems. With it, a trailing comma is noted here and read
@@ -142,7 +142,8 @@ pub(crate) fn scan(text: &str, config: &Config, keep_members: bool) -> (Vec<Prob
         keep_members,
         ..Scan::default()
     };
-    let problems = walk_scan::<true>(text, 0..text.len(), config, None, Some(&mut scan)).problems;
+    let problems =
+        walk_scan::<true>(text, 0..text.len(), config, None, Some(&mut scan), false).problems;
     (problems, scan)
 }
 
@@ -152,6 +153,7 @@ fn walk_scan<'a, 's, const SCAN: bool>(
     config: &Config,
     sink: Option<&'s mut dyn FnMut(Event<'a>)>,
     scan: Option<&'s mut Scan>,
+    recover_escape: bool,
 ) -> Walked {
     let dialect = config.dialect();
     let text = &text[..lines.end];
@@ -182,6 +184,11 @@ fn walk_scan<'a, 's, const SCAN: bool>(
     if let Err(mut fail) = outcome {
         checked = fail.offset;
         parser.unclosed(&mut fail);
+        let next = if recover_escape && config.max_syntax_errors > 1 {
+            parser.recover_escape(&fail, config)
+        } else {
+            None
+        };
         let end = parser.syntax_end(&fail);
         parser.problems.push(Problem {
             offset: fail.offset,
@@ -189,9 +196,10 @@ fn walk_scan<'a, 's, const SCAN: bool>(
             severity: Severity::Error,
             detail: Detail::Syntax(SyntaxError {
                 kind: fail.kind,
-                started: fail.started,
+                started: fail.start.related(),
             }),
         });
+        parser.problems.extend(next);
     }
     let applied = if parser.suppressions.is_empty() {
         Applied::default()
@@ -258,7 +266,7 @@ pub(crate) fn check_ending(
         first,
         hidden,
         ..
-    } = walk_scan::<false>(text, 0..text.len(), config, None, None);
+    } = walk_scan::<false>(text, 0..text.len(), config, None, None, false);
     if !severity.is_on() {
         problems.retain(|p| p.rule() != Rule::MixedLineEndings);
     }
@@ -289,7 +297,24 @@ pub(crate) type Key<'a> = Cow<'a, [u8]>;
 struct Fail {
     offset: usize,
     kind: SyntaxKind,
-    started: Option<usize>,
+    start: FailureStart,
+}
+
+enum FailureStart {
+    None,
+    Related(usize),
+    // The opening quote guides recovery, but an invalid escape never highlights it.
+    EscapedValue(usize),
+    EscapedKey(usize),
+}
+
+impl FailureStart {
+    fn related(&self) -> Option<usize> {
+        match *self {
+            Self::Related(start) => Some(start),
+            _ => None,
+        }
+    }
 }
 
 impl Fail {
@@ -297,7 +322,7 @@ impl Fail {
         Fail {
             offset,
             kind,
-            started: None,
+            start: FailureStart::None,
         }
     }
 
@@ -306,8 +331,16 @@ impl Fail {
         Fail {
             offset,
             kind,
-            started: Some(started),
+            start: FailureStart::Related(started),
         }
+    }
+
+    #[cold]
+    fn in_key(mut self) -> Self {
+        if let FailureStart::EscapedValue(quote) = self.start {
+            self.start = FailureStart::EscapedKey(quote);
+        }
+        self
     }
 }
 
@@ -352,7 +385,7 @@ struct Parser<'a, 's, const SCAN: bool> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Container {
+pub(crate) enum Container {
     Object,
     Array,
 }
@@ -632,14 +665,36 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
         let Some(frame) = self.top() else {
             return;
         };
-        if fail.started.is_none() && structural.contains(&expected) {
+        if matches!(fail.start, FailureStart::None) && structural.contains(&expected) {
             let open = match frame.container {
                 Container::Object => '{',
                 Container::Array => '[',
             };
             fail.kind = SyntaxKind::Unclosed { open, expected };
-            fail.started = Some(frame.opened);
+            fail.start = FailureStart::Related(frame.opened);
         }
+    }
+
+    #[cold]
+    fn recover_escape(&self, fail: &Fail, config: &Config) -> Option<Problem> {
+        let SyntaxKind::InvalidEscape { found } = fail.kind else {
+            return None;
+        };
+        let (quote, key) = match fail.start {
+            FailureStart::EscapedKey(quote) => (quote, true),
+            FailureStart::EscapedValue(quote) => (quote, false),
+            _ => return None,
+        };
+        crate::recover::escape(
+            self.text,
+            config,
+            self.stack[..self.depth]
+                .iter()
+                .map(|f| (f.container, f.opened)),
+            quote,
+            fail.offset + 1 + found.len_utf8(),
+            key,
+        )
     }
 
     /// `hint` says whether the larger dialect really reads the syntax at `at`, so that the
@@ -1071,7 +1126,8 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
         // Without the duplicate check, quoted keys are only scanned: nothing reads their value.
         let track_keys = self.duplicate_key.is_on();
         let key = self
-            .read_key(track_keys || self.events.is_some())?
+            .read_key(track_keys || self.events.is_some())
+            .map_err(Fail::in_key)?
             .unwrap_or(Key::Borrowed(&[]));
         // Only duplicate-key paths read a key after this, so without the check it moves into
         // its event uncopied.
@@ -1328,12 +1384,16 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
             return self.unicode_escape(at).map(Some);
         }
         if !self.json5 {
-            return Err(Fail::at(
+            let mut fail = Fail::at(
                 at,
                 SyntaxKind::InvalidEscape {
                     found: self.char_at(at + 1),
                 },
-            ));
+            );
+            if self.dialect == Dialect::Json {
+                fail.start = FailureStart::EscapedValue(string_start);
+            }
+            return Err(fail);
         }
         match b {
             b'v' => Ok(Some(0xB)),
@@ -2102,12 +2162,12 @@ mod tests {
         // 64 two-byte characters: dense enough to search from the 64th, at byte 127.
         let dense = "é".repeat(64);
         let text = format!("\"{dense}\u{fdd0}\"");
-        let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None);
+        let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None, false);
         assert_eq!(walked.lookahead_from, 129);
         assert_eq!(walked.problems.len(), 1);
 
         let text = format!("\"{dense}\u{fdd0}中\"");
-        let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None);
+        let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None, false);
         assert_eq!(walked.lookahead_from, usize::MAX);
         assert_eq!(walked.problems.len(), 1);
     }
@@ -2118,7 +2178,7 @@ mod tests {
         let dense = "漢".repeat(64);
         let suffix = "a".repeat(16_384);
         let text = format!("[\"{dense}\",?,\"{suffix}\u{10ffff}\"]");
-        let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None);
+        let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None, false);
 
         assert_eq!(walked.problems.len(), 1);
         assert_eq!(walked.problems[0].rule(), crate::Rule::Syntax);
@@ -2135,7 +2195,7 @@ mod tests {
             "[{},\"\u{fdd0}\",{row},\"\u{ffff}\"]",
             vec![row.as_str(); 100].join(",")
         );
-        let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None);
+        let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None, false);
         assert_eq!(walked.lookahead_from, text.len().div_ceil(64));
         assert_eq!(walked.problems.len(), 2);
     }
@@ -2146,12 +2206,12 @@ mod tests {
         // A JSON Lines chunk starts mid-file: the 10,000 bytes before it do not dilute it.
         let pad = " ".repeat(10_000);
         let text = format!("{pad}\"{}\u{fdd0}\"", "é".repeat(64));
-        let walked = walk_scan::<false>(&text, 10_000..text.len(), &config, None, None);
+        let walked = walk_scan::<false>(&text, 10_000..text.len(), &config, None, None, false);
         assert_eq!(walked.lookahead_from, 10_129);
 
         let row = format!("\"{}é\"", "a".repeat(97));
         let text = format!("{pad}[{}]", vec![row.as_str(); 100].join(","));
-        let walked = walk_scan::<false>(&text, 10_000..text.len(), &config, None, None);
+        let walked = walk_scan::<false>(&text, 10_000..text.len(), &config, None, None, false);
         assert_eq!(
             walked.lookahead_from,
             10_000 + (text.len() - 10_000).div_ceil(64)

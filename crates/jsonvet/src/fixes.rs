@@ -112,7 +112,7 @@ pub fn try_fix(
     // Without a trailing comma the scan reads the text as `check` does.
     let same = scan.commas.is_empty();
     if problems.iter().any(|p| p.rule() == Rule::Syntax) {
-        return Err((same && !recover::enabled(config)).then_some(problems));
+        return Err((same && !recover::needs_recheck(config, problems.last())).then_some(problems));
     }
     // The file's own line ending, from its first one; JSON Lines knows only LF and CRLF.
     let eol = scan.target.map_or_else(

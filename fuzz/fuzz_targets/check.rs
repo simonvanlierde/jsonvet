@@ -57,4 +57,43 @@ fuzz_target!(|text: &str| {
     }
     let broken = common::nesting_violations(text);
     assert!(broken.is_empty(), "{text:?}: {broken:?}");
+    check_escape(text);
 });
+
+fn check_escape(text: &str) {
+    let config = Config::new(Dialect::Json);
+    let first = check(text, &config);
+    let report = check(text, &config.clone().max_syntax_errors(2));
+    assert_eq!(report.passed(), first.passed());
+    let extra = report
+        .problems()
+        .strip_prefix(first.problems())
+        .expect("first pass unchanged");
+    if extra.is_empty() {
+        return;
+    }
+    let [next] = extra else {
+        panic!("one retry: {extra:?}")
+    };
+    let failure = first
+        .problems()
+        .iter()
+        .find(|p| p.rule() == Rule::Syntax)
+        .expect("first failure");
+    let at = failure.offset();
+    assert_eq!(text.as_bytes()[at], b'\\');
+    assert!(at < next.offset());
+    let len = text[at + 1..]
+        .chars()
+        .next()
+        .expect("an escaped character")
+        .len_utf8();
+    let mut repaired = text.to_owned();
+    // Keep every byte offset after the invalid escape, including for non-ASCII escapes.
+    repaired.replace_range(at..at + 1 + len, &format!("\\/{}", " ".repeat(len - 1)));
+    let oracle = check(&repaired, &config);
+    assert_eq!(
+        Some(next),
+        oracle.problems().iter().find(|p| p.rule() == Rule::Syntax)
+    );
+}

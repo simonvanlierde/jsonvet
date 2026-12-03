@@ -1,8 +1,8 @@
-//! JSON Lines recovery preserves the first pass and resumes only at physical record boundaries.
+//! JSON Lines and strict JSON recovery keep the first report and add only syntax errors.
 
 use jsonvet::{
-    Config, Dialect, FormatOptions, Rule, Severity, check, format, join_lines, line_parts, parse,
-    parse_lines, parse_with, try_fix,
+    Config, Dialect, FormatError, FormatOptions, Rule, Severity, check, format, join_lines,
+    line_parts, parse, parse_lines, parse_with, try_fix,
 };
 
 #[test]
@@ -101,6 +101,148 @@ fn a_recovered_string_error_points_back_into_the_original_file() {
     assert_eq!((string.offset(), string.end()), (5, 5));
     assert_eq!(string.related().expect("the opening quote").offset, 2);
     assert_eq!(last.offset(), 6);
+}
+
+fn assert_escape_recovery(text: &str, from: &str, to: &str) {
+    let (cap1, cap2) = (
+        Config::new(Dialect::Json),
+        Config::new(Dialect::Json).max_syntax_errors(2),
+    );
+    let first = check(text, &cap1);
+    assert!(!first.passed());
+    let repaired = text.replacen(from, to, 1);
+    assert_ne!(text, repaired);
+    assert_eq!(text.len(), repaired.len());
+    let oracle = check(&repaired, &cap1);
+    let Some(next) = oracle.problems().iter().find(|p| p.rule() == Rule::Syntax) else {
+        panic!("expected a second syntax error");
+    };
+    for config in [cap2, cap1.clone().max_syntax_errors(100)] {
+        let report = check(text, &config);
+        assert_eq!(report.passed(), first.passed());
+        assert_eq!(
+            report.problems().strip_prefix(first.problems()),
+            Some(std::slice::from_ref(next)),
+            "input starts {:?}",
+            text.chars().take(100).collect::<String>()
+        );
+    }
+    let Some(original) = first.problems().iter().find(|p| p.rule() == Rule::Syntax) else {
+        panic!("expected a first syntax error");
+    };
+    assert!(original.related().is_none());
+    assert!(next.offset() > original.offset());
+}
+
+#[test]
+fn strict_json_recovers_from_one_invalid_escape_in_a_key_or_value() {
+    for depth in 0..24 {
+        let mut opening = String::new();
+        let mut closing = Vec::new();
+        for level in 0..depth {
+            if level % 2 == 0 {
+                opening.push_str("[0,");
+                closing.push(']');
+            } else {
+                opening.push_str(r#"{"p":null,"child":"#);
+                closing.push('}');
+            }
+        }
+        let closing: String = closing.into_iter().rev().collect();
+        for broken in [
+            r#"{"p":0,"p":1,"items":["café\q",{"d":0,"d":1,"bad": }]}"#,
+            r#"{"items":[{"wrong\q":1,"bad": }]}"#,
+            r#"["first\q\"x","second\z","third\w"]"#,
+            "{\"a\": \"bad\\qline\n",
+            r#"{"a":"bad\q""#,
+        ] {
+            assert_escape_recovery(&format!("{opening}{broken}{closing}"), r"\q", r"\/");
+        }
+    }
+    assert_escape_recovery(r#"["a\é",?]"#, r"\é", r"\/ ");
+    assert_escape_recovery("[\"a\\\n\",?]", "\\\n", r"\/");
+    assert_escape_recovery(
+        &format!("{{\"key\":{}\"bad\\q\",\"b\": }}", " ".repeat(4096)),
+        r"\q",
+        r"\/",
+    );
+}
+
+#[test]
+fn strict_json_recovery_does_not_read_past_its_scratch_limit() {
+    let cap1 = Config::new(Dialect::Json);
+    let cap2 = cap1.clone().max_syntax_errors(2);
+    let late = format!(
+        "{{\"padding\":\"{}\",\"items\":[\"bad\\q\",?]}}",
+        "a".repeat(2 << 20)
+    );
+    assert_escape_recovery(&late, r"\q", r"\/");
+    let boundary = |size| format!("[\"bad\\q\",?,\"{}\"]", "a".repeat(size));
+    // The restarted array and quote add two bytes to the seven fixed suffix bytes.
+    assert_escape_recovery(&boundary((64 << 10) - 9), r"\q", r"\/");
+    for text in [
+        boundary((64 << 10) - 8),
+        boundary(64 << 10),
+        r#"["only\q",0]"#.to_owned(),
+        r"{\q:0}".to_owned(),
+        r#"["incomplete\u12",?]"#.to_owned(),
+    ] {
+        assert_eq!(
+            check(&text, &cap1).problems(),
+            check(&text, &cap2).problems()
+        );
+    }
+}
+
+#[test]
+fn strict_json_recovery_adds_no_events_or_edits() {
+    let cap1 = Config::new(Dialect::Json);
+    let cap2 = cap1.clone().max_syntax_errors(2);
+    let text = r#"[0,"first\q",?]"#;
+    let first = check(text, &cap1);
+    let mut before = Vec::new();
+    parse_with(text, &cap1, &mut |event| before.push(event));
+    let mut after = Vec::new();
+    let report = parse_with(text, &cap2, &mut |event| after.push(event));
+    assert_eq!(before, after);
+    assert_eq!(report.problems().len(), 2);
+    assert_eq!(
+        try_fix(text, &cap1, false, None)
+            .expect_err("no changes")
+            .as_deref(),
+        Some(first.problems())
+    );
+    assert_eq!(
+        try_fix(text, &cap2, false, None).expect_err("no changes"),
+        None
+    );
+    let Err(FormatError::Syntax(format_report)) = format(text, &cap2, &FormatOptions::default())
+    else {
+        panic!("the formatter must refuse the input")
+    };
+    assert_eq!(format_report.problems(), first.problems());
+    for dialect in Dialect::ALL.iter().copied().filter(|&d| d != Dialect::Json) {
+        let config = Config::new(dialect);
+        assert_eq!(
+            check(text, &config).problems(),
+            check(text, &config.clone().max_syntax_errors(2)).problems()
+        );
+    }
+}
+
+#[test]
+fn strict_json_escape_recovery_keeps_the_depth_limit() {
+    let text = r#"["first\q",[[[]]]]"#;
+    let baseline = Config::new(Dialect::Json).max_depth(2);
+    let first = check(text, &baseline);
+    let repaired = text.replacen(r"\q", r"\/", 1);
+    let next = check(&repaired, &baseline);
+    assert_eq!(next.problems().len(), 1);
+    let report = check(text, &baseline.max_syntax_errors(2));
+    assert_eq!(
+        report.problems().strip_prefix(first.problems()),
+        Some(next.problems())
+    );
 }
 
 #[test]
