@@ -211,8 +211,9 @@ becomes
   no key.
 - `--fix` and range formatting in the language server never sort. Formatting the whole file in the
   language server follows the setting.
-- If an inline suppression hides a problem at a key that sorting moves, the file can be left as
-  it is, as described under [What it does](#what-it-does).
+- Sorting leaves the file unchanged if it would reorder keys in an object that contains a
+  suppression that hides a problem, or the hidden problem itself. The formatter cannot tell
+  whether the suppression would still hide the same problem after the sort.
 
 It is off by default.
 
