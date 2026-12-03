@@ -1832,13 +1832,22 @@ mod tests {
         let settings = Settings::default();
         let schema = Schema::load(&path, &settings, false, |_| Ok(())).expect("a schema");
         let _ = std::fs::remove_dir_all(&dir);
-        for text in &texts {
+        for (i, text) in texts.iter().enumerate() {
             for schema in [None, Some(&schema)] {
                 let (whole, whole_errors) = check("x.jsonl", text, &settings, schema, 1, None);
                 let (split, split_errors) = check("x.jsonl", text, &settings, schema, 8, None);
                 assert_ne!(whole.problems(), &[]);
                 assert_eq!(split.problems(), whole.problems());
                 assert_eq!(split_errors, whole_errors);
+                if i > 0 {
+                    assert!(
+                        whole
+                            .problems()
+                            .iter()
+                            .any(|p| p.rule() == jsonvet::Rule::Syntax)
+                    );
+                    assert_eq!(split_errors, [] as [crate::schema::Diagnostic; 0]);
+                }
             }
         }
         let (_, errors) = check("x.jsonl", &texts[0], &settings, Some(&schema), 8, None);

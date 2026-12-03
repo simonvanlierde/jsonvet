@@ -169,14 +169,25 @@ fn recovery_stops_at_terminal_errors() {
 #[test]
 fn a_virtual_empty_slot_does_not_make_its_separator_an_independent_error() {
     let config = Config::new(Dialect::Json);
-    for text in ["[,]", "[,,]", r#"{"missing":,}"#] {
-        assert_eq!(after_first(text, &config, 100), [] as [Problem; 0]);
+    for text in [
+        "[,]",
+        "[,,]",
+        r#"{"missing":,}"#,
+        "{?,}",
+        "{0,}",
+        r#"{"a" !,}"#,
+    ] {
+        assert_eq!(
+            after_first(text, &config, 100),
+            [] as [Problem; 0],
+            "{text}"
+        );
     }
-    let text = "[, 7, ?]";
-    assert_eq!(
-        after_first(text, &config, 100)[0].offset(),
-        text.rfind('?').expect("independent error"),
-    );
+    for (text, sentinel) in [("[, 7, ?]", '?'), (r#"{?, "ok":7,}"#, '}')] {
+        let later = after_first(text, &config, 100);
+        assert_eq!(later.len(), 1, "{text}");
+        assert_eq!(Some(later[0].offset()), text.rfind(sentinel), "{text}");
+    }
 }
 
 #[test]
@@ -278,9 +289,5 @@ fn recovery_never_adds_findings_events_or_edits() {
         panic!("formatter must refuse the input");
     };
     assert!(!report.passed());
-    assert!(
-        report
-            .problems()
-            .starts_with(check(text, &first_config).problems())
-    );
+    assert_eq!(report.problems(), check(text, &first_config).problems());
 }

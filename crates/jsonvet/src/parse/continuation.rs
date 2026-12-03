@@ -32,10 +32,11 @@ pub(super) fn append<'a>(
     let mut last = failure.offset();
     let mut left = config.max_syntax_errors - 1;
     loop {
-        let Some(mut state) = recovery.resume(at, &failure) else {
+        let Some((mut state, empty_member)) = recovery.resume(at, &failure) else {
             return;
         };
-        let consumed = recovery.parser.pos > at.token_start.unwrap_or(failure.offset());
+        let consumed =
+            !empty_member && recovery.parser.pos > at.token_start.unwrap_or(failure.offset());
         let mut value_end = if at.token_start.is_some() {
             recovery.parser.pos
         } else {
@@ -96,7 +97,7 @@ struct Recovery<'a> {
 }
 
 impl Recovery<'_> {
-    fn resume(&mut self, at: Resume, problem: &Problem) -> Option<State> {
+    fn resume(&mut self, at: Resume, problem: &Problem) -> Option<(State, bool)> {
         self.work = self.work.checked_sub(1)?;
         let Detail::Syntax(error) = &problem.detail else {
             return None;
@@ -115,7 +116,7 @@ impl Recovery<'_> {
         let parser = &mut self.parser;
         let Some(token) = at.token_start else {
             parser.pos = comment_end(parser.text, problem.offset(), parser.dialect)?;
-            return Some(at.state);
+            return Some((at.state, false));
         };
         if at.state == State::Done {
             return None;
@@ -123,7 +124,7 @@ impl Recovery<'_> {
         let byte = *parser.bytes.get(token)?;
         parser.pos = token;
         if let SyntaxKind::TrailingComma { close, .. } = *kind {
-            return parser.close(close, false).ok();
+            return parser.close(close, false).ok().map(|state| (state, false));
         }
         if let Some(container) = match byte {
             b']' => Some(Container::Array),
@@ -135,14 +136,14 @@ impl Recovery<'_> {
                 if parser.stack[index].container == container {
                     parser.depth = index;
                     parser.pos += 1;
-                    return Some(parser.state_after_value());
+                    return Some((parser.state_after_value(), false));
                 }
             }
             // This closer does not belong to an open container. Leave the frames in place.
             parser.pos += 1;
-            return Some(at.state);
+            return Some((at.state, false));
         }
-        match at.state {
+        let state = match at.state {
             State::AfterValue => {
                 let object = parser.top()?.container == Container::Object;
                 if matches!(kind, SyntaxKind::MissingComma) || starts_slot(parser, byte, object) {
@@ -164,16 +165,16 @@ impl Recovery<'_> {
             State::Colon => {
                 let (end, next) = member_boundary(parser, token)?;
                 parser.pos = end;
-                Some(next)
+                return Some((next, next == State::AfterValue));
             }
             State::ObjectFirst | State::ObjectNext => {
                 if matches!(byte, b'"' | b'\'') {
                     parser.pos = string_end(parser, token, problem.offset())?;
-                    return Some(State::Colon);
+                    return Some((State::Colon, false));
                 }
                 let (end, next) = member_boundary(parser, token.max(problem.offset()))?;
                 parser.pos = end;
-                Some(next)
+                return Some((next, next == State::AfterValue));
             }
             State::Value | State::ArrayFirst | State::ArrayNext => {
                 // No token to discard implies a missing value at the separator.
@@ -196,7 +197,8 @@ impl Recovery<'_> {
                 Some(parser.state_after_value())
             }
             State::Done => None,
-        }
+        }?;
+        Some((state, false))
     }
 }
 
