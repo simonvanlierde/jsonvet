@@ -10,6 +10,7 @@
 )]
 
 use std::path::Path;
+use std::process::Command;
 
 mod common;
 
@@ -20,7 +21,12 @@ const MAX_RATIO: u64 = 15;
 
 /// The instructions one run of `program` takes, as valgrind counts them.
 fn instructions(program: &Path, args: &[&str], dir: &Path) -> u64 {
-    let out = clean_command("valgrind")
+    count_instructions(&mut cachegrind(program, args, dir), None)
+}
+
+fn cachegrind(program: &Path, args: &[&str], dir: &Path) -> Command {
+    let mut command = clean_command("valgrind");
+    command
         .args([
             "--tool=cachegrind",
             "--cache-sim=no",
@@ -28,15 +34,28 @@ fn instructions(program: &Path, args: &[&str], dir: &Path) -> u64 {
         ])
         .arg(program)
         .args(args)
-        .current_dir(dir)
+        .current_dir(dir);
+    command
+}
+
+fn count_instructions(command: &mut Command, expected_stdout: Option<&str>) -> u64 {
+    let out = command
         .output()
         .expect("valgrind on PATH: install it to run the scaling tests");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         matches!(out.status.code(), Some(0 | 1)),
-        "measured program failed with {}:\n{stderr}",
-        out.status
+        "measured program failed with {}:\n{}\n{stderr}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout)
     );
+    if let Some(expected) = expected_stdout {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains(expected),
+            "measured test did not run:\n{stdout}"
+        );
+    }
     // The summary line reads `==pid== I refs:  1,234,567`.
     let count = stderr
         .lines()
@@ -99,6 +118,50 @@ fn jsonvet(file: &str, text: &str, args: &[&str]) -> u64 {
     let mut args = args.to_vec();
     args.push(file);
     instructions(Path::new(env!("CARGO_BIN_EXE_jsonvet")), &args, &dir)
+}
+
+#[test]
+#[ignore = "needs valgrind: just scaling"]
+fn document_recovery_bounds_unmatched_closer_searches() {
+    const PROBE_INPUT: &str = "JSONVET_SCALING_RECOVERY_INPUT";
+    const PROBE_COMPLETE: &str = "recovery probe complete";
+    // Reenter the test under Valgrind so the measured child can use a test-only cap.
+    if let Some(file) = std::env::var_os(PROBE_INPUT) {
+        let text = std::fs::read_to_string(file).expect("the recovery input");
+        let config = jsonvet::Config::new(jsonvet::Dialect::Json).max_syntax_errors(100);
+        let report = jsonvet::check(&text, &config);
+        assert_eq!(
+            report
+                .problems()
+                .iter()
+                .map(jsonvet::Problem::offset)
+                .collect::<Vec<_>>(),
+            [
+                text.find('?').expect("first error"),
+                text.find('}').expect("first unmatched closer"),
+            ]
+        );
+        println!("{PROBE_COMPLETE}");
+        return;
+    }
+
+    // Every unmatched closer would inspect every open array without the ancestor budget.
+    // The value after the first error ensures the child actually recovers at cap 100.
+    let executable = std::env::current_exe().expect("the scaling test binary");
+    assert_linear(1_000, |n| {
+        let text = format!("{}0,?,7{}{}", "[".repeat(n), "}".repeat(n), "]".repeat(n));
+        let dir = workdir(&[("recovery.json", &text)]);
+        let args = [
+            "--ignored",
+            "--exact",
+            "--nocapture",
+            "document_recovery_bounds_unmatched_closer_searches",
+        ];
+        count_instructions(
+            cachegrind(&executable, &args, &dir).env(PROBE_INPUT, "recovery.json"),
+            Some(PROBE_COMPLETE),
+        )
+    });
 }
 
 #[test]
