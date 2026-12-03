@@ -67,8 +67,8 @@ pub use unicode::is_hidden;
 #[doc(hidden)]
 pub use utf16::Utf16Index;
 
-/// Check one text and return every problem in it, in document order. Checking stops at the
-/// first syntax error; problems found before it stay in the report.
+/// Check one text and return its problems in document order. By default, checking stops at
+/// the first syntax error. Problems found before it stay in the report.
 pub fn check<'a>(text: &'a str, config: &Config) -> Report<'a> {
     let problems = parse::check(text, config, false).0;
     Report::new(text, problems, config.dialect() == Dialect::Json5)

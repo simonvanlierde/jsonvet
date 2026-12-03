@@ -2,7 +2,8 @@
 //! `common::report_violation` lists, and a text that passes in a narrower dialect passing in the
 //! wider ones. One more run with `common::strict` reaches the number check, which is off by
 //! default, and the depth limit, which 4 KB inputs cannot hit. As JSON Lines, the text checked
-//! in parts and joined gives what one pass does.
+//! in parts and joined gives what one pass does. Strict JSON recovery agrees with a manual
+//! repair, including when a known invalid escape should produce no later diagnostic.
 #![no_main]
 
 use jsonvet::{Config, Dialect, Problem, Rule, check, join_lines, line_parts, parse, parse_lines};
@@ -57,10 +58,29 @@ fuzz_target!(|text: &str| {
     }
     let broken = common::nesting_violations(text);
     assert!(broken.is_empty(), "{text:?}: {broken:?}");
-    check_escape(text);
+    check_escape(text, None);
+    check_generated_escape(text);
 });
 
-fn check_escape(text: &str) {
+fn check_generated_escape(text: &str) {
+    let mut chars = text.chars();
+    let selector = chars.next().unwrap_or_default() as usize;
+    let (prefix, close) = if selector & 1 == 0 {
+        (r#"{"a":["bad"#, r#""]}"#)
+    } else {
+        (r#"[{"bad"#, r#"":0}]"#)
+    };
+    let close = if selector & 2 == 0 { "" } else { close };
+    let invalid = ['q', '9', '\n', 'é', '🦊'];
+    let escaped = invalid[(selector >> 2) % invalid.len()];
+    let tail = chars.as_str();
+    // Keep every generated case well below the replay limit.
+    let tail = &tail[..tail.floor_char_boundary(256)];
+    let broken = format!("{prefix}\\{escaped}{close}{tail}");
+    check_escape(&broken, Some(prefix.len()));
+}
+
+fn check_escape(text: &str, known_offset: Option<usize>) {
     let config = Config::new(Dialect::Json);
     let first = check(text, &config);
     let report = check(text, &config.clone().max_syntax_errors(2));
@@ -69,20 +89,22 @@ fn check_escape(text: &str) {
         .problems()
         .strip_prefix(first.problems())
         .expect("first pass unchanged");
-    if extra.is_empty() {
+    if extra.is_empty() && known_offset.is_none() {
         return;
     }
-    let [next] = extra else {
-        panic!("one retry: {extra:?}")
-    };
+    assert!(extra.len() <= 1, "one retry: {extra:?}");
+    let next = extra.first();
     let failure = first
         .problems()
         .iter()
         .find(|p| p.rule() == Rule::Syntax)
         .expect("first failure");
     let at = failure.offset();
+    if let Some(expected) = known_offset {
+        assert_eq!(at, expected);
+    }
     assert_eq!(text.as_bytes()[at], b'\\');
-    assert!(at < next.offset());
+    assert!(next.is_none_or(|next| at < next.offset()));
     let len = text[at + 1..]
         .chars()
         .next()
@@ -93,7 +115,8 @@ fn check_escape(text: &str) {
     repaired.replace_range(at..at + 1 + len, &format!("\\/{}", " ".repeat(len - 1)));
     let oracle = check(&repaired, &config);
     assert_eq!(
-        Some(next),
-        oracle.problems().iter().find(|p| p.rule() == Rule::Syntax)
+        next,
+        oracle.problems().iter().find(|p| p.rule() == Rule::Syntax),
+        "{text:?}"
     );
 }
