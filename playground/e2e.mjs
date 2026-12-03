@@ -2,11 +2,12 @@
 // Restore, the drop paths, typing that overtakes a pending load, the jump to a problem and the
 // layout at phone width, and that the sample's verdict and a docs page load under their CSP. Run
 // from the repository root, after scripts/docs-site wrote site/ and with its packages installed.
-// `--screenshots DIR` saves the pages' screenshots into DIR instead of running the tests. CHROME
-// names another Chrome binary than /usr/bin/google-chrome.
+// `--screenshots DIR` saves screenshots instead of running the tests. `--page-weight` checks the
+// built pages' cold loads. CHROME names another Chrome binary than /usr/bin/google-chrome.
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { screenshots } from "./screenshots.mjs";
 import { serve } from "./serve.mjs";
 
@@ -21,6 +22,53 @@ async function open(width = 1280, path = "") {
   await page.goto(server.base + path);
   await page.waitForFunction(() => !document.getElementById("input")?.disabled);
   return page;
+}
+
+async function pageWeight() {
+  // The playground loads WebAssembly. The conformance pages carry more data in their HTML.
+  const budgets = { "index.html": 512, "docs/conformance.html": 384, "docs/matrix.html": 1152 };
+  const docs = readdirSync("site/docs", { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".html"))
+    .map((entry) => relative("site", resolve(entry.parentPath, entry.name)).split(sep).join("/"))
+    .sort();
+  assert.ok(docs.length, "the docs must be built before checking page weight");
+  for (const path of ["index.html", "404.html", ...docs]) {
+    // Every page gets a fresh context. Count decoded bytes so hosting compression cannot change the budget.
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      const timingLimit = 1024;
+      await page.addInitScript((limit) => {
+        performance.setResourceTimingBufferSize(limit);
+        performance.addEventListener("resourcetimingbufferfull", () => performance.mark("page-weight-buffer-full"));
+      }, timingLimit);
+      const response = await page.goto(server.base + path);
+      assert.ok(response?.ok(), `could not load ${path}`);
+      if (path === "index.html") await page.waitForFunction(() => !document.getElementById("input")?.disabled);
+      // Starlight loads the search UI during idle time, without the reader opening search.
+      if (await page.locator("site-search").count())
+        await page.waitForSelector("#starlight__search input", { state: "attached" });
+      const { bytes, wasm, full } = await page.evaluate(async (limit) => {
+        await document.fonts.ready;
+        const resources = performance.getEntriesByType("resource");
+        const bytes = [...performance.getEntriesByType("navigation"), ...resources].reduce(
+          (sum, entry) => sum + entry.decodedBodySize,
+          0,
+        );
+        const wasm = resources.some((entry) => new URL(entry.name).pathname.endsWith(".wasm") && entry.decodedBodySize > 0);
+        const full = resources.length >= limit || performance.getEntriesByName("page-weight-buffer-full").length > 0;
+        return { bytes, wasm, full };
+      }, timingLimit);
+      assert.ok(!full, `${path}: the resource timing buffer filled`);
+      if (path === "index.html") assert.ok(wasm, "the playground's WebAssembly must be loaded");
+      const used = Math.ceil(bytes / 1024);
+      const budget = budgets[path] ?? 320;
+      const result = `${path}: ${used} KiB (budget ${budget} KiB)`;
+      assert.ok(used <= budget, result);
+      console.log(result);
+    } finally {
+      await page.close();
+    }
+  }
 }
 
 // Dispatches a drop of one file on the text; its arrayBuffer() takes `delay` ms. A number for
@@ -222,6 +270,8 @@ try {
   const shots = process.argv.indexOf("--screenshots");
   if (shots > 0) {
     await screenshots(browser, server.base, process.argv[shots + 1]);
+  } else if (process.argv.includes("--page-weight")) {
+    await pageWeight();
   } else {
     for (const [name, test] of Object.entries(tests)) {
       const page = test.length ? await open() : undefined;
