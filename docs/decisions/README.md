@@ -35,3 +35,4 @@ a link or a renamed test is fine.
 | [0019](0019-docs-on-starlight.md) | The docs are built with Starlight, under a docs CSP that hashes its inline scripts | 2026-11-16 |
 | [0020](0020-json-lines-records.md) | JSON Lines output: the JSON diagnostic, a record per file, a summary last | 2026-11-28 |
 | [0021](0021-unusable-catalog-schema-is-a-note.md) | A catalog schema that cannot be used is a note, and the file is checked without a schema | 2026-11-30 |
+| [0022](0022-syntax-error-recovery.md) | Recover after the first syntax error without changing the first pass | 2026-12-03 |
