@@ -194,8 +194,9 @@ standard output or standard error, such as a full disk, ends the run with exit 2
 `-` reads standard input, named `-` and checked as JSON5. `--stdin-filename PATH` names it `PATH`
 instead, in the output and for picking its dialect and settings, and makes the `-` optional. Empty
 input is a syntax error. To check a file named `-`, pass `./-`. jsonvet reads standard input only
-when asked, so `echo '{}' | jsonvet` checks nothing and exits 0. With `--fix`, the fixed text goes
-to standard output ([Fixing](#fixing)).
+when asked, so `echo '{}' | jsonvet` checks nothing and exits 0. Use
+`jsonvet --fix - < in.json > fixed.json` to write the fixed text to standard output. Any remaining
+problems go to standard error ([Fixing](#fixing)).
 
 ## File names that look like options
 

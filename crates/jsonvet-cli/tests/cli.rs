@@ -89,6 +89,29 @@ fn jsonvet(dir: &Path, args: &[&str]) -> (i32, String) {
     (code, out)
 }
 
+// README.md, Quick start: check the JSON-like files under this directory.
+#[test]
+fn documented_default_check() {
+    let file = "records.jsonl";
+    for (input, expected) in [
+        ("[1]\n", (0, "", "")),
+        (
+            "[1,]\n",
+            (
+                1,
+                "./records.jsonl:1:4: error[syntax] trailing comma before `]` is not allowed in jsonl\n",
+                "",
+            ),
+        ),
+    ] {
+        let dir = workdir(&[(file, input)]);
+        let (code, out, err) = jsonvet_stderr(&dir, &["."]);
+        let out = out.replace(std::path::MAIN_SEPARATOR, "/");
+        assert_eq!((code, out.as_str(), err.as_str()), expected);
+        assert_eq!(common::read(&dir, file), input);
+    }
+}
+
 #[test]
 fn reports_and_exit_codes() {
     let dir = workdir(&[
