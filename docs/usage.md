@@ -469,7 +469,7 @@ target branch or its commit SHA. Fetch enough Git history to find its merge base
 
 ```bash
 #!/usr/bin/env bash
-set -e
+set -eo pipefail
 
 base=$(git merge-base -- "${1:?pass the target branch or commit}" HEAD)
 changed=$(mktemp)
@@ -479,7 +479,8 @@ git diff --name-only -z --no-renames "$base" HEAD -- >"$changed"
 files=()
 while IFS= read -r -d '' path; do
   case "/$path" in
-    */jsonvet.toml | */pyproject.toml | */.gitignore | */.ignore | /schemas/* | *.schema.json)
+    */jsonvet.toml | */pyproject.toml | */.gitattributes | */.gitignore | */.ignore | \
+      /schemas/* | *.schema.json)
       jsonvet .
       exit
       ;;
@@ -495,15 +496,16 @@ while IFS= read -r -d '' path; do
 done <"$changed"
 
 if ((${#files[@]})); then
-  jsonvet -- "${files[@]}"
+  printf '%s\0' "${files[@]}" | xargs -0 jsonvet --
 fi
 ```
 
 The first pattern list triggers a full scan even if the change removed a settings file or schema.
+A change to `.gitattributes` can alter the checked-out bytes of paths Git does not list as changed.
 Add any other settings, schema paths and local schema dependencies your checks use to that list.
-The second list selects candidates by name. Adjust it for your project, and skip any paths you
-would normally exclude before adding them to `files`. Explicit paths bypass the
-[folder walk's ignore rules](#folders).
+The second list selects candidates by name. Skip any paths you would normally exclude before
+adding them to `files`. Explicit paths bypass the [folder walk's ignore rules](#folders).
+`xargs -0` batches the paths to fit system command-line limits. A failed batch still fails the job.
 
 ## Trunk Code Quality
 
