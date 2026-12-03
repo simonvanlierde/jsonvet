@@ -506,6 +506,33 @@ struct Resume {
     token_start: Option<usize>,
 }
 
+// Expand the grammar inside both loops so the first pass does not decode a step result on
+// every token. Only the failure branches record the position needed by continuation.
+macro_rules! grammar_step {
+    ($parser:ident, $state:ident, $end:ident, $read:ident, $done:expr) => {
+        match $state {
+            State::ArrayFirst | State::ArrayNext if $parser.peek() == Some(b']') => {
+                $read!($parser.close(']', $state == State::ArrayNext))
+            }
+            State::Value | State::ArrayFirst | State::ArrayNext => $read!($parser.value()),
+            State::ObjectFirst | State::ObjectNext if $parser.peek() == Some(b'}') => {
+                $read!($parser.close('}', $state == State::ObjectNext))
+            }
+            State::ObjectFirst | State::ObjectNext => {
+                $read!($parser.key());
+                State::Colon
+            }
+            State::Colon if $parser.peek() == Some(b':') => {
+                $parser.pos += 1;
+                State::Value
+            }
+            State::Colon => $read!(Err($parser.unexpected("`:`"))),
+            State::AfterValue => $read!($parser.after_value($end)),
+            State::Done => $done,
+        }
+    };
+}
+
 /// Decode exactly one object key, using the same escape rules as the checker.
 pub(crate) fn editor_key(text: &str, dialect: Dialect) -> Option<Cow<'_, str>> {
     let config = Config::new(dialect).rule(Rule::InvalidCodePoint, Severity::Off);
@@ -889,57 +916,54 @@ impl<'a, 's, const SCAN: bool> Parser<'a, 's, SCAN> {
                 return Err(fail);
             }
             let token_start = self.pos;
-            match self.document_step(state, value_end) {
-                Ok(Some(next)) => state = next,
-                Ok(None) => return Ok(()),
-                Err(fail) => {
+            macro_rules! read {
+                ($read:expr) => {
                     if RESUME {
-                        *resume = Some(Resume {
-                            state,
-                            value_end,
-                            token_start: Some(token_start),
-                        });
+                        match $read {
+                            Ok(value) => value,
+                            Err(fail) => {
+                                *resume = Some(Resume {
+                                    state,
+                                    value_end,
+                                    token_start: Some(token_start),
+                                });
+                                return Err(fail);
+                            }
+                        }
+                    } else {
+                        $read?
                     }
-                    return Err(fail);
-                }
+                };
             }
+            state = grammar_step!(self, state, value_end, read, {
+                read!(self.document_end());
+                return Ok(());
+            });
         }
     }
 
-    #[expect(
-        clippy::inline_always,
-        reason = "plain inline leaves a call per token in the release build's check loop"
-    )]
-    #[inline(always)]
     fn document_step(&mut self, state: State, value_end: usize) -> Result<Option<State>, Fail> {
-        let next = match state {
-            State::ArrayFirst | State::ArrayNext if self.peek() == Some(b']') => {
-                self.close(']', state == State::ArrayNext)?
-            }
-            State::Value | State::ArrayFirst | State::ArrayNext => self.value()?,
-            State::ObjectFirst | State::ObjectNext if self.peek() == Some(b'}') => {
-                self.close('}', state == State::ObjectNext)?
-            }
-            State::ObjectFirst | State::ObjectNext => {
-                self.key()?;
-                State::Colon
-            }
-            State::Colon if self.peek() == Some(b':') => {
-                self.pos += 1;
-                State::Value
-            }
-            State::Colon => return Err(self.unexpected("`:`")),
-            State::AfterValue => self.after_value(value_end)?,
-            State::Done => {
-                return match self.peek() {
-                    None => Ok(None),
-                    Some(_) if self.line_end().is_some() => Ok(None),
-                    Some(_) if self.json_lines => Err(self.unexpected("the end of the line")),
-                    Some(_) => Err(self.unexpected("the end of the file")),
-                };
-            }
-        };
-        Ok(Some(next))
+        macro_rules! read {
+            ($read:expr) => {
+                $read?
+            };
+        }
+        Ok(Some(grammar_step!(
+            self,
+            state,
+            value_end,
+            read,
+            return self.document_end().map(|()| None)
+        )))
+    }
+
+    fn document_end(&self) -> Result<(), Fail> {
+        match self.peek() {
+            None => Ok(()),
+            Some(_) if self.line_end().is_some() => Ok(()),
+            Some(_) if self.json_lines => Err(self.unexpected("the end of the line")),
+            Some(_) => Err(self.unexpected("the end of the file")),
+        }
     }
 
     /// The innermost open container.
