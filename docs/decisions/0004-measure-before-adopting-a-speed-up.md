@@ -1,7 +1,7 @@
 # 4. Measure a speed-up first, and weigh it against what it costs
 
-Status: accepted (2026-10-19), amended 2026-10-27 and 2026-11-30: a measured gain counts at any
-size; a cost is weighed, not priced at 5%
+Status: accepted (2026-10-19), amended 2026-10-27, 2026-11-30 (a measured gain counts at any
+size; a cost is weighed, not priced at 5%) and 2026-12-03 (noise includes code layout)
 
 ## Context
 
@@ -14,6 +14,15 @@ Build it, time it with `hyperfine -N` against the same build without it, and che
 the same. Keep a speed-up when it is faster beyond noise on the case it targets and not slower
 beyond noise on any other. Beyond noise means the medians differ by more than twice their
 standard deviation, on a quiet machine, with the runs in both orders.
+
+Where functions land in memory is noise too. Rebuilding the same code with another function
+order moved single files by 5 to 13%, and a change that touches one function moves all the others,
+so one build per side can show a gap of 10% that the change did not cause. A gap of
+less than about 10% therefore needs several builds per side, each linked in another order
+(`RUSTFLAGS="-C link-arg=-Wl,--shuffle-sections=*=<seed>"`, at least 5 seeds; check that the
+binaries differ). Compare the mean of each side's medians, and count a gap inside the range one
+side spans across its seeds as noise. Instruction counts can back up a gain, not replace the
+wall time.
 
 A speed-up that adds a cost needs more than a gain. A cost is a dependency, a slower build or a
 platform-specific path. Weigh the cost in the pull request, against what the gain is worth:
@@ -52,6 +61,10 @@ Record what we turn down here.
     to +4.3%, with 2 to 3% fewer instructions on plain JSON.
 
   A gate on the dialect moves the codegen of the paths it skips.
+- **Keeping the NaN and Infinity path out of `Parser::number`** (2026-12-02): 1.3% fewer
+  instructions on canada.json. On one build per side strings.json, which never reaches `number`,
+  ran 9% faster and canada 2 to 5% slower. Over 5 link orders per side both were noise: strings.json
+  -1.7% and canada +1.1%, against 10% and 5% of spread across one side's seeds.
 - **Memory maps**, argued: they need `unsafe` ([0002](0002-no-unsafe-code.md)) and raise SIGBUS
   on a file truncated while mapped.
 
@@ -73,5 +86,8 @@ Speed-up PRs show `hyperfine -N` numbers; the `bench` job fails on +1% instructi
 
 ## Revisit if
 
-The parser or compiler changes enough that PGO could differ, or UTF-8 validation or file reading
-takes a share of a run large enough for a faster version to measure beyond noise.
+- A speed-up above was turned down on gaps under 10% timed on one build per side, such as
+  #350's four loops: time it again over several link orders.
+- The parser or compiler changes enough that PGO could differ.
+- UTF-8 validation or file reading takes a share of a run large enough for a faster version to
+  measure beyond noise.
