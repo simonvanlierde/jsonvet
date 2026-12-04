@@ -11,8 +11,11 @@ input and output.
   file.
 - **Schema completion and hover** in JSON, JSONC, JWCC and JSON5. Completion suggests property
   names and enum values as you type. Hover over a property name to see its schema's title and
-  description. Both use the same local schema as diagnostics, with `jsonvet.toml` taking
-  precedence over the file's `$schema`. They work offline and do not fetch schemas or references.
+  description. Both use the same schema as diagnostics, with `jsonvet.toml` taking
+  precedence over the file's `$schema`. They work offline and do not fetch schemas or references,
+  unless your own config file lists [`remote-schemas`](usage.md#remote-schemas) prefixes. Then
+  the server downloads a `$schema` URL under them in the background and checks the open files
+  again when the download ends.
 - **Quick fixes** for the problems that have a safe fix, as `--fix` makes it
   ([fixing](usage.md#fixing)), and one action that applies them all, of the kind
   `source.fixAll.jsonvet`. Duplicate keys get no fix: dropping one changes what the file means.

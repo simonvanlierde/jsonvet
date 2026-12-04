@@ -350,10 +350,11 @@ fn run_checked(
     // Every config file, and every schema one names, is read before any file is checked, so a
     // bad one stops the run at once.
     let files = jobs(files, &shown, &settings_for, args.schema.as_deref(), &load)?;
-    let mut catalog = args
-        .schema_catalog
-        .then(catalog::Catalog::new)
+    let remote = lock(&resolver).remote_schemas()?;
+    let mut catalog = (args.schema_catalog || !remote.is_empty())
+        .then(|| catalog::Catalog::new(args.schema_catalog, remote))
         .transpose()?;
+    let has_catalog = catalog.is_some();
     let look = look(args.format, args.color, terminal);
     let stdin_fix = *stdin_fix;
     let mut out = out;
@@ -388,8 +389,11 @@ fn run_checked(
                 .and_then(|()| print_summary(&mut printer, line.as_deref(), terminal.tty, found));
         }
         let shares = shares.get(files.len() - rest.len()..);
-        let with_schema =
-            |job: &Job, text: &str| args.schema_catalog || with_schema(job, &shown(&job.1), text);
+        let with_schema = |job: &Job, text: &str| {
+            args.schema_catalog
+                || with_schema(job, &shown(&job.1), text)
+                || has_catalog && text.contains("$schema")
+        };
         let mut texts = take_chunk(&mut ahead, rest, shares, threads, &with_schema);
         let chunk;
         (chunk, rest) = rest.split_at(texts.len());
@@ -1179,12 +1183,16 @@ impl EditorSchema {
 /// Check `text` as a run checks the file at `path`, and keep the schema for editor requests.
 /// `Err` is what ends such a run: a config file or schema that cannot be used.
 /// `on_schema` receives local schema dependencies, including missing ones and failed loads.
+/// A `$schema` URL under a `remote-schemas` prefix is never downloaded here: its cached copy is
+/// used, and `on_download` receives the URL when there is no fresh copy.
 fn check_file<'t>(
     path: &Path,
     text: &'t str,
-    resolver: Resolver,
+    mut resolver: Resolver,
     on_schema: &impl Fn(&Path),
+    on_download: &impl Fn(&str),
 ) -> Result<(Checked<'t>, Option<EditorSchema>), String> {
+    let remote = resolver.remote_schemas()?;
     let resolver = Mutex::new(resolver);
     let settings_for = |path: &Path| lock(&resolver).for_file(path);
     let schemas = Schemas::for_editor();
@@ -1207,7 +1215,18 @@ fn check_file<'t>(
         return Err(String::new());
     };
     let name = path.to_string_lossy();
-    let (checked, selected) = match schema {
+    let remote = (!remote.is_empty() && schema.is_none())
+        .then(|| schema::select::schema_url(&name, text, settings))
+        .flatten()
+        .filter(|url| catalog::remote_allowed(&remote, url).is_ok())
+        .and_then(|url| {
+            let cached = catalog::cached_remote(&remote, &url, &schemas);
+            if !cached.as_ref().is_some_and(|(_, fresh)| *fresh) {
+                on_download(&url);
+            }
+            cached?.0.ok()
+        });
+    let (checked, selected) = match schema.as_ref().or(remote.as_ref()) {
         Some(schema) => (
             check(&name, text, settings, Some(schema), 1, None),
             Some(SelectedSchema::Ready(Arc::clone(schema))),
@@ -1758,6 +1777,47 @@ mod tests {
         std::fs::write(dir.join("s.json"), "{}").expect("written");
         let schema = Schema::load(&dir.join("s.json"), &Settings::default(), false, |_| Ok(()));
         (dir, schema.expect("a schema"))
+    }
+
+    #[test]
+    fn only_a_missing_allowed_schema_without_an_override_queues_a_download() {
+        use crate::args::ConfigSource;
+        use crate::settings::Resolver;
+        use std::cell::RefCell;
+
+        let (dir, _) = any_schema("remote-queue");
+        let file = dir.join("a.json");
+        let config = dir.join("jsonvet.toml");
+        let prefix = format!("https://example.test/{}/", std::process::id());
+        let url = format!("{prefix}s.json");
+        let allowed = format!("remote-schemas = [\"{prefix}\"]\n");
+        let overridden =
+            format!("{allowed}schemas = [{{ files = \"*.json\", schema = \"s.json\" }}]\n");
+        for (settings, target, queued) in [
+            ("", url.as_str(), false),
+            (&allowed, "https://elsewhere.test/s.json", false),
+            (&allowed, &url, true),
+            (&overridden, &url, false),
+        ] {
+            std::fs::write(&config, settings).expect("config");
+            let resolver = Resolver::rooted(
+                &dir,
+                &ConfigSource::File(config.clone()),
+                Settings::default(),
+            )
+            .expect("resolver");
+            let text = format!(r#"{{"$schema":"{target}"}}"#);
+            let calls = RefCell::new(Vec::new());
+            super::check_file(&file, &text, resolver, &|_| {}, &|url| {
+                calls.borrow_mut().push(url.to_owned());
+            })
+            .expect("file check");
+            assert_eq!(
+                calls.into_inner(),
+                if queued { vec![target] } else { vec![] }
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

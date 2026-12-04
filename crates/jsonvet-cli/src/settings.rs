@@ -148,6 +148,10 @@ pub(crate) struct Settings {
     /// Whether these come from the user's own config file, which sits below `.editorconfig` for
     /// layout, rather than from the project's or one named with `--config`.
     pub(crate) user: bool,
+    /// The URL prefixes a document's `$schema` may be downloaded from, as
+    /// [`crate::catalog::remote_prefix`] gives them: only in the user's own config file or one
+    /// named with `--config`, never in a project's (ADR 0023).
+    pub(crate) remote_schemas: Vec<String>,
 }
 
 /// The `[format]` table: what `jsonvet fmt` is told to do, where a key is set.
@@ -531,6 +535,16 @@ impl Resolver {
         dirs
     }
 
+    /// The URL prefixes a document's `$schema` may be downloaded from, for the whole run: from
+    /// the file `--config` names, or else from the user's own config file, even where a project
+    /// config file applies. `--no-config` allows none.
+    pub(crate) fn remote_schemas(&mut self) -> Result<Vec<String>, String> {
+        Ok(match &self.fixed {
+            Some(fixed) => fixed.remote_schemas.clone(),
+            None => self.user()?.remote_schemas.clone(),
+        })
+    }
+
     /// The settings of the user's own `jsonvet.toml`, as ruff has, with the command line's on
     /// top; the command line's alone without one.
     fn user(&mut self) -> Result<Arc<Settings>, String> {
@@ -832,6 +846,7 @@ pub(crate) fn load_str(
                 }
             }
             ("format", DeValue::Table(table)) => settings.format = format_table(table.iter(), &at)?,
+            ("remote-schemas", v) => settings.remote_schemas = remote_prefixes(v, here, root, &at)?,
             (
                 key @ ("exclude" | "schemas" | "rules" | "per-file-rules" | "per-file-format"
                 | "dialects" | "format"),
@@ -851,7 +866,7 @@ pub(crate) fn load_str(
 }
 
 /// The keys a config file may hold.
-pub(crate) const KEYS: [&str; 7] = [
+pub(crate) const KEYS: [&str; 8] = [
     "rules",
     "per-file-rules",
     "per-file-format",
@@ -859,7 +874,38 @@ pub(crate) const KEYS: [&str; 7] = [
     "exclude",
     "schemas",
     "format",
+    "remote-schemas",
 ];
+
+/// The `remote-schemas` array at offset `here`, as [`crate::catalog::remote_prefix`] gives each
+/// URL. A project's config file may not hold one: a cloned project must not make jsonvet contact
+/// a host of its choosing.
+fn remote_prefixes(
+    urls: &DeValue<'_>,
+    here: usize,
+    root: Option<&Path>,
+    at: &dyn Fn(usize, &dyn std::fmt::Display) -> String,
+) -> Result<Vec<String>, String> {
+    if root.is_some() {
+        return Err(at(here, &messages::text("config.remote-schemas-project")));
+    }
+    let DeValue::Array(urls) = urls else {
+        return Err(at(here, &messages::text("config.remote-schemas-type")));
+    };
+    urls.iter()
+        .map(|url| {
+            let start = url.span().start;
+            let text = (url.get_ref().as_str())
+                .ok_or_else(|| at(start, &messages::text("config.remote-schemas-type")))?;
+            crate::catalog::remote_prefix(text).ok_or_else(|| {
+                at(
+                    start,
+                    &messages::fill("config.remote-schemas-url", &[("url", &text)]),
+                )
+            })
+        })
+        .collect()
+}
 
 /// A severity for each rule id, from the `rules` table or a `per-file-rules` entry, which
 /// `table` names in errors.

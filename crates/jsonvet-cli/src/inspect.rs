@@ -9,10 +9,12 @@ use ignore::gitignore::Gitignore;
 use jsonvet::Dialect;
 
 use crate::args::Args;
-use crate::schema::select::{ConfiguredSchema, OwnPolicy, configured_schema, own_policy};
+use crate::schema::select::{
+    ConfiguredSchema, OwnPolicy, configured_schema, own_policy, schema_url,
+};
 use crate::{
     Resolver, WalkTarget,
-    catalog::{CachedMatch, Catalog},
+    catalog::{CachedMatch, Catalog, remote_allowed},
     lock, messages,
     output::printable,
     print, read, settings, walk,
@@ -125,6 +127,11 @@ fn policy(path: &Path, text: &str, args: &Args, resolver: &mut Resolver) -> Resu
         }
         None => {
             let config = settings.config(&name, dialect);
+            let remote = resolver.remote_schemas()?;
+            let remote = (!remote.is_empty())
+                .then(|| schema_url(&name, text, &settings))
+                .flatten()
+                .filter(|url| remote_allowed(&remote, url).is_ok());
             let root = |path: &Path| resolver.root(path);
             let own = || own_policy(&name, text, &config, &root);
             let declared = if dialect == Dialect::JsonLines {
@@ -132,9 +139,13 @@ fn policy(path: &Path, text: &str, args: &Args, resolver: &mut Resolver) -> Resu
             } else {
                 own()
             };
-            match declared {
-                OwnPolicy::Absent if args.schema_catalog => {
-                    match Catalog::new()
+            match (declared, remote) {
+                (OwnPolicy::Absent, Some(url)) => {
+                    let url = url.split('?').next().unwrap_or_default();
+                    source_for(&printable(url), messages::text("inspect.remote"))
+                }
+                (OwnPolicy::Absent, None) if args.schema_catalog => {
+                    match Catalog::new(true, Vec::new())
                         .ok()
                         .and_then(|catalog| catalog.cached_match(&name))
                     {
@@ -160,7 +171,7 @@ fn policy(path: &Path, text: &str, args: &Args, resolver: &mut Resolver) -> Resu
                         None => messages::text("inspect.catalog-unknown").to_owned(),
                     }
                 }
-                own => local_schema(own, args.require_schema_files).unwrap_or_else(|| {
+                (own, _) => local_schema(own, args.require_schema_files).unwrap_or_else(|| {
                     if dialect == Dialect::JsonLines {
                         no_schema(messages::text("inspect.lines"))
                     } else {

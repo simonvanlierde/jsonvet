@@ -18,8 +18,9 @@ needs a path before jsonvet can check it. VS Code knows no JSON5 or JWCC languag
 adds them for `.json5`, `.jwcc` and `.hujson` files, without syntax highlighting.
 
 Complete property names and enum values, or hover over a property name for its title and
-description, in JSON, JSONC, JWCC and JSON5. These features work offline with the same local
-schemas as jsonvet's diagnostics.
+description, in JSON, JSONC, JWCC and JSON5. These features use the same schemas as jsonvet's
+diagnostics, and work offline unless your own config file lists
+[`remote-schemas`](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#remote-schemas).
 
 A change to a `jsonvet.toml` or `pyproject.toml` checks every open file again.
 

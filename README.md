@@ -35,7 +35,8 @@ If you use the old hook, see [how to switch](#coming-from-check-json5).
 - **Formatting that keeps comments.** `jsonvet fmt` lays out all six dialects
   and leaves your comments where they are.
 - **JSON Schema with positions.** Each schema error points at its value's line and column.
-  Default runs stay offline; `--schema-catalog` opts into SchemaStore downloads.
+  Default runs stay offline; `--schema-catalog` opts into SchemaStore downloads, and
+  `remote-schemas` in your own config file into `$schema` URL downloads.
 - **Fits CI.** A pre-commit or prek hook, a GitHub Action, a command or a Rust library.
   The CLI writes text, SARIF, JSON, JSON Lines, or GitLab Code Quality reports.
 

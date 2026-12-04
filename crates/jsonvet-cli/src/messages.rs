@@ -41,7 +41,16 @@ const ENGLISH: &[(&str, &str)] = &[
     ),
     (
         "catalog.no-cache",
-        "--schema-catalog needs XDG_CACHE_HOME, HOME or LOCALAPPDATA for its cache",
+        "schema downloads need XDG_CACHE_HOME, HOME or LOCALAPPDATA for their cache",
+    ),
+    (
+        "remote.origin",
+        "{url} is not under a remote-schemas prefix of your own config file",
+    ),
+    ("remote.download", "cannot download {url}: {error}"),
+    (
+        "remote.unusable",
+        "{file}: checked without a schema, because its $schema {url} cannot be used: {error}",
     ),
     (
         "catalog.invalid",
@@ -51,15 +60,12 @@ const ENGLISH: &[(&str, &str)] = &[
         "catalog.origin",
         "unsupported catalog URL {url}: only HTTPS on schemastore.org, www.schemastore.org and json.schemastore.org is supported",
     ),
-    ("catalog.timeout", "SchemaStore request exceeded 30 seconds"),
+    ("catalog.timeout", "download exceeded 30 seconds"),
     (
         "catalog.redirect",
-        "unsupported redirect or more than three SchemaStore redirects",
+        "unsupported redirect or more than three redirects",
     ),
-    (
-        "catalog.too-large",
-        "SchemaStore response exceeds its size limit",
-    ),
+    ("catalog.too-large", "download exceeds its size limit"),
     ("catalog.stale", "using stale cached {url}: {error}"),
     (
         "catalog.skipped",
@@ -108,6 +114,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ("inspect.hidden", "hidden"),
     ("inspect.config-exclude", "excluded by the exclude setting"),
     ("inspect.catalog", "SchemaStore, from cached index"),
+    ("inspect.remote", "$schema, allowed by remote-schemas"),
     (
         "inspect.catalog-unknown",
         "unknown (SchemaStore enabled, no usable fresh cached index)",
@@ -234,6 +241,18 @@ const ENGLISH: &[(&str, &str)] = &[
         "`schemas` must be an array of tables",
     ),
     ("config.rules-type", "`rules` must be a table"),
+    (
+        "config.remote-schemas-type",
+        "`remote-schemas` must be an array of HTTPS URLs",
+    ),
+    (
+        "config.remote-schemas-url",
+        "`remote-schemas` takes HTTPS URLs with no user, query, fragment or `..`: {url}",
+    ),
+    (
+        "config.remote-schemas-project",
+        "`remote-schemas` is allowed only in your own config file or one named with --config",
+    ),
     (
         "config.dialects-type",
         "`dialects` must be an array of tables",
@@ -785,6 +804,7 @@ mod tests {
     fn every_id_the_code_names_has_english_text() {
         let sources = [
             include_str!("args.rs"),
+            include_str!("catalog.rs"),
             include_str!("lib.rs"),
             include_str!("inspect.rs"),
             include_str!("lsp.rs"),
@@ -798,6 +818,7 @@ mod tests {
             include_str!("schema/select.rs"),
         ];
         let namespaces = [
+            "catalog.",
             "config.",
             "defaults.",
             "error.",
@@ -810,6 +831,7 @@ mod tests {
             "output.",
             "read.",
             "related.",
+            "remote.",
             "schema.",
             "summary.",
         ];
