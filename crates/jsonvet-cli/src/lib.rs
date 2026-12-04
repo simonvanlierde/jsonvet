@@ -1184,13 +1184,13 @@ impl EditorSchema {
 /// `Err` is what ends such a run: a config file or schema that cannot be used.
 /// `on_schema` receives local schema dependencies, including missing ones and failed loads.
 /// A `$schema` URL under a `remote-schemas` prefix is never downloaded here: its cached copy is
-/// used, and `on_download` receives the URL and the prefixes when there is no fresh one.
+/// used, and `on_download` receives the URL when there is no fresh copy.
 fn check_file<'t>(
     path: &Path,
     text: &'t str,
     mut resolver: Resolver,
     on_schema: &impl Fn(&Path),
-    on_download: &impl Fn(&str, &[String]),
+    on_download: &impl Fn(&str),
 ) -> Result<(Checked<'t>, Option<EditorSchema>), String> {
     let remote = resolver.remote_schemas()?;
     let resolver = Mutex::new(resolver);
@@ -1222,7 +1222,7 @@ fn check_file<'t>(
         .and_then(|url| {
             let cached = catalog::cached_remote(&remote, &url, &schemas);
             if !cached.as_ref().is_some_and(|(_, fresh)| *fresh) {
-                on_download(&url, &remote);
+                on_download(&url);
             }
             cached?.0.ok()
         });
@@ -1808,7 +1808,7 @@ mod tests {
             .expect("resolver");
             let text = format!(r#"{{"$schema":"{target}"}}"#);
             let calls = RefCell::new(Vec::new());
-            super::check_file(&file, &text, resolver, &|_| {}, &|url, _| {
+            super::check_file(&file, &text, resolver, &|_| {}, &|url| {
                 calls.borrow_mut().push(url.to_owned());
             })
             .expect("file check");

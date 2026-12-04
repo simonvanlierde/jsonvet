@@ -820,9 +820,11 @@ Downloads have the same limits, stale-copy fallback and seven-day cache as the c
 `remote` folder beside the `schemastore` one. No document text or local paths are sent.
 `--inspect` names the URL it would use, without downloading it.
 
-The language server never waits for a download: it checks against the cached copy, if there is
-one, downloads a missing or stale copy in the background, and checks the open files again when
-the download ends. It tries each URL once per session and logs a download that failed.
+The language server checks against the cached copy, if there is one, without waiting for a
+download. It downloads one schema at a time in the background, with up to eight URLs waiting.
+If the queue is full, a later check can try to queue the URL again. The server checks its current
+allowlist before each download, tries each queued URL once per session, rechecks open files
+after a successful download and logs failures.
 
 ## JSON Schema limits
 

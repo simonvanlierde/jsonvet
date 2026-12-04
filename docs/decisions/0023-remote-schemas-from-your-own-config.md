@@ -41,9 +41,10 @@ their own. A remote schema that cannot be used is a note, as in
 [0021](0021-unusable-catalog-schema-is-a-note.md), and the file is checked without a schema.
 External `$ref`s stay unsupported.
 
-The language server never waits for the network. It checks against the cached copy, if any, and
-downloads a missing or stale one on a thread of its own, once per URL per session. It checks the
-open documents again when a download ends, and logs one that failed.
+The language server never waits for the network. It uses a single background worker and a
+bounded queue to refresh missing or stale copies. The worker checks the current allowlist before
+each download. A full queue lets checks continue using what is cached and leaves refused URLs
+eligible for a later check. See [remote schemas](../usage.md#remote-schemas) for the limits.
 
 ## Consequences
 

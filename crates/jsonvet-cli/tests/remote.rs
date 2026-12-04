@@ -12,8 +12,8 @@ mod common;
 const SCHEMA: &str = "https://schemas.example.com/server.json";
 const OWN_CONFIG: &str = "remote-schemas = [\"https://schemas.example.com/\"]\n";
 
-/// Seeds the remote cache with `body` for `url`, fetched now.
-fn seed(path: &Path, url: &str, body: &str) {
+/// Seeds the remote cache with `body` for `url`, fetched now or expired.
+fn seed(path: &Path, url: &str, body: &str, fresh: bool) {
     let cache = path.join("cache/jsonvet/remote");
     std::fs::create_dir_all(&cache).expect("cache directory");
     // FNV-1a, 128 bits: the same name on every toolchain.
@@ -22,10 +22,14 @@ fn seed(path: &Path, url: &str, body: &str) {
         .fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128, |h, b| {
             (h ^ u128::from(b)).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b)
         });
-    let time = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_secs();
+    let time = if fresh {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_secs()
+    } else {
+        0
+    };
     let envelope = serde_json::json!({"url": url, "fetched": time, "body": body});
     std::fs::write(
         cache.join(format!("{hash:032x}.json")),
@@ -52,6 +56,7 @@ fn setup(own: Option<&str>) -> PathBuf {
         &path,
         SCHEMA,
         r#"{"type":"object","properties":{"port":{"type":"integer"}}}"#,
+        true,
     );
     std::fs::write(
         path.join("project/server.json"),
@@ -188,7 +193,7 @@ fn a_bad_prefix_is_a_usage_error() {
 #[test]
 fn an_unusable_remote_schema_is_a_note() {
     let path = setup(Some(OWN_CONFIG));
-    seed(&path, SCHEMA, r#"{"type": 12}"#);
+    seed(&path, SCHEMA, r#"{"type": 12}"#, true);
     let result = run(&path, &["server.json"]);
     assert!(result.status.success(), "{result:?}");
     let stderr = text(&result.stderr);
@@ -215,7 +220,7 @@ fn a_remote_schema_takes_precedence_over_the_catalog() {
 #[cfg(unix)]
 struct Server {
     child: std::process::Child,
-    stdout: std::io::BufReader<std::process::ChildStdout>,
+    messages: std::sync::mpsc::Receiver<serde_json::Value>,
 }
 
 #[cfg(unix)]
@@ -226,12 +231,24 @@ impl Server {
             .current_dir(path.join("project"))
             .env("XDG_CACHE_HOME", path.join("cache"))
             .env("XDG_CONFIG_HOME", path.join("config"))
+            .env("NO_PROXY", "*")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("start jsonvet lsp");
-        let stdout = std::io::BufReader::new(child.stdout.take().expect("stdout"));
-        let mut server = Self { child, stdout };
+        let mut stdout = std::io::BufReader::new(child.stdout.take().expect("stdout"));
+        let (send, messages) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            while let Some(message) = lsp_server::Message::read(&mut stdout).expect("message") {
+                if send
+                    .send(serde_json::to_value(message).expect("JSON"))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let mut server = Self { child, messages };
         let root = format!("file://{}", path.join("project").display());
         server.send(
             &serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -252,26 +269,11 @@ impl Server {
 
     /// Messages until one that `wanted` picks, which it returns.
     fn until(&mut self, wanted: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
-        use std::io::{BufRead, Read};
         loop {
-            let mut length = 0;
-            loop {
-                let mut line = String::new();
-                assert!(
-                    self.stdout.read_line(&mut line).expect("header") > 0,
-                    "server ended"
-                );
-                let line = line.trim_end();
-                if line.is_empty() {
-                    break;
-                }
-                if let Some(value) = line.strip_prefix("Content-Length: ") {
-                    length = value.parse().expect("length");
-                }
-            }
-            let mut body = vec![0; length];
-            self.stdout.read_exact(&mut body).expect("body");
-            let message: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+            let message = self
+                .messages
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("a message within 10 seconds");
             if wanted(&message) {
                 return message;
             }
@@ -336,5 +338,31 @@ fn a_run_without_prefixes_needs_no_cache_folder() {
         .output()
         .expect("run jsonvet");
     assert!(result.status.success(), "{result:?}");
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_language_server_rechecks_an_open_file_after_refreshing_its_schema() {
+    // The test transport serves a JSON object with no schema keywords at /json.
+    let url = "https://schemas.example.test/json";
+    let path = setup(Some(
+        "remote-schemas = [\"https://schemas.example.test/\"]\n",
+    ));
+    seed(&path, url, r#"{"type":"integer"}"#, false);
+    std::fs::write(
+        path.join("project/server.json"),
+        format!(r#"{{"$schema":"{url}"}}"#),
+    )
+    .expect("document");
+    let mut server = Server::start(&path);
+    server.open(&path);
+    let before = server.until(is_diagnostics);
+    let after =
+        server.until(|message| is_diagnostics(message) || message["method"] == "window/logMessage");
+    assert_eq!(schema_errors(&before), 1, "{before}");
+    assert!(is_diagnostics(&after), "{after}");
+    assert_eq!(schema_errors(&after), 0, "{after}");
+    drop(server);
     let _ = std::fs::remove_dir_all(path);
 }

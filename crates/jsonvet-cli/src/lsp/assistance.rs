@@ -35,7 +35,7 @@ fn request(
         .editor
         .get_or_init(|| {
             let resolver = resolver(path, &client.roots).ok()?;
-            crate::check_file(path, &document.text, resolver, &|_| {}, &|_, _| {})
+            crate::check_file(path, &document.text, resolver, &|_| {}, &|_| {})
                 .ok()?
                 .1
         })
