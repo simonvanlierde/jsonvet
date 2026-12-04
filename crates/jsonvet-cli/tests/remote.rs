@@ -66,6 +66,7 @@ fn run(path: &Path, args: &[&str]) -> Output {
         .current_dir(path.join("project"))
         .env("XDG_CACHE_HOME", path.join("cache"))
         .env("XDG_CONFIG_HOME", path.join("config"))
+        .env("APPDATA", path.join("config"))
         .env("LANG", "C")
         .env_remove("JSONVET_LOCALE")
         .args(args)
@@ -91,6 +92,17 @@ fn a_schema_url_under_an_own_prefix_is_checked_from_the_cache() {
         text(&inspect.stdout).contains(&format!("{SCHEMA} ($schema, allowed by remote-schemas)")),
         "{inspect:?}"
     );
+    std::fs::write(
+        path.join("project/server.json"),
+        format!(r#"{{"\u0024schema":"{SCHEMA}","port":"bad"}}"#),
+    )
+    .expect("document with escaped schema key");
+    let escaped = run(&path, &["server.json"]);
+    assert_eq!(escaped.status.code(), Some(1), "{escaped:?}");
+    assert!(
+        text(&escaped.stdout).contains("error[schema]"),
+        "{escaped:?}"
+    );
     let _ = std::fs::remove_dir_all(path);
 }
 
@@ -109,6 +121,19 @@ fn without_an_own_prefix_a_schema_url_is_not_followed() {
         assert!(result.status.success(), "{own:?} {args:?} {result:?}");
         let _ = std::fs::remove_dir_all(path);
     }
+}
+
+#[test]
+fn a_json_lines_record_does_not_choose_a_remote_schema() {
+    let path = setup(Some(OWN_CONFIG));
+    std::fs::rename(
+        path.join("project/server.json"),
+        path.join("project/server.jsonl"),
+    )
+    .expect("JSON Lines document");
+    let result = run(&path, &["server.jsonl"]);
+    assert!(result.status.success(), "{result:?}");
+    let _ = std::fs::remove_dir_all(path);
 }
 
 #[test]
@@ -187,11 +212,13 @@ fn a_remote_schema_takes_precedence_over_the_catalog() {
 }
 
 /// A `jsonvet lsp` process for `path`'s project, with its own config and cache.
+#[cfg(unix)]
 struct Server {
     child: std::process::Child,
     stdout: std::io::BufReader<std::process::ChildStdout>,
 }
 
+#[cfg(unix)]
 impl Server {
     fn start(path: &Path) -> Self {
         let mut child = common::clean_env(&mut Command::new(env!("CARGO_BIN_EXE_jsonvet")))
@@ -261,6 +288,7 @@ impl Server {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -268,10 +296,12 @@ impl Drop for Server {
     }
 }
 
+#[cfg(unix)]
 fn is_diagnostics(message: &serde_json::Value) -> bool {
     message["method"] == "textDocument/publishDiagnostics"
 }
 
+#[cfg(unix)]
 fn schema_errors(message: &serde_json::Value) -> usize {
     message["params"]["diagnostics"]
         .as_array()

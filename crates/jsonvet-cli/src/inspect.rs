@@ -139,12 +139,12 @@ fn policy(path: &Path, text: &str, args: &Args, resolver: &mut Resolver) -> Resu
             } else {
                 own()
             };
-            match declared {
-                OwnPolicy::Absent if let Some(url) = remote => {
+            match (declared, remote) {
+                (OwnPolicy::Absent, Some(url)) => {
                     let url = url.split('?').next().unwrap_or_default();
                     source_for(&printable(url), messages::text("inspect.remote"))
                 }
-                OwnPolicy::Absent if args.schema_catalog => {
+                (OwnPolicy::Absent, None) if args.schema_catalog => {
                     match Catalog::new(true, Vec::new())
                         .ok()
                         .and_then(|catalog| catalog.cached_match(&name))
@@ -171,7 +171,7 @@ fn policy(path: &Path, text: &str, args: &Args, resolver: &mut Resolver) -> Resu
                         None => messages::text("inspect.catalog-unknown").to_owned(),
                     }
                 }
-                own => local_schema(own, args.require_schema_files).unwrap_or_else(|| {
+                (own, _) => local_schema(own, args.require_schema_files).unwrap_or_else(|| {
                     if dialect == Dialect::JsonLines {
                         no_schema(messages::text("inspect.lines"))
                     } else {

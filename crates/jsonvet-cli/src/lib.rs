@@ -354,7 +354,7 @@ fn run_checked(
     let mut catalog = (args.schema_catalog || !remote.is_empty())
         .then(|| catalog::Catalog::new(args.schema_catalog, remote))
         .transpose()?;
-    let remote = catalog.is_some() && !args.schema_catalog;
+    let has_catalog = catalog.is_some();
     let look = look(args.format, args.color, terminal);
     let stdin_fix = *stdin_fix;
     let mut out = out;
@@ -392,7 +392,7 @@ fn run_checked(
         let with_schema = |job: &Job, text: &str| {
             args.schema_catalog
                 || with_schema(job, &shown(&job.1), text)
-                || remote && text.contains("$schema")
+                || has_catalog && text.contains("$schema")
         };
         let mut texts = take_chunk(&mut ahead, rest, shares, threads, &with_schema);
         let chunk;
@@ -1218,6 +1218,7 @@ fn check_file<'t>(
     let remote = (!remote.is_empty() && schema.is_none())
         .then(|| schema::select::schema_url(&name, text, settings))
         .flatten()
+        .filter(|url| catalog::remote_allowed(&remote, url).is_ok())
         .and_then(|url| {
             let cached = catalog::cached_remote(&remote, &url, &schemas);
             if !cached.as_ref().is_some_and(|(_, fresh)| *fresh) {
@@ -1776,6 +1777,47 @@ mod tests {
         std::fs::write(dir.join("s.json"), "{}").expect("written");
         let schema = Schema::load(&dir.join("s.json"), &Settings::default(), false, |_| Ok(()));
         (dir, schema.expect("a schema"))
+    }
+
+    #[test]
+    fn only_a_missing_allowed_schema_without_an_override_queues_a_download() {
+        use crate::args::ConfigSource;
+        use crate::settings::Resolver;
+        use std::cell::RefCell;
+
+        let (dir, _) = any_schema("remote-queue");
+        let file = dir.join("a.json");
+        let config = dir.join("jsonvet.toml");
+        let prefix = format!("https://example.test/{}/", std::process::id());
+        let url = format!("{prefix}s.json");
+        let allowed = format!("remote-schemas = [\"{prefix}\"]\n");
+        let overridden =
+            format!("{allowed}schemas = [{{ files = \"*.json\", schema = \"s.json\" }}]\n");
+        for (settings, target, queued) in [
+            ("", url.as_str(), false),
+            (&allowed, "https://elsewhere.test/s.json", false),
+            (&allowed, &url, true),
+            (&overridden, &url, false),
+        ] {
+            std::fs::write(&config, settings).expect("config");
+            let resolver = Resolver::rooted(
+                &dir,
+                &ConfigSource::File(config.clone()),
+                Settings::default(),
+            )
+            .expect("resolver");
+            let text = format!(r#"{{"$schema":"{target}"}}"#);
+            let calls = RefCell::new(Vec::new());
+            super::check_file(&file, &text, resolver, &|_| {}, &|url, _| {
+                calls.borrow_mut().push(url.to_owned());
+            })
+            .expect("file check");
+            assert_eq!(
+                calls.into_inner(),
+                if queued { vec![target] } else { vec![] }
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

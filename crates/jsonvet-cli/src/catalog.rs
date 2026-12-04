@@ -1412,6 +1412,12 @@ mod tests {
     }
 
     #[test]
+    fn a_background_download_refuses_a_url_outside_the_allowlist() {
+        let url = "https://example.test/unapproved.json";
+        assert_eq!(download(&[], url), remote_allowed(&[], url));
+    }
+
+    #[test]
     fn a_remote_redirect_must_stay_under_a_prefix() {
         use ureq::unversioned::transport::set_handler;
         let prefixes = [remote_prefix("https://example.com/schemas/").expect("prefix")];
