@@ -110,8 +110,13 @@ fn serve(connection: &Connection) -> Result<bool, String> {
     // the changes already sent and checks only the last text of each document.
     let (queue_in, receiver) = std::sync::mpsc::channel();
     let input = connection.receiver.clone();
+    // Download threads hold the queue too, so it never closes: the end of input says so itself.
     client.downloads.queue = Some(queue_in.clone());
-    std::thread::spawn(move || input.iter().try_for_each(|message| queue_in.send(message)));
+    std::thread::spawn(move || {
+        let _ = input.iter().try_for_each(|message| queue_in.send(message));
+        let end = Notification::new(INPUT_END.to_owned(), Value::Null);
+        let _ = queue_in.send(Message::Notification(end));
+    });
     let mut queue = VecDeque::new();
     let mut documents = HashMap::new();
     let mut revision = 0;
@@ -137,6 +142,7 @@ fn serve(connection: &Connection) -> Result<bool, String> {
                 send(Message::Response(answer(&request, &documents, &client)))?;
             }
             Message::Notification(note) if note.method == "exit" => return Ok(shut_down),
+            Message::Notification(note) if note.method == INPUT_END => break,
             Message::Notification(_) if shut_down => {}
             // A schema download ended: every open document again with the copy now cached.
             Message::Notification(note) if note.method == DOWNLOADED => {
@@ -371,6 +377,9 @@ struct Client {
 /// The message a download thread sends the server's own queue when it ends: params `error` if
 /// it failed.
 const DOWNLOADED: &str = "jsonvet/downloaded";
+
+/// The message the input thread queues once the client's input ends.
+const INPUT_END: &str = "jsonvet/inputEnd";
 
 /// Background downloads of `remote-schemas` URLs, so a slow host never holds up an answer.
 struct Downloads {
