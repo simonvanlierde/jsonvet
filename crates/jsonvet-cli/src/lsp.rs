@@ -3731,13 +3731,25 @@ mod tests {
     }
 
     #[test]
-    fn the_end_of_input_after_shutdown_without_exit_fails() {
-        let (mut client, _) = Client::start(&json!({}));
-        assert_eq!(client.request("shutdown", Value::Null), Value::Null);
-        let Client {
-            connection, server, ..
-        } = client;
-        assert_eq!(finish(connection, server), Ok(false));
+    fn the_end_of_input_without_exit_fails_with_or_without_shutdown() {
+        for shutdown in [false, true] {
+            let (mut client, _) = Client::start(&json!({}));
+            if shutdown {
+                assert_eq!(client.request("shutdown", Value::Null), Value::Null);
+            }
+            let Client {
+                connection, server, ..
+            } = client;
+            let (send, ended) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = send.send(finish(connection, server));
+            });
+            assert_eq!(
+                ended.recv_timeout(std::time::Duration::from_secs(5)),
+                Ok(Ok(false)),
+                "shutdown = {shutdown}"
+            );
+        }
     }
 
     #[test]
