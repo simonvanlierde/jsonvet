@@ -1,4 +1,6 @@
-//! Explicit SchemaStore fetching; documents and repository settings never enable it.
+//! Schema downloads: SchemaStore by file name with `--schema-catalog`, and a document's own
+//! `$schema` URL under a `remote-schemas` prefix of the user's own config file. Repository
+//! settings never enable either (ADR 0023).
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -81,6 +83,11 @@ pub(crate) type Note = (&'static str, String);
 #[derive(Default)]
 pub(crate) struct Catalog {
     cache: PathBuf,
+    /// Whether SchemaStore matches by file name, with `--schema-catalog`.
+    index: bool,
+    /// The `remote-schemas` prefixes, as [`remote_prefix`] gives them, and their cache.
+    remote: Vec<String>,
+    remote_cache: PathBuf,
     entries: Option<Entries>,
     notes: Vec<Note>,
     /// Schema URLs that already have a note for being unusable.
@@ -121,7 +128,9 @@ pub(crate) enum CachedMatch {
 }
 
 impl Catalog {
-    /// `chunk` with a catalog schema for each readable file that has no schema of its own.
+    /// `chunk` with a downloaded schema for each readable file that has no schema yet: the one
+    /// its `$schema` URL names under a `remote-schemas` prefix, else, with the catalog on and no
+    /// local `$schema`, the catalog's.
     pub(crate) fn select(
         &mut self,
         chunk: &[crate::schema::select::Job],
@@ -135,59 +144,83 @@ impl Catalog {
                 && let Ok(text) = text
             {
                 let name = shown(file).to_string_lossy().into_owned();
-                if !crate::schema::select::names_local_schema(&name, text, settings) {
-                    // A catalog index that cannot be loaded stops the run, and so does a schema
-                    // past the run's pattern limit, as with any other schema.
+                let remote = self.remote_url(&name, text, settings);
+                let found = if let Some(url) = remote {
+                    let loaded = self.remote_schema(&url, schemas);
+                    Some((url, loaded, "remote.unusable"))
+                } else if self.index
+                    && !crate::schema::select::names_local_schema(&name, text, settings)
+                {
+                    // A catalog index that cannot be loaded stops the run.
                     let found = self
                         .schema(&name, schemas)
-                        .and_then(|found| schemas.over().map(|()| found))
                         .map_err(|error| output::printable(&error))?;
-                    *schema = match found {
-                        Some((url, Err(error))) => {
-                            // One note for each unusable schema, naming the first file it matched.
-                            if self.unusable.insert(url.clone()) {
-                                self.notes.push((
-                                    "note",
-                                    messages::fill(
-                                        "catalog.unusable",
-                                        &[("file", &name), ("url", &url), ("error", &error)],
-                                    ),
-                                ));
-                            }
-                            None
+                    found.map(|(url, loaded)| (url, loaded, "catalog.unusable"))
+                } else {
+                    None
+                };
+                // A schema past the run's pattern limit stops the run, as with any other schema.
+                schemas.over().map_err(|error| output::printable(&error))?;
+                *schema = match found {
+                    Some((url, Err(error), id)) => {
+                        // One note for each unusable schema, naming the first file it matched.
+                        if self.unusable.insert(url.clone()) {
+                            self.notes.push((
+                                "note",
+                                messages::fill(
+                                    id,
+                                    &[("file", &name), ("url", &url), ("error", &error)],
+                                ),
+                            ));
                         }
-                        found => found.and_then(|(_, loaded)| loaded.ok()),
-                    };
-                }
+                        None
+                    }
+                    found => found.and_then(|(_, loaded, _)| loaded.ok()),
+                };
             }
         }
         Ok(selected)
+    }
+
+    /// The `$schema` URL of the file `name` if a `remote-schemas` prefix allows it.
+    fn remote_url(&self, name: &str, text: &str, settings: &Settings) -> Option<String> {
+        if self.remote.is_empty() {
+            return None;
+        }
+        crate::schema::select::schema_url(name, text, settings)
+            .filter(|url| remote_allowed(&self.remote, url).is_ok())
+    }
+
+    /// The schema at `url`, cached or downloaded, under the `remote-schemas` prefixes.
+    fn remote_schema(&mut self, url: &str, schemas: &Schemas) -> Loaded {
+        let allow = |url: &str| remote_allowed(&self.remote, url);
+        let fetch = |url: &str, max: u64| fetch(url, max, &allow);
+        let fetch = guarded(&self.down, &fetch);
+        schemas.get_catalog(url, |admit| {
+            resource(
+                &self.remote_cache,
+                url,
+                SCHEMA_BYTES,
+                &allow,
+                &fetch,
+                |text| Schema::load_text(Path::new(url), text, &Settings::default(), false, admit),
+                &mut self.notes,
+            )
+        })
     }
 
     pub(crate) fn take_notes(&mut self) -> Vec<Note> {
         std::mem::take(&mut self.notes)
     }
 
-    pub(crate) fn new() -> Result<Self, String> {
-        let base = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| {
-                if cfg!(target_os = "windows") {
-                    std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-                } else {
-                    std::env::var_os("HOME").map(|home| {
-                        PathBuf::from(home).join(if cfg!(target_os = "macos") {
-                            "Library/Caches"
-                        } else {
-                            ".cache"
-                        })
-                    })
-                }
-            })
-            .ok_or_else(|| messages::text("catalog.no-cache").to_owned())?;
+    /// Downloads by file name if `index`, and of `$schema` URLs under the `remote` prefixes.
+    pub(crate) fn new(index: bool, remote: Vec<String>) -> Result<Self, String> {
+        let base = cache_base()?;
         Ok(Self {
-            cache: base.join("jsonvet/schemastore"),
+            cache: base.join("schemastore"),
+            index,
+            remote,
+            remote_cache: base.join("remote"),
             ..Self::default()
         })
     }
@@ -212,7 +245,7 @@ impl Catalog {
         name: &str,
         schemas: &Schemas,
     ) -> Result<Option<(String, Loaded)>, String> {
-        self.schema_with(name, schemas, &fetch)
+        self.schema_with(name, schemas, &|url, max| fetch(url, max, &allowed))
     }
 
     fn schema_with(
@@ -221,24 +254,13 @@ impl Catalog {
         schemas: &Schemas,
         fetch: &impl Fn(&str, u64) -> Result<String, Failed>,
     ) -> Result<Option<(String, Loaded)>, String> {
-        let down = &self.down;
-        let fetch = |url: &str, max: u64| {
-            if let Some(message) = down.borrow().as_deref() {
-                let skipped = messages::fill("catalog.skipped", &[("error", &message)]);
-                return Err(Failed::network(&skipped));
-            }
-            fetch(url, max).inspect_err(|failed| {
-                if failed.network {
-                    down.replace(Some(failed.message.clone()));
-                }
-            })
-        };
-        let fetch = &fetch;
+        let fetch = &guarded(&self.down, fetch);
         if self.entries.is_none() {
             self.entries = Some(resource(
                 &self.cache,
                 CATALOG,
                 CATALOG_BYTES,
+                &allowed,
                 fetch,
                 entries,
                 &mut self.notes,
@@ -253,6 +275,7 @@ impl Catalog {
                 &self.cache,
                 url,
                 SCHEMA_BYTES,
+                &allowed,
                 fetch,
                 |text| Schema::load_text(Path::new(url), text, &Settings::default(), false, admit),
                 &mut self.notes,
@@ -260,6 +283,124 @@ impl Catalog {
         });
         Ok(Some((url.to_owned(), loaded)))
     }
+}
+
+/// `fetch`, except that after the first network failure of the run, recorded in `down`, every
+/// download fails at once instead of waiting for its own timeout.
+fn guarded<'a>(
+    down: &'a RefCell<Option<String>>,
+    fetch: &'a impl Fn(&str, u64) -> Result<String, Failed>,
+) -> impl Fn(&str, u64) -> Result<String, Failed> + 'a {
+    move |url: &str, max: u64| {
+        if let Some(message) = down.borrow().as_deref() {
+            let skipped = messages::fill("catalog.skipped", &[("error", &message)]);
+            return Err(Failed::network(&skipped));
+        }
+        fetch(url, max).inspect_err(|failed| {
+            if failed.network {
+                down.replace(Some(failed.message.clone()));
+            }
+        })
+    }
+}
+
+/// The `jsonvet` folder in the user's cache directory.
+fn cache_base() -> Result<PathBuf, String> {
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            if cfg!(target_os = "windows") {
+                std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+            } else {
+                std::env::var_os("HOME").map(|home| {
+                    PathBuf::from(home).join(if cfg!(target_os = "macos") {
+                        "Library/Caches"
+                    } else {
+                        ".cache"
+                    })
+                })
+            }
+        })
+        .map(|base| base.join("jsonvet"))
+        .ok_or_else(|| messages::text("catalog.no-cache").to_owned())
+}
+
+/// A `remote-schemas` entry as `host/path`, the form [`remote_allowed`] compares: an HTTPS URL
+/// with no user, query, fragment or dot segment. The host is lowercased.
+pub(crate) fn remote_prefix(text: &str) -> Option<String> {
+    let uri = text.parse::<ureq::http::Uri>().ok()?;
+    (uri.query().is_none() && !text.contains('#'))
+        .then(|| remote_key(&uri))
+        .flatten()
+}
+
+/// `uri` as `host/path?query` if it is HTTPS with a plain path, else `None`. A dot segment, also
+/// percent-encoded, could climb out of a prefix once the server resolves it, so it never matches.
+fn remote_key(uri: &ureq::http::Uri) -> Option<String> {
+    let authority = uri.authority()?.as_str();
+    let path = uri.path();
+    let plain = !authority.contains('@')
+        && !path.contains('\\')
+        && !path.to_ascii_lowercase().contains("%2e")
+        && path.split('/').all(|part| part != "." && part != "..");
+    (uri.scheme_str() == Some("https") && plain).then(|| {
+        let query = uri
+            .query()
+            .map_or(String::new(), |query| format!("?{query}"));
+        format!("{}{path}{query}", authority.to_ascii_lowercase())
+    })
+}
+
+/// Whether `url` is under one of the `remote-schemas` `prefixes`: one that ends in `/` takes
+/// every URL below it, any other only itself.
+pub(crate) fn remote_allowed(prefixes: &[String], url: &str) -> Result<(), String> {
+    let key = url
+        .parse::<ureq::http::Uri>()
+        .ok()
+        .and_then(|uri| remote_key(&uri));
+    let under = |prefix: &String| {
+        key.as_ref().is_some_and(|key| {
+            if prefix.ends_with('/') {
+                key.starts_with(prefix.as_str())
+            } else {
+                key == prefix
+            }
+        })
+    };
+    if prefixes.iter().any(under) {
+        Ok(())
+    } else {
+        Err(messages::fill("remote.origin", &[("url", &url)]))
+    }
+}
+
+/// The cached copy of the schema at `url` under the `remote-schemas` `prefixes`, without a
+/// download, and whether it is fresh: what the language server uses while [`download`] runs.
+pub(crate) fn cached_remote(
+    prefixes: &[String],
+    url: &str,
+    schemas: &Schemas,
+) -> Option<(Loaded, bool)> {
+    remote_allowed(prefixes, url).ok()?;
+    let (body, time) = cached(&cache_base().ok()?.join("remote"), url, SCHEMA_BYTES).ok()??;
+    let loaded = schemas.get_catalog(url, |admit| {
+        Schema::load_text(Path::new(url), &body, &Settings::default(), false, admit)
+    });
+    Some((loaded, fresh(time, now())))
+}
+
+/// Download the schema at `url` under the `remote-schemas` `prefixes` into the cache, if it can
+/// be used. This waits on the network, so the language server runs it on a thread of its own.
+pub(crate) fn download(prefixes: &[String], url: &str) -> Result<(), String> {
+    let allow = |url: &str| remote_allowed(prefixes, url);
+    allow(url)?;
+    let cache = cache_base()?.join("remote");
+    let body = fetch(url, SCHEMA_BYTES, &allow).map_err(|failed| failed.message)?;
+    Schema::load_text(Path::new(url), &body, &Settings::default(), false, |_| {
+        Ok(())
+    })?;
+    save(&cache, url, &body)
 }
 
 fn entries(text: &str) -> Result<Entries, String> {
@@ -348,7 +489,12 @@ fn failed(error: &ureq::Error) -> Failed {
     }
 }
 
-fn fetch(url: &str, max: u64) -> Result<String, Failed> {
+/// The body at `url`, at most `max` bytes, with `allowed` checking it and every redirect.
+fn fetch(
+    url: &str,
+    max: u64,
+    allowed: &dyn Fn(&str) -> Result<(), String>,
+) -> Result<String, Failed> {
     let start = std::time::Instant::now();
     let mut url = url.to_owned();
     for _ in 0..=3 {
@@ -459,6 +605,7 @@ fn resource<T>(
     cache: &Path,
     url: &str,
     max: u64,
+    allowed: &dyn Fn(&str) -> Result<(), String>,
     fetch: &impl Fn(&str, u64) -> Result<String, Failed>,
     parse: impl Fn(&str) -> Result<T, String>,
     notes: &mut Vec<Note>,
@@ -537,7 +684,7 @@ mod tests {
         fetch: &impl Fn(&str, u64) -> Result<String, Failed>,
         parse: impl Fn(&str) -> Result<T, String>,
     ) -> Result<T, String> {
-        super::resource(cache, url, max, fetch, parse, &mut Vec::new())
+        super::resource(cache, url, max, &allowed, fetch, parse, &mut Vec::new())
     }
 
     fn folder() -> PathBuf {
@@ -817,6 +964,7 @@ mod tests {
             &blocked,
             CATALOG,
             CATALOG_BYTES,
+            &allowed,
             &|_, _| Ok(r#"{"schemas":[]}"#.to_owned()),
             entries,
             &mut notes,
@@ -902,7 +1050,10 @@ mod tests {
             "//www.schemastore.org/a",
         ] {
             assert!(allowed(url).is_err(), "{url}");
-            assert!(!fetch(url, SCHEMA_BYTES).expect_err(url).network, "{url}");
+            assert!(
+                !fetch(url, SCHEMA_BYTES, &allowed).expect_err(url).network,
+                "{url}"
+            );
         }
     }
 
@@ -936,15 +1087,23 @@ mod tests {
             &[("content-length", "2")],
             b"{}",
         );
-        assert_eq!(fetch(START, 2).expect("three approved redirects"), "{}");
-        assert!(!fetch(START, 1).expect_err("over the byte limit").network);
+        assert_eq!(
+            fetch(START, 2, &allowed).expect("three approved redirects"),
+            "{}"
+        );
+        assert!(
+            !fetch(START, 1, &allowed)
+                .expect_err("over the byte limit")
+                .network
+        );
         let cache = folder();
         let text = |text: &str| Ok(text.to_owned());
         assert_eq!(
-            resource(&cache, START, 2, &fetch, text).expect("body at the exact limit"),
+            resource(&cache, START, 2, &|u, m| fetch(u, m, &allowed), text)
+                .expect("body at the exact limit"),
             "{}"
         );
-        assert!(resource(&cache, START, 1, &fetch, text).is_err());
+        assert!(resource(&cache, START, 1, &|u, m| fetch(u, m, &allowed), text).is_err());
         let _ = std::fs::remove_dir_all(cache);
         set_handler(
             LOOP,
@@ -952,7 +1111,11 @@ mod tests {
             &[("location", LOOP), ("content-length", "0")],
             b"",
         );
-        assert!(!fetch(LOOP, 2).expect_err("too many redirects").network);
+        assert!(
+            !fetch(LOOP, 2, &allowed)
+                .expect_err("too many redirects")
+                .network
+        );
     }
 
     #[test]
@@ -990,8 +1153,8 @@ mod tests {
         const BINARY: &str = "https://www.schemastore.org/binary.json";
         set_handler(MISSING, 404, &[("content-length", "0")], b"");
         set_handler(BINARY, 200, &[("content-length", "2")], b"\xff\xfe");
-        assert!(!fetch(MISSING, 2).expect_err("404").network);
-        assert!(!fetch(BINARY, 2).expect_err("not UTF-8").network);
+        assert!(!fetch(MISSING, 2, &allowed).expect_err("404").network);
+        assert!(!fetch(BINARY, 2, &allowed).expect_err("not UTF-8").network);
     }
 
     #[test]
@@ -1008,7 +1171,8 @@ mod tests {
             ],
             b"",
         );
-        let error = fetch(START, 2).expect_err("a redirect must name an approved HTTPS origin");
+        let error =
+            fetch(START, 2, &allowed).expect_err("a redirect must name an approved HTTPS origin");
         assert!(!error.network);
         assert!(
             error
@@ -1193,5 +1357,98 @@ mod tests {
         let (body, _) = cached(&cache, CATALOG, 100).expect("cache").expect("entry");
         assert!(["first", "second", "third", "fourth"].contains(&body.as_str()));
         let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
+    fn remote_prefixes_are_plain_https_urls() {
+        for (text, prefix) in [
+            ("https://Example.COM", Some("example.com/")),
+            ("https://example.com/", Some("example.com/")),
+            (
+                "https://example.com:8443/schemas/",
+                Some("example.com:8443/schemas/"),
+            ),
+            ("https://example.com/s.json", Some("example.com/s.json")),
+            ("http://example.com/", None),
+            ("https://user@example.com/", None),
+            ("https://example.com/?v=1", None),
+            ("https://example.com/#top", None),
+            ("https://example.com/a/../", None),
+            ("https://example.com/a/%2E%2E/", None),
+            ("example.com/", None),
+            ("", None),
+        ] {
+            assert_eq!(remote_prefix(text).as_deref(), prefix, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_remote_url_must_sit_under_a_prefix() {
+        let prefixes = [
+            "https://example.com/schemas/",
+            "https://other.test/one.json",
+        ]
+        .map(|text| remote_prefix(text).expect("prefix"));
+        for (url, allowed) in [
+            ("https://example.com/schemas/a.json", true),
+            ("https://EXAMPLE.com/schemas/a/b.json?v=2", true),
+            ("https://other.test/one.json", true),
+            ("https://other.test/one.json?v=2", false),
+            ("https://other.test/one.json5", false),
+            ("https://example.com/schemas", false),
+            ("https://example.com/schemas-x/a.json", false),
+            ("https://example.com/private.json", false),
+            ("https://example.com/schemas/../private.json", false),
+            ("https://example.com/schemas/%2e%2e/private.json", false),
+            ("https://example.com.evil.test/schemas/a.json", false),
+            ("https://example.com@evil.test/schemas/a.json", false),
+            ("https://example.com:444/schemas/a.json", false),
+            ("http://example.com/schemas/a.json", false),
+            ("schemas/a.json", false),
+        ] {
+            assert_eq!(remote_allowed(&prefixes, url).is_ok(), allowed, "{url}");
+        }
+        assert!(remote_allowed(&[], "https://example.com/schemas/a.json").is_err());
+    }
+
+    #[test]
+    fn a_remote_redirect_must_stay_under_a_prefix() {
+        use ureq::unversioned::transport::set_handler;
+        let prefixes = [remote_prefix("https://example.com/schemas/").expect("prefix")];
+        let allow = |url: &str| remote_allowed(&prefixes, url);
+        set_handler(
+            "https://example.com/schemas/moved.json",
+            301,
+            &[("location", "/schemas/new.json"), ("content-length", "0")],
+            b"",
+        );
+        set_handler(
+            "https://example.com/schemas/new.json",
+            200,
+            &[("content-length", "2")],
+            b"{}",
+        );
+        set_handler(
+            "https://example.com/schemas/away.json",
+            302,
+            &[
+                ("location", "https://evil.test/schemas/a.json"),
+                ("content-length", "0"),
+            ],
+            b"",
+        );
+        let url = "https://example.com/schemas/moved.json";
+        assert_eq!(
+            fetch(url, SCHEMA_BYTES, &allow).expect("redirect inside"),
+            "{}"
+        );
+        let url = "https://example.com/schemas/away.json";
+        let error = fetch(url, SCHEMA_BYTES, &allow).expect_err("redirect outside");
+        assert!(!error.network);
+        assert!(
+            error.message.contains("https://evil.test/"),
+            "{}",
+            error.message
+        );
     }
 }

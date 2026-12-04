@@ -110,6 +110,7 @@ fn serve(connection: &Connection) -> Result<bool, String> {
     // the changes already sent and checks only the last text of each document.
     let (queue_in, receiver) = std::sync::mpsc::channel();
     let input = connection.receiver.clone();
+    client.downloads.queue = Some(queue_in.clone());
     std::thread::spawn(move || input.iter().try_for_each(|message| queue_in.send(message)));
     let mut queue = VecDeque::new();
     let mut documents = HashMap::new();
@@ -137,6 +138,20 @@ fn serve(connection: &Connection) -> Result<bool, String> {
             }
             Message::Notification(note) if note.method == "exit" => return Ok(shut_down),
             Message::Notification(_) if shut_down => {}
+            // A schema download ended: every open document again with the copy now cached.
+            Message::Notification(note) if note.method == DOWNLOADED => {
+                if let Some(error) = note.params.get("error") {
+                    send(Message::Notification(Notification::new(
+                        "window/logMessage".to_owned(),
+                        json!({ "type": 2, "message": error }),
+                    )))?;
+                } else {
+                    for document in documents.values_mut() {
+                        document.scans = Scans::default();
+                    }
+                    recheck_all(&mut documents, &client).try_for_each(send)?;
+                }
+            }
             // A settings file or a workspace folder changed: every open document again, unless
             // another settings change waits.
             Message::Notification(note)
@@ -350,6 +365,56 @@ struct Client {
     resolve: bool,
     /// The most diagnostics to publish per file, or `usize::MAX` for no limit.
     max_problems: usize,
+    downloads: Downloads,
+}
+
+/// The message a download thread sends the server's own queue when it ends: params `error` if
+/// it failed.
+const DOWNLOADED: &str = "jsonvet/downloaded";
+
+/// Background downloads of `remote-schemas` URLs, so a slow host never holds up an answer.
+struct Downloads {
+    /// The server's own message queue, which hears when a download ends: none in most tests.
+    queue: Option<std::sync::mpsc::Sender<Message>>,
+    /// Every URL tried this session, so a failing one is not tried on every keystroke.
+    tried: RefCell<std::collections::HashSet<String>>,
+    download: fn(&[String], &str) -> Result<(), String>,
+}
+
+impl Default for Downloads {
+    fn default() -> Self {
+        Self {
+            queue: None,
+            tried: RefCell::default(),
+            download: crate::catalog::download,
+        }
+    }
+}
+
+impl Downloads {
+    /// Download `url` under `prefixes` on a thread of its own, once per session.
+    fn start(&self, url: &str, prefixes: &[String]) {
+        let Some(queue) = &self.queue else { return };
+        if !self.tried.borrow_mut().insert(url.to_owned()) {
+            return;
+        }
+        let (queue, url, prefixes) = (queue.clone(), url.to_owned(), prefixes.to_vec());
+        let download = self.download;
+        std::thread::spawn(move || {
+            let params = match download(&prefixes, &url) {
+                Ok(()) => json!({}),
+                Err(error) => json!({ "error": messages::fill(
+                    "remote.download",
+                    &[("url", &url), ("error", &error)],
+                ) }),
+            };
+            // A closed queue means the server has gone.
+            let _ = queue.send(Message::Notification(Notification::new(
+                DOWNLOADED.to_owned(),
+                params,
+            )));
+        });
+    }
 }
 
 impl Client {
@@ -399,6 +464,7 @@ impl Client {
                 .and_then(|limit| usize::try_from(limit).ok())
                 .filter(|&limit| limit > 0)
                 .unwrap_or(usize::MAX),
+            downloads: Downloads::default(),
         }
     }
 }
@@ -589,9 +655,15 @@ fn diagnostics(
     let lines = Lines::new(text, client.utf8);
     let schemas = RefCell::new(BTreeSet::new());
     let checked = resolver(path, &client.roots).and_then(|r| {
-        crate::check_file(path, text, r, &|path| {
-            schemas.borrow_mut().insert(settings::lexical(path));
-        })
+        crate::check_file(
+            path,
+            text,
+            r,
+            &|path| {
+                schemas.borrow_mut().insert(settings::lexical(path));
+            },
+            &|url, prefixes| client.downloads.start(url, prefixes),
+        )
     });
     let schemas = schemas.into_inner();
     let ((report, schema_errors), editor) = match checked {
@@ -1167,6 +1239,7 @@ mod tests {
             hover_markup: super::HoverMarkup::Plaintext,
             resolve: false,
             max_problems: usize::MAX,
+            downloads: super::Downloads::default(),
         };
         for n in [100, 1_000] {
             let text = format!("[{}]", vec!["[0,]"; n].join(","));
@@ -1215,6 +1288,7 @@ mod tests {
             hover_markup: super::HoverMarkup::Plaintext,
             resolve: true,
             max_problems: usize::MAX,
+            downloads: super::Downloads::default(),
         };
         let document = super::Document {
             text: text.to_owned(),
@@ -1284,6 +1358,7 @@ mod tests {
                         hover_markup: super::HoverMarkup::Plaintext,
                         resolve: false,
                         max_problems: usize::MAX,
+                        downloads: super::Downloads::default(),
                     };
                     let document = super::Document {
                         text: text.to_owned(),
@@ -3863,9 +3938,15 @@ mod tests {
         let check = |text: &str| {
             let resolver =
                 super::resolver(&file, std::slice::from_ref(&workspace)).expect("settings");
-            let ((_, errors), _) = crate::check_file(&file, text, resolver, &|path| {
-                observed.borrow_mut().push(path.to_owned());
-            })
+            let ((_, errors), _) = crate::check_file(
+                &file,
+                text,
+                resolver,
+                &|path| {
+                    observed.borrow_mut().push(path.to_owned());
+                },
+                &|_, _| {},
+            )
             .expect("checked");
             assert!(!errors.is_empty(), "the outside schema is refused");
             assert!(
@@ -3957,6 +4038,7 @@ mod tests {
             resolve: false,
             max_problems: usize::MAX,
             versioned: false,
+            downloads: super::Downloads::default(),
         };
         let published = super::update(&change, &mut documents, &mut 1, &server, true);
         assert!(published.is_none());
@@ -4517,5 +4599,48 @@ mod tests {
         );
         client.stop();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_download_runs_once_a_session_and_reports_its_end() {
+        let (queue, ended) = std::sync::mpsc::channel();
+        let downloads = super::Downloads {
+            queue: Some(queue),
+            download: |_, url| {
+                if url.ends_with("bad.json") {
+                    Err("404".to_owned())
+                } else {
+                    Ok(())
+                }
+            },
+            ..super::Downloads::default()
+        };
+        let prefixes = ["example.com/".to_owned()];
+        for url in ["https://example.com/a.json", "https://example.com/bad.json"] {
+            downloads.start(url, &prefixes);
+            downloads.start(url, &prefixes);
+        }
+        let mut params: Vec<Value> = (0..2)
+            .map(
+                |_| match ended.recv_timeout(std::time::Duration::from_secs(10)) {
+                    Ok(Message::Notification(note)) if note.method == super::DOWNLOADED => {
+                        note.params
+                    }
+                    other => panic!("{other:?}"),
+                },
+            )
+            .collect();
+        // `{"error": …}` sorts before `{}`.
+        params.sort_by_key(Value::to_string);
+        assert_eq!(params[1], json!({}));
+        assert_eq!(
+            params[0],
+            json!({"error": "cannot download https://example.com/bad.json: 404"})
+        );
+        assert!(
+            ended
+                .recv_timeout(std::time::Duration::from_millis(200))
+                .is_err()
+        );
     }
 }

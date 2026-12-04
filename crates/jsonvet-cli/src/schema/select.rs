@@ -312,6 +312,8 @@ struct OwnSchema {
     done: bool,
     /// What that `$schema` names.
     found: Option<(usize, String)>,
+    /// That `$schema` if it is a URL, without its fragment, for `remote-schemas`.
+    url: Option<String>,
 }
 
 /// Whether a document declares a local schema, which takes precedence over the catalog.
@@ -321,6 +323,18 @@ pub(crate) fn names_local_schema(name: &str, text: &str, settings: &Settings) ->
         return false;
     }
     parse_own(text, &config).1.found.is_some()
+}
+
+/// The URL a document's top-level `$schema` names, if any, without its fragment. JSON Lines holds
+/// many documents, so none applies.
+pub(crate) fn schema_url(name: &str, text: &str, settings: &Settings) -> Option<String> {
+    let config = settings.config_for(name, text);
+    // `may_name_a_path` is true for every escape that may spell the key.
+    let named = memmem::find(text.as_bytes(), b"$schema").is_some() || may_name_a_path(text);
+    if config.dialect() == Dialect::JsonLines || !named {
+        return None;
+    }
+    parse_own(text, &config).1.url
 }
 
 /// Whether the pre-scan [`may_name_a_path`] would skip a document that does name a local schema:
@@ -379,6 +393,8 @@ impl OwnSchema {
             if let EventKind::String(path) = &event.kind {
                 // A fragment points into the schema, as in `s.json#`; the file is the same.
                 self.found = local_path(event.offset, path);
+                let url = path.split_once('#').map_or(&**path, |(url, _)| url);
+                self.url = is_url(url).then(|| url.to_owned());
             }
             return;
         }

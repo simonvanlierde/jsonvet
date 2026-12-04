@@ -29,10 +29,11 @@ a link or a renamed test is fine.
 | [0013](0013-messages-in-a-plain-catalog.md) | Messages in a plain catalog, picked from the locale, with machine output in English | 2026-10-28 |
 | [0014](0014-schema-checks-the-documents-own-nodes.md) | `--schema` checks the document's own nodes, through jsonschema's `Json` trait | 2026-11-01 |
 | [0015](0015-a-language-server-on-lsp-server.md) | A language server in the CLI, on lsp-server, with messages in serde_json | 2026-11-06 |
-| [0016](0016-opt-in-schemastore-catalog.md) | An opt-in SchemaStore catalog over HTTPS (superseded in part by 0021) | 2026-11-10 |
+| [0016](0016-opt-in-schemastore-catalog.md) | An opt-in SchemaStore catalog over HTTPS (superseded in part by 0021 and 0023) | 2026-11-10 |
 | [0017](0017-docs-pages-built-with-marked.md) | The docs pages are built from the Markdown with marked (superseded by 0019) | 2026-11-11 |
 | [0018](0018-docs-search.md) | Docs search is a build-time index in a script of its own (superseded by 0019) | 2026-11-15 |
 | [0019](0019-docs-on-starlight.md) | The docs are built with Starlight, under a docs CSP that hashes its inline scripts | 2026-11-16 |
 | [0020](0020-json-lines-records.md) | JSON Lines output: the JSON diagnostic, a record per file, a summary last | 2026-11-28 |
 | [0021](0021-unusable-catalog-schema-is-a-note.md) | A catalog schema that cannot be used is a note, and the file is checked without a schema | 2026-11-30 |
 | [0022](0022-syntax-error-recovery.md) | Recover after the first syntax error without changing the first pass | 2026-12-03 |
+| [0023](0023-remote-schemas-from-your-own-config.md) | Remote `$schema` URLs under prefixes in your own config file | 2026-12-04 |

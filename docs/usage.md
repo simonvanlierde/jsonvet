@@ -18,6 +18,7 @@ To get started, see [how to install jsonvet](../README.md#quick-start).
   `--color auto|always|never` controls color in text output. See [Output](#output).
 - `--schema FILE` checks against that JSON Schema in place of schemas from settings or a file's
   local `$schema`. `--schema-catalog` enables HTTPS SchemaStore lookup by file name as a fallback.
+  [`remote-schemas`](#remote-schemas) in your own config file allows `$schema` URL downloads.
   `--require-schema-files` makes a local `$schema` that names no file a schema error.
 - `--stdin-filename PATH` supplies the name for [standard input](#standard-input).
 - `--config FILE` selects a [configuration file](#configuration-file). `--no-config` skips it.
@@ -446,6 +447,9 @@ dialect = "jwcc"
   ([format settings](format.md#settings)).
 - `format` is a table of `indent`, `width`, `normalize-json5`, `bracket-spacing`,
   `fill-numbers` and `sort-keys` for `jsonvet fmt` ([formatting](format.md#settings)).
+- `remote-schemas` lists the HTTPS URL prefixes a file's `$schema` may be downloaded from
+  ([remote schemas](#remote-schemas)). Only your own config file or one named with `--config`
+  may hold it.
 
 ## GitHub Action
 
@@ -748,7 +752,8 @@ and the language server stay offline. Repository settings cannot enable download
 
 `--schema` takes precedence, then a matching `schemas` entry in the configuration, then a
 document's local `$schema` declaration. The catalog is the fallback. A local declaration
-keeps precedence even if its file is missing. Document `$schema` URLs are never fetched.
+keeps precedence even if its file is missing, and so does a `$schema` URL under a
+[`remote-schemas`](#remote-schemas) prefix. Other document `$schema` URLs are never fetched.
 Catalog patterns are read as SchemaStore writes them (minimatch style): without `/` they match
 file names at any depth, others match the normalized path. `*` and `?` stop at `/`, `**/` matches
 any number of directories including none, and `{a,b}` and `[a-z]` work. Matching is
@@ -786,6 +791,39 @@ on macOS, or `%LOCALAPPDATA%/jsonvet/schemastore` on Windows. Each cache entry s
 download time and body; the URL must match before reuse. Writes replace entries atomically
 after validation. Delete this directory to clear the cache.
 
+## Remote schemas
+
+To check files against the schema their `$schema` URL names, list the URL prefixes you trust in
+your own config file (see [Configuration file](#configuration-file) for where it is):
+
+```toml
+remote-schemas = ["https://schemas.example.com/", "https://example.org/app.schema.json"]
+```
+
+A prefix ending in `/` allows every URL below it. Any other prefix allows only that URL. Each
+prefix must be an HTTPS URL with no user name, query, fragment or `..`. A URL must use the same
+host and port, so `https://schemas.example.com.other.test/` does not match the first prefix.
+Every redirect must stay under a prefix too.
+
+A file named with `--config` may hold `remote-schemas` as well. A project's `jsonvet.toml` or
+`pyproject.toml` may not: that is a usage error (exit 2), so a cloned repository cannot make
+jsonvet contact a host. The prefixes hold for the whole run, also for files that take a project's
+config file. `--no-config` allows no downloads.
+
+A file's top-level `$schema` URL under a prefix is checked like a local `$schema` path. It comes
+after `--schema` and the config file's `schemas`, and before the SchemaStore catalog. The fragment
+is dropped. JSON Lines files and external `$ref`s are not supported. A schema that cannot be
+used, such as one that fails to download with no usable cached copy, gives a note, and the file
+is checked without a schema, as in the [SchemaStore catalog](#schemastore-catalog).
+
+Downloads have the same limits, stale-copy fallback and seven-day cache as the catalog, in a
+`remote` folder beside the `schemastore` one. No document text or local paths are sent.
+`--inspect` names the URL it would use, without downloading it.
+
+The language server never waits for a download: it checks against the cached copy, if there is
+one, downloads a missing or stale copy in the background, and checks the open files again when
+the download ends. It tries each URL once per session and logs a download that failed.
+
 ## JSON Schema limits
 
 These limits apply to every schema: from `--schema`, a config file, a file's `$schema` or the catalog. Why each one
@@ -794,7 +832,8 @@ exists is in [design.md](design.md#--schema).
 - **Which schema.** `--schema` applies to every file. Without it, a file takes the schema of the
   last matching `schemas` entry in its config file. Without one, a file whose top-level object has
   a `$schema` path, not a URL, is checked against that file, relative to the file's folder. A
-  fragment, as in `s.json#`, is dropped. A `$schema` URL, a `$schema` in JSON Lines, and a
+  fragment, as in `s.json#`, is dropped. A `$schema` URL outside the
+  [`remote-schemas`](#remote-schemas) prefixes, a `$schema` in JSON Lines, and a
   `$schema` path to a missing file are skipped. For a missing file, a note on stderr names the
   path once, however many files name it, and the exit code is unchanged: a schema under
   `node_modules` may not be installed in CI. With `--require-schema-files`, each such file has a
