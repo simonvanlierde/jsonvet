@@ -322,3 +322,19 @@ fn the_language_server_checks_against_a_cached_remote_schema() {
     drop(server);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn a_run_without_prefixes_needs_no_cache_folder() {
+    let path = setup(None);
+    let result = common::clean_env(&mut Command::new(env!("CARGO_BIN_EXE_jsonvet")))
+        .current_dir(path.join("project"))
+        .env("XDG_CONFIG_HOME", path.join("config"))
+        .env_remove("XDG_CACHE_HOME")
+        .env_remove("HOME")
+        .env_remove("LOCALAPPDATA")
+        .arg("server.json")
+        .output()
+        .expect("run jsonvet");
+    assert!(result.status.success(), "{result:?}");
+    let _ = std::fs::remove_dir_all(path);
+}

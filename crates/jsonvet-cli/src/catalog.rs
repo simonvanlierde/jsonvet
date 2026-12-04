@@ -1457,4 +1457,25 @@ mod tests {
             error.message
         );
     }
+
+    #[test]
+    fn a_download_that_fails_or_leaves_the_prefixes_is_an_error() {
+        use ureq::unversioned::transport::set_handler;
+        let prefixes = [remote_prefix("https://example.com/schemas/").expect("prefix")];
+        set_handler(
+            "https://example.com/schemas/gone.json",
+            404,
+            &[("content-length", "0")],
+            b"",
+        );
+        let error = download(&prefixes, "https://example.com/schemas/gone.json")
+            .expect_err("a 404 is not cached");
+        assert!(error.contains("404"), "{error}");
+        let error = download(&prefixes, "https://example.com/private.json")
+            .expect_err("outside the prefixes");
+        assert!(
+            error.contains("not under a remote-schemas prefix"),
+            "{error}"
+        );
+    }
 }

@@ -4625,11 +4625,13 @@ mod tests {
             ..super::Downloads::default()
         };
         let prefixes = ["example.com/".to_owned()];
-        for url in ["https://example.com/a.json", "https://example.com/bad.json"] {
-            downloads.start(url, &prefixes);
-            downloads.start(url, &prefixes);
-        }
-        let mut params: Vec<Value> = (0..2)
+        downloads.start("https://example.com/a.json", &prefixes);
+        let first = ended.recv_timeout(std::time::Duration::from_secs(10));
+        assert!(first.is_ok(), "the first start downloads");
+        downloads.start("https://example.com/a.json", &prefixes);
+        downloads.start("https://example.com/bad.json", &prefixes);
+        downloads.start("https://example.com/bad.json", &prefixes);
+        let mut params: Vec<Value> = (0..1)
             .map(
                 |_| match ended.recv_timeout(std::time::Duration::from_secs(10)) {
                     Ok(Message::Notification(note)) if note.method == super::DOWNLOADED => {
@@ -4639,9 +4641,7 @@ mod tests {
                 },
             )
             .collect();
-        // `{"error": …}` sorts before `{}`.
         params.sort_by_key(Value::to_string);
-        assert_eq!(params[1], json!({}));
         assert_eq!(
             params[0],
             json!({"error": "cannot download https://example.com/bad.json: 404"})
@@ -4651,5 +4651,29 @@ mod tests {
                 .recv_timeout(std::time::Duration::from_millis(200))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_finished_download_checks_open_documents_again_and_a_failed_one_is_logged() {
+        let dir = folder("downloaded");
+        let (client, _) = Client::start(&json!({}));
+        client.open(&uri(&dir.join("a.json")), "{}");
+        client.notify(super::DOWNLOADED, json!({}));
+        let again = client.diagnostics();
+        assert_eq!(again["uri"], uri(&dir.join("a.json")));
+        client.notify(
+            super::DOWNLOADED,
+            json!({ "error": "cannot download x: 404" }),
+        );
+        let logged = loop {
+            if let Message::Notification(note) = receive(&client.connection)
+                && note.method == "window/logMessage"
+            {
+                break note.params;
+            }
+        };
+        assert_eq!(logged["message"], "cannot download x: 404");
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
