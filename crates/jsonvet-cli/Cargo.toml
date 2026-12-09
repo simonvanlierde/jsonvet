@@ -47,7 +47,7 @@ lsp-server = "0.10.0"
 jsonschema-value = { version = "=0.60.1", default-features = false }
 # jsonschema's own `$ref` resolution, so the schema size check follows the `$ref`s it does.
 referencing = { version = "0.60.1", default-features = false }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 toml = { version = "1.1.8", default-features = false, features = ["parse", "serde"] }
 ignore = "0.4.33"
 annotate-snippets = "0.12.17"
