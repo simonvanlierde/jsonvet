@@ -392,17 +392,32 @@ struct Downloads {
 }
 
 impl Downloads {
+    fn selected(&self, url: String, fresh: bool) -> RemoteSchema {
+        let retry = !fresh && !self.start(&url);
+        RemoteSchema { url, retry }
+    }
+
     /// Whether this URL has been accepted, including an earlier request for the same URL.
     fn start(&self, url: &str) -> bool {
+        self.start_with(url, |queue| {
+            DownloadWorker::new(queue, |url| {
+                download_schema(settings::user_config_path().as_deref(), url)
+            })
+        })
+    }
+
+    fn start_with(
+        &self,
+        url: &str,
+        spawn: impl FnOnce(mpsc::Sender<Event>) -> std::io::Result<DownloadWorker>,
+    ) -> bool {
         let mut tried = self.tried.borrow_mut();
         if tried.contains(url) {
             return true;
         }
         let worker = self.worker.get().or_else(|| {
             let queue = self.queue.as_ref()?;
-            match DownloadWorker::new(queue.clone(), |url| {
-                download_schema(settings::user_config_path().as_deref(), url)
-            }) {
+            match spawn(queue.clone()) {
                 Ok(worker) => Some(self.worker.get_or_init(|| worker)),
                 Err(error) => {
                     // A later check can retry. Only the first failure reaches the client log.
@@ -748,8 +763,7 @@ fn diagnostics(
                 schemas.borrow_mut().insert(settings::lexical(path));
             },
             |url, fresh| {
-                let retry = !fresh && !client.downloads.start(&url);
-                remote = Some(RemoteSchema { url, retry });
+                remote = Some(client.downloads.selected(url, fresh));
             },
         )
     });
@@ -4733,60 +4747,103 @@ mod tests {
             resume.send(()).expect("release worker");
         };
 
-        downloads.start("first");
+        assert!(!downloads.selected("fresh".to_owned(), true).retry);
+        assert!(!downloads.selected("first".to_owned(), false).retry);
         assert_eq!(next(), "first");
         for i in 0..super::PENDING_DOWNLOADS {
             downloads.start(&format!("queued-{i}"));
         }
-        let retry = !downloads.start("overflow");
-        assert!(retry);
         assert_eq!(observed.try_recv(), Err(mpsc::TryRecvError::Empty));
 
         let client = super::Client {
             downloads,
             ..super::Client::from_params(&json!({}), false)
         };
-        let document = super::Document {
-            text: "{}".to_owned(),
-            version: None,
-            revision: 1,
-            schemas: BTreeSet::new(),
-            scans: super::Scans {
-                remote: Some(super::RemoteSchema {
-                    url: "overflow".to_owned(),
-                    retry,
-                }),
-                ..super::Scans::default()
-            },
-        };
-        let mut documents =
-            std::collections::HashMap::from([("file:///waiting.json".to_owned(), document)]);
-        release();
-        assert_eq!(next(), "queued-0");
-        let super::Event::Downloaded { url, result } =
-            ended.recv_timeout(timeout).expect("failed download")
-        else {
-            panic!("expected download result");
-        };
-        let replies: Vec<_> =
-            super::after_download(&url, result, &mut documents, &client).collect();
-        assert!(
-            matches!(replies.as_slice(), [Message::Notification(note)] if note.method == "window/logMessage")
-        );
-        assert!(client.downloads.tried.borrow().contains("overflow"));
+        let overflow = ["overflow-a", "overflow-b"];
+        let mut documents = std::collections::HashMap::from(overflow.map(|url| {
+            let remote = client.downloads.selected(url.to_owned(), false);
+            assert!(remote.retry);
+            let document = super::Document {
+                text: "{}".to_owned(),
+                version: None,
+                revision: 1,
+                schemas: BTreeSet::new(),
+                scans: super::Scans {
+                    remote: Some(remote),
+                    ..super::Scans::default()
+                },
+            };
+            (format!("file:///{url}.json"), document)
+        }));
+        for i in 0..overflow.len() {
+            release();
+            assert_eq!(next(), format!("queued-{i}"));
+            let super::Event::Downloaded { url, result } =
+                ended.recv_timeout(timeout).expect("finished download")
+            else {
+                panic!("expected download result");
+            };
+            let replies: Vec<_> =
+                super::after_download(&url, result, &mut documents, &client).collect();
+            if i == 0 {
+                assert!(
+                    matches!(replies.as_slice(), [Message::Notification(note)] if note.method == "window/logMessage")
+                );
+            } else {
+                assert!(replies.is_empty());
+            }
+            let tried = client.downloads.tried.borrow();
+            assert_eq!(
+                overflow.iter().filter(|url| tried.contains(**url)).count(),
+                i + 1
+            );
+            for document in documents.values() {
+                let remote = document.scans.remote.as_ref().expect("waiting schema");
+                assert_eq!(remote.retry, !tried.contains(&remote.url));
+            }
+        }
 
-        for i in 1..super::PENDING_DOWNLOADS {
+        for i in overflow.len()..super::PENDING_DOWNLOADS {
             release();
             assert_eq!(next(), format!("queued-{i}"));
         }
-        release();
-        assert_eq!(next(), "overflow");
+        let mut waiting = BTreeSet::from(overflow);
+        for _ in overflow {
+            release();
+            assert!(waiting.remove(next().as_str()));
+        }
         client.downloads.start("abandoned on shutdown");
         drop(client);
         release();
         assert_eq!(
             observed.recv_timeout(timeout),
             Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+
+    #[test]
+    fn a_worker_can_start_after_a_startup_error_is_logged_once() {
+        let (queue, events) = std::sync::mpsc::channel();
+        let downloads = super::Downloads {
+            queue: Some(queue),
+            ..super::Downloads::default()
+        };
+        let url = "https://example.test/schema.json";
+        for _ in 0..2 {
+            assert!(!downloads.start_with(url, |_| Err(std::io::Error::other("no thread"))));
+        }
+        assert!(
+            matches!(events.try_recv(), Ok(super::Event::Downloaded { url: failed, result: Err(error) })
+            if failed == url && error == "no thread")
+        );
+        assert!(matches!(
+            events.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        assert!(downloads.start_with(url, |queue| super::DownloadWorker::new(queue, |_| Ok(()))));
+        assert!(
+            matches!(events.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(super::Event::Downloaded { url: fetched, result: Ok(()) }) if fetched == url)
         );
     }
 
