@@ -4829,13 +4829,12 @@ mod tests {
             ..super::Downloads::default()
         };
         let url = "https://example.test/schema.json";
-        for _ in 0..2 {
-            assert!(!downloads.start_with(url, |_| Err(std::io::Error::other("no thread"))));
-        }
+        assert!(!downloads.start_with(url, |_| Err(std::io::Error::other("first failure"))));
         assert!(
             matches!(events.try_recv(), Ok(super::Event::Downloaded { url: failed, result: Err(error) })
-            if failed == url && error == "no thread")
+            if failed == url && error == "first failure")
         );
+        assert!(!downloads.start_with(url, |_| Err(std::io::Error::other("second failure"))));
         assert!(matches!(
             events.try_recv(),
             Err(std::sync::mpsc::TryRecvError::Empty)
