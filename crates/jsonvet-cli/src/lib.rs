@@ -351,9 +351,9 @@ fn run_checked(
     // bad one stops the run at once.
     let files = jobs(files, &shown, &settings_for, args.schema.as_deref(), &load)?;
     let remote = lock(&resolver).remote_schemas()?;
-    let mut catalog = (args.schema_catalog || !remote.is_empty())
+    let url_marker = (!remote.is_empty()).then_some("$schema");
+    let mut catalog = (args.schema_catalog || url_marker.is_some())
         .then(|| catalog::Catalog::new(args.schema_catalog, remote));
-    let has_catalog = catalog.is_some();
     let look = look(args.format, args.color, terminal);
     let stdin_fix = *stdin_fix;
     let mut out = out;
@@ -391,7 +391,7 @@ fn run_checked(
         let with_schema = |job: &Job, text: &str| {
             args.schema_catalog
                 || with_schema(job, &shown(&job.1), text)
-                || has_catalog && text.contains("$schema")
+                || url_marker.is_some_and(|marker| text.contains(marker))
         };
         let mut texts = take_chunk(&mut ahead, rest, shares, threads, &with_schema);
         let chunk;

@@ -602,6 +602,25 @@ mod tests {
     use super::{DownloadSource, Schema, Schemas, Settings};
 
     #[test]
+    fn only_the_editor_recovers_a_schema_url_after_an_unfinished_member() {
+        let url = "https://schemas.example.test/app.json";
+        let settings = Settings::default();
+        for (text, cli_url) in [
+            (format!(r#"{{"port":0,"$schema":"{url}"}}"#), Some(url)),
+            (format!(r#"{{"port":,"$schema":"{url}"}}"#), None),
+        ] {
+            assert_eq!(
+                super::schema_url("app.json", &text, &settings).as_deref(),
+                cli_url
+            );
+            assert_eq!(
+                super::editor_schema_url("app.json", &text, &settings).as_deref(),
+                Some(url)
+            );
+        }
+    }
+
+    #[test]
     fn incomplete_schema_is_watched_without_compiling_for_diagnostics() {
         let dir =
             std::env::temp_dir().join(format!("jsonvet-incomplete-schema-{}", std::process::id()));
