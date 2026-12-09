@@ -75,6 +75,9 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
+          cache-dependency-glob: |
+            justfile
+            .pre-commit-config.yaml
           save-cache: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - name: List dependency licenses
         run: cargo deny --locked list --layout crate
@@ -221,6 +224,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
+          cache-dependency-glob: scripts/differential.py
           save-cache: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - run: sudo apt-get update && sudo apt-get install -y valgrind
       - run: cargo build --release --manifest-path fuzz/Cargo.toml --bin diff_json5
@@ -331,7 +335,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
-          save-cache: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+          enable-cache: false
       - name: Install the hook and run it
         shell: bash
         env:
@@ -464,7 +468,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
-          save-cache: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+          enable-cache: false
       - name: Install and run jsonvet from the source distribution
         run: uv run scripts/smoke.py dist/*.tar.gz
       # The library has no unpublished dependency, so it packages and builds in full. jsonvet-cli

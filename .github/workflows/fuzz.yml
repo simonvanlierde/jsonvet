@@ -50,13 +50,13 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz/corpus
-          key: fuzz-corpus-all-${{ github.run_id }}
+          key: fuzz-corpus-all-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: fuzz-corpus-all-
       - if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz/corpus/${{ matrix.target }}
-          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: fuzz-corpus-${{ matrix.target }}-
       - name: List the targets
         env:
@@ -142,8 +142,8 @@ jobs:
           for dir in fuzz/corpus/corpus-*; do
             mv "$dir" "fuzz/corpus/${dir#fuzz/corpus/corpus-}"
           done
-      - if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      - if: needs.fuzz.result == 'success' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz/corpus
-          key: fuzz-corpus-all-${{ github.run_id }}
+          key: fuzz-corpus-all-${{ github.run_id }}-${{ github.run_attempt }}
