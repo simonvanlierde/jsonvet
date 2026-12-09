@@ -203,7 +203,7 @@ expression: "serde_json::to_string_pretty(&sarif).expect(\"JSON\")"
                 "text": "a value the file's JSON Schema rejects."
               },
               "help": {
-                "text": "A value the file's JSON Schema rejects, such as a missing required key or a string where the schema wants a number. The schema comes from --schema, the config file's schemas or a local $schema in the file, then falls back to SchemaStore when --schema-catalog is on. A SchemaStore schema that cannot be used skips this check for that file, with a note. Always an error: --error, --warn, --ignore and settings files do not take this rule."
+                "text": "A value the file's JSON Schema rejects, such as a missing required key or a string where the schema wants a number. The schema comes from --schema, a schemas entry or the file's $schema (a local path or an allowed URL). With --schema-catalog, SchemaStore is the fallback. If a SchemaStore schema or a schema at an allowed URL cannot be used, a note explains why the file was checked without it. Always an error: --error, --warn, --ignore and settings files do not take this rule."
               },
               "helpUri": "https://simonvanlierde.com/jsonvet/docs/usage.html#schema",
               "id": "schema",

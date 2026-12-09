@@ -10,6 +10,8 @@ fn run(dir: &Path, args: &[&str], code: i32) -> (String, String) {
     let output = jsonvet_command()
         .current_dir(dir)
         .env("XDG_CACHE_HOME", dir.join("cache"))
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("APPDATA", dir.join("config"))
         .args(args)
         .output()
         .expect("run jsonvet");
@@ -123,6 +125,29 @@ schemas = [{files = "config.json", schema = "own.schema.json"}, {files = "config
 }
 
 #[test]
+fn a_bad_personal_config_stops_inspection_even_with_a_schema_override() {
+    let dir = workdir(&[
+        ("app.json", "{}"),
+        ("app.schema.json", r#"{"type":"object"}"#),
+        (
+            "jsonvet.toml",
+            r#"schemas = [{ files = "app.json", schema = "app.schema.json" }]"#,
+        ),
+        (
+            "config/jsonvet/jsonvet.toml",
+            r#"remote-schemas = ["http://schemas.example.com/"]"#,
+        ),
+    ]);
+    for flags in [&[][..], &["--schema", "app.schema.json"][..]] {
+        let (_, checked) = run(&dir, &[flags, &["app.json"]].concat(), 2);
+        let (policy, inspected) = run(&dir, &[flags, &["--inspect", "app.json"]].concat(), 2);
+        assert!(policy.is_empty(), "{policy}");
+        assert!(checked.contains("`remote-schemas`"), "{checked}");
+        assert_eq!(checked, inspected);
+    }
+}
+
+#[test]
 fn no_schema_reasons_match_checks_and_inspection_is_read_only() {
     let dir = workdir(&[
         ("remote.json", r#"{"$schema":"https://example.com/schema"}"#),
@@ -131,7 +156,12 @@ fn no_schema_reasons_match_checks_and_inspection_is_read_only() {
         ("modeline.json", "// -*- jsonc -*-\n{}\n"),
     ]);
     for (file, reason, code, note) in [
-        ("remote.json", "document URLs are not followed", 0, ""),
+        (
+            "remote.json",
+            "no local $schema or allowed $schema URL",
+            0,
+            "",
+        ),
         ("missing.json", "is missing", 0, "absent.schema.json"),
         ("broken.json", "syntax errors prevent", 1, ""),
     ] {

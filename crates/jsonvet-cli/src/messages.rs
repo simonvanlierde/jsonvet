@@ -37,7 +37,7 @@ const LOCALES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/locales.rs"
 const ENGLISH: &[(&str, &str)] = &[
     (
         "catalog.cache-link",
-        "the SchemaStore cache directory must not be a symbolic link",
+        "the schema cache directory must not be a symbolic link",
     ),
     (
         "catalog.no-cache",
@@ -133,7 +133,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ),
     (
         "inspect.no-local",
-        "no local $schema, document URLs are not followed",
+        "no local $schema or allowed $schema URL",
     ),
     (
         "inspect.syntax",
@@ -549,11 +549,11 @@ const ENGLISH: &[(&str, &str)] = &[
     (
         "rule.schema.explanation",
         "A value the file's JSON Schema rejects, such as a missing required key or a string \
-         where the schema wants a number. The schema comes from --schema, the config file's \
-         schemas or a local $schema in the file, then falls back to SchemaStore when \
-         --schema-catalog is on. A SchemaStore schema that cannot be used skips this check \
-         for that file, with a note. Always an error: --error, --warn, --ignore and settings \
-         files do not take this rule.",
+         where the schema wants a number. The schema comes from --schema, a schemas entry \
+         or the file's $schema (a local path or an allowed URL). With --schema-catalog, \
+         SchemaStore is the fallback. If a SchemaStore schema or a schema at an allowed URL \
+         cannot be used, a note explains why the file was checked without it. Always an error: \
+         --error, --warn, --ignore and settings files do not take this rule.",
     ),
     (
         "rule.unreadable.explanation",

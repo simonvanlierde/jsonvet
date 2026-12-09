@@ -345,11 +345,14 @@ fn help_and_version() {
         assert_eq!(code, 0);
         assert!(out.starts_with("Check JSON, I-JSON,"), "{flag}");
         assert!(!out.contains("--strict"), "{flag}");
-        // The help names every place a schema can come from.
-        assert!(
-            out.contains("schemas setting") && out.contains("local $schema"),
-            "{flag}"
-        );
+        for text in [
+            "schemas setting",
+            "local $schema or $schema URL",
+            "Skip project and personal settings, including remote-schemas.",
+            "Does not disable --schema-catalog.",
+        ] {
+            assert!(out.contains(text), "{flag}: {text}");
+        }
     }
     fs::create_dir(dir.join("folder.json")).expect("create a folder");
     assert_eq!(

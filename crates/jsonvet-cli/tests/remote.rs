@@ -129,7 +129,7 @@ fn without_an_own_prefix_a_schema_url_is_not_followed() {
 }
 
 #[test]
-fn a_json_lines_record_does_not_choose_a_remote_schema() {
+fn a_json_lines_record_does_not_choose_a_schema() {
     let path = setup(Some(OWN_CONFIG));
     std::fs::rename(
         path.join("project/server.json"),
@@ -138,6 +138,16 @@ fn a_json_lines_record_does_not_choose_a_remote_schema() {
     .expect("JSON Lines document");
     let result = run(&path, &["server.jsonl"]);
     assert!(result.status.success(), "{result:?}");
+    std::fs::write(path.join("project/local.json"), "false").expect("local schema");
+    std::fs::write(
+        path.join("project/server.jsonl"),
+        "{\"$schema\":\"local.json\"}\n{}\n",
+    )
+    .expect("JSON Lines with a local declaration");
+    for flags in [&[][..], &["--no-config"][..]] {
+        let result = run(&path, &[flags, &["server.jsonl"]].concat());
+        assert!(result.status.success(), "{flags:?} {result:?}");
+    }
     let _ = std::fs::remove_dir_all(path);
 }
 
@@ -203,6 +213,29 @@ fn an_unusable_remote_schema_is_a_note() {
         )),
         "{stderr}"
     );
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn a_document_selected_schema_does_not_quote_its_contents_in_diagnostics() {
+    let path = setup(Some(OWN_CONFIG));
+    for (schema, code) in [
+        (r#"{"type":"fixture-marker"}"#, 0),
+        (r#"{"const":"fixture-marker"}"#, 1),
+    ] {
+        seed(&path, SCHEMA, schema, true);
+        let result = run(&path, &["server.json"]);
+        let stdout = text(&result.stdout);
+        let stderr = text(&result.stderr);
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
+        if code == 0 {
+            assert!(stderr.contains("checked without a schema"), "{stderr}");
+        } else {
+            assert!(stdout.contains("error[schema]"), "{stdout}");
+        }
+        assert!(!stdout.contains("fixture-marker"), "{stdout}");
+        assert!(!stderr.contains("fixture-marker"), "{stderr}");
+    }
     let _ = std::fs::remove_dir_all(path);
 }
 
@@ -280,13 +313,25 @@ impl Server {
         }
     }
 
-    fn open(&mut self, path: &Path) -> String {
-        let file = path.join("project/server.json");
+    fn open(&mut self, file: &Path) -> String {
         let uri = format!("file://{}", file.display());
-        let text = std::fs::read_to_string(&file).expect("document");
+        let text = std::fs::read_to_string(file).expect("document");
         self.send(&serde_json::json!({"jsonrpc": "2.0", "method": "textDocument/didOpen",
             "params": {"textDocument": {"uri": uri, "languageId": "json", "version": 1, "text": text}}}));
         uri
+    }
+    /// All publications for a finished download precede this reply.
+    fn expect_no_more_diagnostics(&mut self) {
+        self.send(
+            &serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null}),
+        );
+        self.until(|message| {
+            assert!(
+                !is_diagnostics(message),
+                "unexpected publication: {message}"
+            );
+            message["id"] == 2
+        });
     }
 }
 
@@ -318,7 +363,7 @@ fn schema_errors(message: &serde_json::Value) -> usize {
 fn the_language_server_checks_against_a_cached_remote_schema() {
     let path = setup(Some(OWN_CONFIG));
     let mut server = Server::start(&path);
-    server.open(&path);
+    server.open(&path.join("project/server.json"));
     let published = server.until(is_diagnostics);
     assert_eq!(schema_errors(&published), 1, "{published}");
     drop(server);
@@ -343,26 +388,147 @@ fn a_run_without_prefixes_needs_no_cache_folder() {
 
 #[cfg(unix)]
 #[test]
+fn the_language_server_finds_a_cached_remote_schema_after_an_unfinished_member() {
+    let path = setup(Some(OWN_CONFIG));
+    seed(
+        &path,
+        SCHEMA,
+        r#"{"properties":{"port":{"title":"Server port"}}}"#,
+        true,
+    );
+    let mut server = Server::start(&path);
+    let file = path.join("project/server.json");
+    for (first, expected) in [
+        ("", Some("Server port")),
+        (r#""$schema":false,"#, None),
+        (r#""$schema":"https://elsewhere.test/first.json","#, None),
+    ] {
+        let text = format!(r#"{{"port": ,{first}"$schema":"{SCHEMA}#fragment"}}"#);
+        std::fs::write(&file, text).expect("document");
+        let uri = server.open(&file);
+        let before = server.until(is_diagnostics);
+        assert!(
+            before["params"]["diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .iter()
+                .any(|d| d["code"] == "syntax")
+        );
+        server.send(
+            &serde_json::json!({"jsonrpc":"2.0","id":3,"method":"textDocument/hover",
+            "params":{"textDocument":{"uri":uri},"position":{"line":0,"character":3}}}),
+        );
+        let hover = server.until(|message| message["id"] == 3);
+        assert_eq!(
+            hover
+                .pointer("/result/contents/value")
+                .and_then(serde_json::Value::as_str),
+            expected,
+            "{hover}"
+        );
+        server.send(
+            &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didClose",
+            "params":{"textDocument":{"uri":uri}}}),
+        );
+        server.until(is_diagnostics);
+    }
+    drop(server);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_language_server_replaces_a_fresh_unusable_cached_schema() {
+    let url = "https://schemas.example.test/json";
+    let path = setup(Some(
+        "remote-schemas = [\"https://schemas.example.test/\"]\n",
+    ));
+    seed(&path, url, r#"{"type":"unknown"}"#, true);
+    let file = path.join("project/server.json");
+    std::fs::write(&file, format!(r#"{{"$schema":"{url}"}}"#)).expect("document");
+    let mut server = Server::start(&path);
+    let uri = server.open(&file);
+    assert_eq!(server.until(is_diagnostics)["params"]["uri"], uri);
+    let refreshed =
+        server.until(|message| is_diagnostics(message) || message["method"] == "window/logMessage");
+    assert_eq!(refreshed["params"]["uri"], uri, "{refreshed}");
+    assert_eq!(schema_errors(&refreshed), 0);
+    server.expect_no_more_diagnostics();
+    drop(server);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[cfg(unix)]
+#[test]
 fn the_language_server_rechecks_an_open_file_after_refreshing_its_schema() {
     // The test transport serves a JSON object with no schema keywords at /json.
     let url = "https://schemas.example.test/json";
     let path = setup(Some(
         "remote-schemas = [\"https://schemas.example.test/\"]\n",
     ));
-    seed(&path, url, r#"{"type":"integer"}"#, false);
-    std::fs::write(
-        path.join("project/server.json"),
-        format!(r#"{{"$schema":"{url}"}}"#),
-    )
-    .expect("document");
+    let schema = r#"{"type":"integer"}"#;
+    let document = format!(r#"{{"$schema":"{url}"}}"#);
+    let first = path.join("project/first.json");
+    let second = path.join("project/second.json");
+    std::fs::write(&first, &document).expect("first document");
+    std::fs::write(&second, &document).expect("second document");
+    seed(&path, url, schema, true);
     let mut server = Server::start(&path);
-    server.open(&path);
+    let unrelated = path.join("project/unrelated.json");
+    std::fs::write(&unrelated, "{}").expect("unrelated document");
+    let other_uri = server.open(&unrelated);
+    assert_eq!(server.until(is_diagnostics)["params"]["uri"], other_uri);
+    let first_uri = server.open(&first);
+    assert_eq!(schema_errors(&server.until(is_diagnostics)), 1);
+    // The first document stays open across cache expiry. Opening the second triggers the refresh.
+    seed(&path, url, schema, false);
+    let second_uri = server.open(&second);
     let before = server.until(is_diagnostics);
-    let after =
-        server.until(|message| is_diagnostics(message) || message["method"] == "window/logMessage");
+    assert_eq!(before["params"]["uri"], second_uri);
     assert_eq!(schema_errors(&before), 1, "{before}");
-    assert!(is_diagnostics(&after), "{after}");
-    assert_eq!(schema_errors(&after), 0, "{after}");
+    let mut expected = std::collections::BTreeSet::from([first_uri, second_uri]);
+    while !expected.is_empty() {
+        let after = server
+            .until(|message| is_diagnostics(message) || message["method"] == "window/logMessage");
+        assert!(is_diagnostics(&after), "{after}");
+        assert!(
+            expected.remove(after["params"]["uri"].as_str().expect("URI")),
+            "{after}"
+        );
+        assert_eq!(schema_errors(&after), 0, "{after}");
+    }
+    server.expect_no_more_diagnostics();
+    drop(server);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_language_server_logs_a_failed_refresh_and_keeps_stale_diagnostics() {
+    // The test transport serves plain text here, which cannot compile as a schema.
+    let url = "https://schemas.example.test/robots.txt";
+    let path = setup(Some(
+        "remote-schemas = [\"https://schemas.example.test/\"]\n",
+    ));
+    seed(&path, url, r#"{"type":"integer"}"#, false);
+    let file = path.join("project/server.json");
+    std::fs::write(&file, format!(r#"{{"$schema":"{url}"}}"#)).expect("document");
+    let mut server = Server::start(&path);
+    server.open(&file);
+    assert_eq!(schema_errors(&server.until(is_diagnostics)), 1);
+    let logged = server.until(|message| {
+        assert!(!is_diagnostics(message), "{message}");
+        message["method"] == "window/logMessage"
+    });
+    assert_eq!(logged["params"]["type"], 2);
+    assert!(
+        logged["params"]["message"]
+            .as_str()
+            .expect("message")
+            .contains(url),
+        "{logged}"
+    );
+    server.expect_no_more_diagnostics();
     drop(server);
     let _ = std::fs::remove_dir_all(path);
 }

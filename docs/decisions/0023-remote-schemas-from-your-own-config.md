@@ -29,7 +29,7 @@ Argued, not measured.
 
 The third option. `remote-schemas` lists HTTPS URL prefixes. A prefix ending in `/` allows every
 URL below it, any other only itself. The host is compared exactly, so a user name in the URL or a
-longer host name does not match, and a dot segment, also percent-encoded, never matches. Every
+longer host name does not match. Dot segments and escaped path separators never match. Every
 redirect must also stay under a prefix.
 
 The allowlist holds for the whole run, read from `--config FILE` or else from your own config
@@ -37,20 +37,23 @@ file, also where a project config file applies to a file. `--no-config` allows n
 
 A document's top-level `$schema` URL under a prefix comes before the catalog, as a local `$schema`
 does. Downloads reuse the catalog's HTTPS client, limits and seven-day cache, in a cache folder of
-their own. A remote schema that cannot be used is a note, as in
+their own. A failed origin does not stop lookups at other origins or in the catalog. A remote
+schema that cannot be used is a note, as in
 [0021](0021-unusable-catalog-schema-is-a-note.md), and the file is checked without a schema.
+Diagnostics do not quote the selected schema's contents, as with a local `$schema` path.
 External `$ref`s stay unsupported.
 
 The language server never waits for the network. It uses a single background worker and a
 bounded queue to refresh missing or stale copies. The worker checks the current allowlist before
-each download. A full queue lets checks continue using what is cached and leaves refused URLs
-eligible for a later check. See [remote schemas](../usage.md#remote-schemas) for the limits.
+each download. A full queue lets checks continue using what is cached. When a download finishes,
+the worker can take URLs that open files still need. Successful downloads recheck only the open
+files that selected that URL. See [remote schemas](../usage.md#remote-schemas) for the limits.
 
 ## Consequences
 
-No new dependency. Users with `remote-schemas` set read their own config file on every run, also
-where a project config file applies, so an error in it stops those runs too. A run with prefixes
-reads each file that holds `$schema` before checking it, as a catalog run reads every file.
+No new dependency. Checks also read the user's own config when a project config file applies.
+An error in the user's config stops those runs too. With remote prefixes set, jsonvet looks for a
+`$schema` URL before checking a file.
 
 ## Confirmation
 

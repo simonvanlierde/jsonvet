@@ -13,6 +13,7 @@ use toml::Table;
 use toml::de::{DeTable, DeValue};
 
 use crate::args::ConfigSource;
+use crate::catalog::RemotePrefix;
 use crate::glob::{self, Glob, Target};
 use crate::messages;
 use crate::output::printable;
@@ -151,7 +152,7 @@ pub(crate) struct Settings {
     /// The URL prefixes a document's `$schema` may be downloaded from, as
     /// [`crate::catalog::remote_prefix`] gives them: only in the user's own config file or one
     /// named with `--config`, never in a project's (ADR 0023).
-    pub(crate) remote_schemas: Vec<String>,
+    pub(crate) remote_schemas: Vec<RemotePrefix>,
 }
 
 /// The `[format]` table: what `jsonvet fmt` is told to do, where a key is set.
@@ -538,7 +539,7 @@ impl Resolver {
     /// The URL prefixes a document's `$schema` may be downloaded from, for the whole run: from
     /// the file `--config` names, or else from the user's own config file, even where a project
     /// config file applies. `--no-config` allows none.
-    pub(crate) fn remote_schemas(&mut self) -> Result<Vec<String>, String> {
+    pub(crate) fn remote_schemas(&mut self) -> Result<Vec<RemotePrefix>, String> {
         Ok(match &self.fixed {
             Some(fixed) => fixed.remote_schemas.clone(),
             None => self.user()?.remote_schemas.clone(),
@@ -885,7 +886,7 @@ fn remote_prefixes(
     here: usize,
     root: Option<&Path>,
     at: &dyn Fn(usize, &dyn std::fmt::Display) -> String,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<RemotePrefix>, String> {
     if root.is_some() {
         return Err(at(here, &messages::text("config.remote-schemas-project")));
     }

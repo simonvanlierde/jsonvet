@@ -17,7 +17,9 @@ use crate::{
     catalog::{CachedMatch, Catalog, remote_allowed},
     lock, messages,
     output::printable,
-    print, read, settings, walk,
+    print, read,
+    settings::{self, Settings},
+    walk,
 };
 
 pub(crate) fn run(file: &OsStr, mut args: Args, out: impl Write) -> Result<u8, String> {
@@ -31,10 +33,14 @@ pub(crate) fn run(file: &OsStr, mut args: Args, out: impl Write) -> Result<u8, S
         std::mem::take(&mut args.settings),
     )?));
     let discovered = discover(path, &resolver)?;
-    let explicit = policy(path, &text, &args, &mut lock(&resolver))?;
+    let mut resolver = lock(&resolver);
+    let settings = resolver.for_file(path)?;
+    let remote = resolver.remote_schemas()?;
+    let explicit = policy(path, &text, &args, &resolver, &settings, &remote);
     let report = match discovered {
         Ok(found) => {
-            let walked = policy(&found, &text, &args, &mut lock(&resolver))?;
+            let settings = resolver.for_file(&found)?;
+            let walked = policy(&found, &text, &args, &resolver, &settings, &remote);
             if walked == explicit {
                 messages::fill("inspect.both", &[("policy", &explicit)])
             } else {
@@ -102,8 +108,14 @@ fn discover(
     }))
 }
 
-fn policy(path: &Path, text: &str, args: &Args, resolver: &mut Resolver) -> Result<String, String> {
-    let settings = resolver.for_file(path)?;
+fn policy(
+    path: &Path,
+    text: &str,
+    args: &Args,
+    resolver: &Resolver,
+    settings: &Settings,
+    remote: &[crate::catalog::RemotePrefix],
+) -> String {
     let name = path.to_string_lossy();
     let (dialect, pattern) = settings.dialect_for(&name, text);
     let source = match pattern {
@@ -120,18 +132,17 @@ fn policy(path: &Path, text: &str, args: &Args, resolver: &mut Resolver) -> Resu
         .source
         .as_deref()
         .map_or_else(|| messages::text("inspect.none").to_owned(), shown);
-    let schema = match configured_schema(args.schema.as_deref(), &settings, path.as_os_str()) {
+    let schema = match configured_schema(args.schema.as_deref(), settings, path.as_os_str()) {
         Some(ConfiguredSchema::Explicit(path)) => source_for(&shown(path), "--schema"),
         Some(ConfiguredSchema::Config(entry)) => {
             source_for(&shown(&entry.schema), messages::text("inspect.config"))
         }
         None => {
             let config = settings.config(&name, dialect);
-            let remote = resolver.remote_schemas()?;
             let remote = (!remote.is_empty())
-                .then(|| schema_url(&name, text, &settings))
+                .then(|| schema_url(&name, text, settings))
                 .flatten()
-                .filter(|url| remote_allowed(&remote, url).is_ok());
+                .filter(|url| remote_allowed(remote, url).is_ok());
             let root = |path: &Path| resolver.root(path);
             let own = || own_policy(&name, text, &config, &root);
             let declared = if dialect == Dialect::JsonLines {
@@ -145,28 +156,17 @@ fn policy(path: &Path, text: &str, args: &Args, resolver: &mut Resolver) -> Resu
                     source_for(&printable(url), messages::text("inspect.remote"))
                 }
                 (OwnPolicy::Absent, None) if args.schema_catalog => {
-                    match Catalog::new(true, Vec::new())
-                        .ok()
-                        .and_then(|catalog| catalog.cached_match(&name))
-                    {
+                    match Catalog::new(true, Vec::new()).cached_match(&name) {
                         Some(CachedMatch::Url(url)) => {
                             let url = url.split(['?', '#']).next().unwrap_or_default();
                             source_for(&printable(url), messages::text("inspect.catalog"))
                         }
                         Some(result @ (CachedMatch::NoMatch | CachedMatch::Blocked)) => {
-                            // A catalog miss sends JSON Lines through the check's local resolver.
-                            let local = if dialect == Dialect::JsonLines {
-                                own()
+                            if matches!(result, CachedMatch::Blocked) {
+                                no_schema(messages::text("inspect.catalog-blocked"))
                             } else {
-                                OwnPolicy::Absent
-                            };
-                            local_schema(local, args.require_schema_files).unwrap_or_else(|| {
-                                if matches!(result, CachedMatch::Blocked) {
-                                    no_schema(messages::text("inspect.catalog-blocked"))
-                                } else {
-                                    no_schema(messages::text("inspect.catalog-no-match"))
-                                }
-                            })
+                                no_schema(messages::text("inspect.catalog-no-match"))
+                            }
                         }
                         None => messages::text("inspect.catalog-unknown").to_owned(),
                     }
@@ -181,7 +181,7 @@ fn policy(path: &Path, text: &str, args: &Args, resolver: &mut Resolver) -> Resu
             }
         }
     };
-    Ok(messages::fill(
+    messages::fill(
         "inspect.policy",
         &[
             ("config", &config_file),
@@ -189,7 +189,7 @@ fn policy(path: &Path, text: &str, args: &Args, resolver: &mut Resolver) -> Resu
             ("source", &source),
             ("schema", &schema),
         ],
-    ))
+    )
 }
 
 fn local_schema(own: OwnPolicy, require_schema_files: bool) -> Option<String> {

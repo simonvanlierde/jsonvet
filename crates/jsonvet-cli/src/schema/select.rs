@@ -89,8 +89,8 @@ pub(crate) fn jobs(
 /// A schema, or why it cannot be used.
 pub(crate) type Loaded = Result<Arc<Schema>, String>;
 
-/// The schemas `--schema`, config files and `$schema` keys name, each read once, by canonical
-/// path and whether its errors are quiet.
+/// Local schemas are cached by canonical path and whether their errors are quiet. Downloaded
+/// schemas are cached by source and URL.
 #[derive(Default)]
 pub(crate) struct Schemas {
     loaded: Mutex<HashMap<(SchemaKey, bool), Loaded>>,
@@ -148,7 +148,13 @@ impl OwnSchemaFile {
 #[derive(Eq, Hash, PartialEq)]
 enum SchemaKey {
     Local(PathBuf),
-    Catalog(String),
+    Download(DownloadSource, String),
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub(crate) enum DownloadSource {
+    Catalog,
+    Remote,
 }
 
 impl Schemas {
@@ -178,34 +184,33 @@ impl Schemas {
         quiet: bool,
         load: impl FnOnce(&dyn Fn(usize) -> Result<(), String>) -> Result<Schema, String>,
     ) -> Loaded {
-        self.get_named(path, quiet, false, load)
+        let canonical = std::fs::canonicalize(path)
+            .or_else(|_| std::path::absolute(path))
+            .unwrap_or_else(|_| path.to_owned());
+        self.get_named(SchemaKey::Local(canonical), path, quiet, load)
     }
 
-    /// Catalog URLs occupy a separate namespace from paths that spell the same text.
-    pub(crate) fn get_catalog(
+    pub(crate) fn get_download(
         &self,
+        source: DownloadSource,
         url: &str,
         load: impl FnOnce(&dyn Fn(usize) -> Result<(), String>) -> Result<Schema, String>,
     ) -> Loaded {
-        self.get_named(Path::new(url), false, true, load)
+        self.get_named(
+            SchemaKey::Download(source, url.to_owned()),
+            Path::new(url),
+            false,
+            load,
+        )
     }
 
     fn get_named(
         &self,
+        key: SchemaKey,
         path: &Path,
         quiet: bool,
-        catalog: bool,
         load: impl FnOnce(&dyn Fn(usize) -> Result<(), String>) -> Result<Schema, String>,
     ) -> Loaded {
-        let key = if catalog {
-            SchemaKey::Catalog(path.to_string_lossy().into_owned())
-        } else {
-            SchemaKey::Local(
-                std::fs::canonicalize(path)
-                    .or_else(|_| std::path::absolute(path))
-                    .unwrap_or_else(|_| path.to_owned()),
-            )
-        };
         // A poisoned lock still holds every schema read.
         let mut loaded = self
             .loaded
@@ -299,9 +304,8 @@ impl Schemas {
     }
 }
 
-/// The local schema path a file's `$schema` names, and the offset of its value, found as the
-/// file's events come in: a string member of the top-level object that is no URL. Document URLs
-/// are never followed. It keeps no event, so the file's memory stays its text.
+/// A file's top-level `$schema` declaration, found as the parser emits events. Only the
+/// declaration is kept, so no event has to outlive its callback.
 #[derive(Default)]
 struct OwnSchema {
     /// How many levels under the top-level object the events are, once it opens.
@@ -328,13 +332,27 @@ pub(crate) fn names_local_schema(name: &str, text: &str, settings: &Settings) ->
 /// The URL a document's top-level `$schema` names, if any, without its fragment. JSON Lines holds
 /// many documents, so none applies.
 pub(crate) fn schema_url(name: &str, text: &str, settings: &Settings) -> Option<String> {
+    declared_url(name, text, settings, false)
+}
+
+/// Find the same URL while an earlier member of the editor buffer is unfinished.
+pub(crate) fn editor_schema_url(name: &str, text: &str, settings: &Settings) -> Option<String> {
+    declared_url(name, text, settings, true)
+}
+
+fn declared_url(name: &str, text: &str, settings: &Settings, editor: bool) -> Option<String> {
     let config = settings.config_for(name, text);
     // `may_name_a_path` is true for every escape that may spell the key.
     let named = memmem::find(text.as_bytes(), b"$schema").is_some() || may_name_a_path(text);
     if config.dialect() == Dialect::JsonLines || !named {
         return None;
     }
-    parse_own(text, &config).1.url
+    let (report, own) = parse_own(text, &config);
+    if editor && !own.done && has_syntax_error(&report) {
+        let (_, declared) = jsonvet::editor_schema(text, config.dialect())?;
+        return remote_url(&declared);
+    }
+    own.url
 }
 
 /// Whether the pre-scan [`may_name_a_path`] would skip a document that does name a local schema:
@@ -393,8 +411,7 @@ impl OwnSchema {
             if let EventKind::String(path) = &event.kind {
                 // A fragment points into the schema, as in `s.json#`; the file is the same.
                 self.found = local_path(event.offset, path);
-                let url = path.split_once('#').map_or(&**path, |(url, _)| url);
-                self.url = is_url(url).then(|| url.to_owned());
+                self.url = remote_url(path);
             }
             return;
         }
@@ -411,6 +428,11 @@ impl OwnSchema {
             _ => {}
         }
     }
+}
+
+fn remote_url(declared: &str) -> Option<String> {
+    let url = declared.split_once('#').map_or(declared, |(url, _)| url);
+    is_url(url).then(|| url.to_owned())
 }
 
 fn local_path(offset: usize, path: &str) -> Option<(usize, String)> {
@@ -494,6 +516,9 @@ pub(crate) fn check_own_schema<'t>(
     parts: usize,
 ) -> (Checked<'t>, Option<SelectedSchema>) {
     let config = settings.config_for(name, text);
+    if config.dialect() == Dialect::JsonLines {
+        return (check(name, text, settings, None, parts, None), None);
+    }
     // With the file's own depth limit, so a file with no usable `$schema` gets the report a
     // plain check gives, without a second parse.
     let (report, own) = parse_own(text, &config);
@@ -574,7 +599,7 @@ pub(crate) fn check_own_schema<'t>(
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{Schema, Schemas, Settings};
+    use super::{DownloadSource, Schema, Schemas, Settings};
 
     #[test]
     fn incomplete_schema_is_watched_without_compiling_for_diagnostics() {
@@ -638,31 +663,39 @@ mod tests {
         // A catalog load may parse a cached, a fetched and a stale body; only the one it keeps
         // stays counted.
         let schemas = Schemas::default();
-        let loaded = schemas.get_catalog("https://json.schemastore.org/x.json", |admit| {
-            admit(600)?;
-            admit(600)?;
-            Schema::load_text(
-                std::path::Path::new("x.json"),
-                "{}",
-                &Settings::default(),
-                false,
-                admit,
-            )
-        });
+        let loaded = schemas.get_download(
+            DownloadSource::Catalog,
+            "https://json.schemastore.org/x.json",
+            |admit| {
+                admit(600)?;
+                admit(600)?;
+                Schema::load_text(
+                    std::path::Path::new("x.json"),
+                    "{}",
+                    &Settings::default(),
+                    false,
+                    admit,
+                )
+            },
+        );
         assert_eq!(loaded.err(), None);
         assert!(schemas.over().is_ok());
         assert!(
             schemas
-                .get_catalog("https://json.schemastore.org/y.json", |admit| {
-                    admit(super::RUN_PATTERNS)?;
-                    Schema::load_text(
-                        std::path::Path::new("y.json"),
-                        "{}",
-                        &Settings::default(),
-                        false,
-                        admit,
-                    )
-                })
+                .get_download(
+                    DownloadSource::Catalog,
+                    "https://json.schemastore.org/y.json",
+                    |admit| {
+                        admit(super::RUN_PATTERNS)?;
+                        Schema::load_text(
+                            std::path::Path::new("y.json"),
+                            "{}",
+                            &Settings::default(),
+                            false,
+                            admit,
+                        )
+                    }
+                )
                 .is_ok()
         );
     }

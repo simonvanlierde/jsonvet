@@ -111,15 +111,15 @@ fn serve(connection: &Connection) -> Result<bool, String> {
     // the changes already sent and checks only the last text of each document.
     let (queue_in, receiver) = mpsc::channel();
     let input = connection.receiver.clone();
-    // The download worker can hold the queue too, so the end of input says so itself.
     client.downloads.queue = Some(queue_in.clone());
     std::thread::spawn(move || {
-        let _ = input.iter().try_for_each(|message| queue_in.send(message));
-        let end = Notification::new(INPUT_END.to_owned(), Value::Null);
-        let _ = queue_in.send(Message::Notification(end));
+        let _ = input
+            .iter()
+            .try_for_each(|message| queue_in.send(Event::Client(message)));
+        let _ = queue_in.send(Event::InputEnd);
     });
     let mut queue = VecDeque::new();
-    let mut documents = HashMap::new();
+    let mut documents = HashMap::<String, Document>::new();
     let mut revision = 0;
     let mut shut_down = false;
     let (mut schema_paths, mut watch_revision) = (BTreeSet::new(), 0);
@@ -128,65 +128,58 @@ fn serve(connection: &Connection) -> Result<bool, String> {
         match message {
             // After shutdown the protocol allows only `exit`: refuse requests, a second shutdown
             // too, and drop the rest.
-            Message::Request(request) if shut_down => {
+            Event::Client(Message::Request(request)) if shut_down => {
                 send(Message::Response(Response::new_err(
                     request.id,
                     ErrorCode::InvalidRequest as i32,
                     "the server is shutting down".to_owned(),
                 )))?;
             }
-            Message::Request(request) if request.method == "shutdown" => {
+            Event::Client(Message::Request(request)) if request.method == "shutdown" => {
                 shut_down = true;
                 client.downloads = Downloads::default();
                 send(Message::Response(Response::new_ok(request.id, Value::Null)))?;
             }
-            Message::Request(request) => {
+            Event::Client(Message::Request(request)) => {
                 send(Message::Response(answer(&request, &documents, &client)))?;
             }
-            Message::Notification(note) if note.method == "exit" => return Ok(shut_down),
-            Message::Notification(note) if note.method == INPUT_END => break,
-            Message::Notification(_) if shut_down => {}
-            // A schema download ended: every open document again with the copy now cached.
-            Message::Notification(note) if note.method == DOWNLOADED => {
-                if let Some(error) = note.params.get("error") {
-                    send(Message::Notification(Notification::new(
-                        "window/logMessage".to_owned(),
-                        json!({ "type": 2, "message": error }),
-                    )))?;
-                } else {
-                    for document in documents.values_mut() {
-                        document.scans = Scans::default();
-                    }
-                    recheck_all(&mut documents, &client).try_for_each(send)?;
-                }
+            Event::Client(Message::Notification(note)) if note.method == "exit" => {
+                return Ok(shut_down);
+            }
+            Event::InputEnd => break,
+            Event::Client(Message::Notification(_)) | Event::Downloaded { .. } if shut_down => {}
+            Event::Downloaded { url, result } => {
+                after_download(&url, result, &mut documents, &client).try_for_each(send)?;
             }
             // A settings file or a workspace folder changed: every open document again, unless
             // another settings change waits.
-            Message::Notification(note)
+            Event::Client(Message::Notification(note))
                 if note.method == "workspace/didChangeWatchedFiles"
                     || note.method == "workspace/didChangeWorkspaceFolders" =>
             {
                 if let Some(event) = note.params.get("event") {
                     move_roots(&mut client.roots, event);
                 }
-                // Before the superseded check: requests queued in between must not see the old
-                // settings' fixes.
-                for document in documents.values_mut() {
-                    document.scans = Scans::default();
-                }
+                // Requests between superseding changes must not see the old settings' fixes.
                 if superseded(&note, &queue) {
+                    for document in documents.values_mut() {
+                        document.scans = Scans::default();
+                    }
                     continue;
                 }
-                recheck_all(&mut documents, &client).try_for_each(send)?;
+                documents
+                    .iter_mut()
+                    .filter_map(|(uri, document)| recheck(uri, document, &client))
+                    .try_for_each(send)?;
             }
-            Message::Notification(note) => {
+            Event::Client(Message::Notification(note)) => {
                 let superseded = superseded(&note, &queue);
                 let update = update(&note, &mut documents, &mut revision, &client, superseded);
                 if let Some(published) = update {
                     send(Message::Notification(published))?;
                 }
             }
-            Message::Response(response) => refused(response).map_or(Ok(()), send)?,
+            Event::Client(Message::Response(response)) => refused(response).map_or(Ok(()), send)?,
         }
         for request in schema_watches(&params, &documents, &mut schema_paths, &mut watch_revision) {
             send(Message::Request(request))?;
@@ -332,10 +325,10 @@ fn exact_glob(path: &Path) -> String {
 /// Whether a message waiting in `queue` makes the check `note` asks for moot: a later change or
 /// close of the same document, or a later change to the watched files, which checks every
 /// document again.
-fn superseded(note: &Notification, queue: &VecDeque<Message>) -> bool {
+fn superseded(note: &Notification, queue: &VecDeque<Event>) -> bool {
     let uri = |note: &Notification| note.params.pointer("/textDocument/uri").cloned();
     queue.iter().any(|message| {
-        let Message::Notification(later) = message else {
+        let Event::Client(Message::Notification(later)) = message else {
             return false;
         };
         match (note.method.as_str(), later.method.as_str()) {
@@ -376,40 +369,60 @@ struct Client {
     downloads: Downloads,
 }
 
-/// The message a download thread sends the server's own queue when it ends: params `error` if
-/// it failed.
-const DOWNLOADED: &str = "jsonvet/downloaded";
-
-/// The message the input thread queues once the client's input ends.
-const INPUT_END: &str = "jsonvet/inputEnd";
+/// Only the input thread forwards protocol messages. Download results come from the worker.
+#[derive(Debug)]
+enum Event {
+    Client(Message),
+    Downloaded {
+        url: String,
+        result: Result<(), String>,
+    },
+    InputEnd,
+}
 
 /// Background downloads of `remote-schemas` URLs, so a slow host never holds up an answer.
 #[derive(Default)]
 struct Downloads {
     /// The server's own message queue, which hears when a download ends: none in most tests.
-    queue: Option<mpsc::Sender<Message>>,
-    worker: OnceCell<Option<DownloadWorker>>,
+    queue: Option<mpsc::Sender<Event>>,
+    worker: OnceCell<DownloadWorker>,
+    reported_start_error: Cell<bool>,
     /// Only accepted URLs count as tried. A full queue can turn a URL away temporarily.
     tried: RefCell<std::collections::HashSet<String>>,
 }
 
 impl Downloads {
-    fn start(&self, url: &str) {
+    /// Whether this URL has been accepted, including an earlier request for the same URL.
+    fn start(&self, url: &str) -> bool {
         let mut tried = self.tried.borrow_mut();
         if tried.contains(url) {
-            return;
+            return true;
         }
-        let worker = self.worker.get_or_init(|| {
-            let queue = self.queue.clone()?;
-            DownloadWorker::new(queue, |url| {
+        let worker = self.worker.get().or_else(|| {
+            let queue = self.queue.as_ref()?;
+            match DownloadWorker::new(queue.clone(), |url| {
                 download_schema(settings::user_config_path().as_deref(), url)
-            })
+            }) {
+                Ok(worker) => Some(self.worker.get_or_init(|| worker)),
+                Err(error) => {
+                    // A later check can retry. Only the first failure reaches the client log.
+                    if !self.reported_start_error.replace(true) {
+                        let _ = queue.send(Event::Downloaded {
+                            url: url.to_owned(),
+                            result: Err(error.to_string()),
+                        });
+                    }
+                    None
+                }
+            }
         });
         if let Some(worker) = worker
             && worker.jobs.try_send(url.to_owned()).is_ok()
         {
             tried.insert(url.to_owned());
+            return true;
         }
+        false
     }
 }
 
@@ -422,38 +435,24 @@ struct DownloadWorker {
 
 impl DownloadWorker {
     fn new(
-        queue: mpsc::Sender<Message>,
+        queue: mpsc::Sender<Event>,
         download: impl Fn(&str) -> Result<(), String> + Send + 'static,
-    ) -> Option<Self> {
+    ) -> std::io::Result<Self> {
         let (jobs, pending) = mpsc::sync_channel::<String>(PENDING_DOWNLOADS);
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopped);
-        std::thread::Builder::new()
-            .spawn(move || {
-                while let Ok(url) = pending.recv() {
-                    if stop.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let params = match download(&url) {
-                        Ok(()) => json!({}),
-                        Err(error) => json!({ "error": messages::fill(
-                            "remote.download",
-                            &[("url", &url), ("error", &error)],
-                        ) }),
-                    };
-                    if queue
-                        .send(Message::Notification(Notification::new(
-                            DOWNLOADED.to_owned(),
-                            params,
-                        )))
-                        .is_err()
-                    {
-                        break;
-                    }
+        std::thread::Builder::new().spawn(move || {
+            while let Ok(url) = pending.recv() {
+                if stop.load(Ordering::Relaxed) {
+                    break;
                 }
-            })
-            .ok()?;
-        Some(Self { jobs, stopped })
+                let result = download(&url);
+                if queue.send(Event::Downloaded { url, result }).is_err() {
+                    break;
+                }
+            }
+        })?;
+        Ok(Self { jobs, stopped })
     }
 }
 
@@ -526,20 +525,45 @@ impl Client {
     }
 }
 
-/// Checks every open document again, after a settings file or workspace folder changed, and
-/// gives the diagnostics to publish for each.
-fn recheck_all<'a>(
+/// A finished job frees a queue slot, including when its schema could not be downloaded.
+fn after_download<'a>(
+    url: &'a str,
+    result: Result<(), String>,
     documents: &'a mut HashMap<String, Document>,
     client: &'a Client,
 ) -> impl Iterator<Item = Message> + 'a {
-    documents.iter_mut().filter_map(|(uri, document)| {
-        let path = path_of(uri)?;
-        let (diagnostics, schemas, editor) = diagnostics(uri, &path, &document.text, client);
-        document.scans.editor = OnceCell::from(editor);
-        document.schemas = schemas;
-        let version = document.version.clone();
-        Some(Message::Notification(publish(uri, version, diagnostics)))
-    })
+    let refreshed = result.is_ok();
+    let log = result.err().map(|error| {
+        let message = messages::fill("remote.download", &[("url", &url), ("error", &error)]);
+        Message::Notification(Notification::new(
+            "window/logMessage".to_owned(),
+            json!({ "type": 2, "message": message }),
+        ))
+    });
+    log.into_iter()
+        .chain(documents.iter_mut().filter_map(move |(uri, document)| {
+            let remote = document.scans.remote.as_mut()?;
+            if refreshed && remote.url == url {
+                return recheck(uri, document, client);
+            }
+            if remote.retry {
+                remote.retry = !client.downloads.start(&remote.url);
+            }
+            None
+        }))
+}
+
+/// Refresh the diagnostics and request data for a document whose settings or schema changed.
+fn recheck(uri: &str, document: &mut Document, client: &Client) -> Option<Message> {
+    let path = path_of(uri)?;
+    let (diagnostics, schemas, scans) = diagnostics(uri, &path, &document.text, client);
+    document.scans = scans;
+    document.schemas = schemas;
+    Some(Message::Notification(publish(
+        uri,
+        document.version.clone(),
+        diagnostics,
+    )))
 }
 
 /// An open document: its text and the client's version of it, if it gave one.
@@ -559,6 +583,13 @@ struct Scans {
     fixes: OnceCell<Option<(Config, Fixed)>>,
     problems: OnceCell<Vec<Problem>>,
     editor: OnceCell<Option<EditorSchema>>,
+    remote: Option<RemoteSchema>,
+}
+
+struct RemoteSchema {
+    url: String,
+    /// The worker queue was full when this document asked for a refresh.
+    retry: bool,
 }
 
 /// Keep `documents` in step with an open, change or close, and return the document's new
@@ -590,18 +621,14 @@ fn update(
             .as_str()?
             .to_owned();
             let path = path_of(&uri)?;
-            let (diagnostics, schemas, editor) = if superseded {
+            let (diagnostics, schemas, scans) = if superseded {
                 // Keep the last check's schemas, so their watches stay until the next check.
                 let schemas = documents.get(&uri).map(|document| document.schemas.clone());
-                (Vec::new(), schemas.unwrap_or_default(), None)
+                (Vec::new(), schemas.unwrap_or_default(), Scans::default())
             } else {
                 diagnostics(&uri, &path, &text, client)
             };
             *revision = revision.checked_add(1)?;
-            let mut scans = Scans::default();
-            if !superseded {
-                scans.editor = OnceCell::from(editor);
-            }
             let document = Document {
                 text,
                 version: version.clone(),
@@ -708,9 +735,10 @@ fn diagnostics(
     path: &Path,
     text: &str,
     client: &Client,
-) -> (Vec<Value>, BTreeSet<PathBuf>, Option<EditorSchema>) {
+) -> (Vec<Value>, BTreeSet<PathBuf>, Scans) {
     let lines = Lines::new(text, client.utf8);
     let schemas = RefCell::new(BTreeSet::new());
+    let mut remote = None;
     let checked = resolver(path, &client.roots).and_then(|r| {
         crate::check_file(
             path,
@@ -719,10 +747,18 @@ fn diagnostics(
             &|path| {
                 schemas.borrow_mut().insert(settings::lexical(path));
             },
-            &|url| client.downloads.start(url),
+            |url, fresh| {
+                let retry = !fresh && !client.downloads.start(&url);
+                remote = Some(RemoteSchema { url, retry });
+            },
         )
     });
     let schemas = schemas.into_inner();
+    let scans = |editor| Scans {
+        editor: OnceCell::from(editor),
+        remote,
+        ..Scans::default()
+    };
     let ((report, schema_errors), editor) = match checked {
         Ok(checked) => checked,
         Err(error) => {
@@ -734,7 +770,7 @@ fn diagnostics(
                     "message": error,
                 })],
                 schemas,
-                None,
+                scans(None),
             );
         }
     };
@@ -774,7 +810,7 @@ fn diagnostics(
         }
         diagnostics.push(diagnostic);
     }
-    (diagnostics, schemas, editor)
+    (diagnostics, schemas, scans(editor))
 }
 
 /// A resolver for the file at `path` that stops its config search at the workspace folder
@@ -4014,7 +4050,7 @@ mod tests {
                 &|path| {
                     observed.borrow_mut().push(path.to_owned());
                 },
-                &|_| {},
+                |_, _| {},
             )
             .expect("checked");
             assert!(!errors.is_empty(), "the outside schema is refused");
@@ -4674,18 +4710,21 @@ mod tests {
     fn background_downloads_do_not_start_concurrently() {
         use std::{cell::OnceCell, sync::mpsc, time::Duration};
 
-        let (queue, _ended) = mpsc::channel();
+        let (queue, ended) = mpsc::channel();
         let (started, observed) = mpsc::channel();
         let (resume, gate) = mpsc::sync_channel(0);
         let timeout = Duration::from_secs(5);
         let worker = super::DownloadWorker::new(queue, move |url| {
             started.send(url.to_owned()).expect("started");
             gate.recv_timeout(timeout).expect("release");
-            Ok(())
+            if url == "first" {
+                Err("failed".to_owned())
+            } else {
+                Ok(())
+            }
         });
-        assert!(worker.is_some());
         let downloads = super::Downloads {
-            worker: OnceCell::from(worker),
+            worker: OnceCell::from(worker.expect("worker started")),
             ..super::Downloads::default()
         };
         let next = || observed.recv_timeout(timeout).expect("download started");
@@ -4699,20 +4738,51 @@ mod tests {
         for i in 0..super::PENDING_DOWNLOADS {
             downloads.start(&format!("queued-{i}"));
         }
-        downloads.start("overflow");
-        assert!(!downloads.tried.borrow().contains("overflow"));
+        let retry = !downloads.start("overflow");
+        assert!(retry);
         assert_eq!(observed.try_recv(), Err(mpsc::TryRecvError::Empty));
 
-        for i in 0..super::PENDING_DOWNLOADS {
+        let client = super::Client {
+            downloads,
+            ..super::Client::from_params(&json!({}), false)
+        };
+        let document = super::Document {
+            text: "{}".to_owned(),
+            version: None,
+            revision: 1,
+            schemas: BTreeSet::new(),
+            scans: super::Scans {
+                remote: Some(super::RemoteSchema {
+                    url: "overflow".to_owned(),
+                    retry,
+                }),
+                ..super::Scans::default()
+            },
+        };
+        let mut documents =
+            std::collections::HashMap::from([("file:///waiting.json".to_owned(), document)]);
+        release();
+        assert_eq!(next(), "queued-0");
+        let super::Event::Downloaded { url, result } =
+            ended.recv_timeout(timeout).expect("failed download")
+        else {
+            panic!("expected download result");
+        };
+        let replies: Vec<_> =
+            super::after_download(&url, result, &mut documents, &client).collect();
+        assert!(
+            matches!(replies.as_slice(), [Message::Notification(note)] if note.method == "window/logMessage")
+        );
+        assert!(client.downloads.tried.borrow().contains("overflow"));
+
+        for i in 1..super::PENDING_DOWNLOADS {
             release();
             assert_eq!(next(), format!("queued-{i}"));
         }
-        // If the original overflow was dropped without marking the URL tried, it can now run.
-        downloads.start("overflow");
         release();
         assert_eq!(next(), "overflow");
-        downloads.start("abandoned on shutdown");
-        drop(downloads);
+        client.downloads.start("abandoned on shutdown");
+        drop(client);
         release();
         assert_eq!(
             observed.recv_timeout(timeout),
@@ -4733,22 +4803,21 @@ mod tests {
             }
         });
         let downloads = super::Downloads {
-            worker: OnceCell::from(worker),
+            worker: OnceCell::from(worker.expect("worker started")),
             ..super::Downloads::default()
         };
         let next = || match ended.recv_timeout(Duration::from_secs(10)) {
-            Ok(Message::Notification(note)) if note.method == super::DOWNLOADED => note.params,
+            Ok(super::Event::Downloaded { url, result }) => (url, result),
             other => panic!("{other:?}"),
         };
-        downloads.start("https://example.com/a.json");
-        assert_eq!(next(), json!({}));
-        downloads.start("https://example.com/a.json");
-        downloads.start("https://example.com/bad.json");
-        downloads.start("https://example.com/bad.json");
-        assert_eq!(
-            next(),
-            json!({"error": "cannot download https://example.com/bad.json: 404"})
-        );
+        let good = "https://example.com/a.json";
+        let bad = "https://example.com/bad.json";
+        downloads.start(good);
+        assert_eq!(next(), (good.to_owned(), Ok(())));
+        downloads.start(good);
+        downloads.start(bad);
+        downloads.start(bad);
+        assert_eq!(next(), (bad.to_owned(), Err("404".to_owned())));
         assert!(ended.recv_timeout(Duration::from_millis(200)).is_err());
     }
 
@@ -4768,30 +4837,6 @@ mod tests {
             error.contains("not under a remote-schemas prefix"),
             "{error}"
         );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_finished_download_checks_open_documents_again_and_a_failed_one_is_logged() {
-        let dir = folder("downloaded");
-        let (client, _) = Client::start(&json!({}));
-        client.open(&uri(&dir.join("a.json")), "{}");
-        client.notify(super::DOWNLOADED, json!({}));
-        let again = client.diagnostics();
-        assert_eq!(again["uri"], uri(&dir.join("a.json")));
-        client.notify(
-            super::DOWNLOADED,
-            json!({ "error": "cannot download x: 404" }),
-        );
-        let logged = loop {
-            if let Message::Notification(note) = receive(&client.connection)
-                && note.method == "window/logMessage"
-            {
-                break note.params;
-            }
-        };
-        assert_eq!(logged["message"], "cannot download x: 404");
-        client.stop();
         let _ = std::fs::remove_dir_all(dir);
     }
 }

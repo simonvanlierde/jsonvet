@@ -352,8 +352,7 @@ fn run_checked(
     let files = jobs(files, &shown, &settings_for, args.schema.as_deref(), &load)?;
     let remote = lock(&resolver).remote_schemas()?;
     let mut catalog = (args.schema_catalog || !remote.is_empty())
-        .then(|| catalog::Catalog::new(args.schema_catalog, remote))
-        .transpose()?;
+        .then(|| catalog::Catalog::new(args.schema_catalog, remote));
     let has_catalog = catalog.is_some();
     let look = look(args.format, args.color, terminal);
     let stdin_fix = *stdin_fix;
@@ -1184,13 +1183,13 @@ impl EditorSchema {
 /// `Err` is what ends such a run: a config file or schema that cannot be used.
 /// `on_schema` receives local schema dependencies, including missing ones and failed loads.
 /// A `$schema` URL under a `remote-schemas` prefix is never downloaded here: its cached copy is
-/// used, and `on_download` receives the URL when there is no fresh copy.
+/// used, and `on_remote` receives the selected URL and whether its cached copy is fresh.
 fn check_file<'t>(
     path: &Path,
     text: &'t str,
     mut resolver: Resolver,
     on_schema: &impl Fn(&Path),
-    on_download: &impl Fn(&str),
+    on_remote: impl FnOnce(String, bool),
 ) -> Result<(Checked<'t>, Option<EditorSchema>), String> {
     let remote = resolver.remote_schemas()?;
     let resolver = Mutex::new(resolver);
@@ -1216,14 +1215,12 @@ fn check_file<'t>(
     };
     let name = path.to_string_lossy();
     let remote = (!remote.is_empty() && schema.is_none())
-        .then(|| schema::select::schema_url(&name, text, settings))
+        .then(|| schema::select::editor_schema_url(&name, text, settings))
         .flatten()
         .filter(|url| catalog::remote_allowed(&remote, url).is_ok())
         .and_then(|url| {
             let cached = catalog::cached_remote(&remote, &url, &schemas);
-            if !cached.as_ref().is_some_and(|(_, fresh)| *fresh) {
-                on_download(&url);
-            }
+            on_remote(url, matches!(&cached, Some((Ok(_), true))));
             cached?.0.ok()
         });
     let (checked, selected) = match schema.as_ref().or(remote.as_ref()) {
@@ -1780,10 +1777,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_missing_allowed_schema_without_an_override_queues_a_download() {
+    fn an_editor_check_reports_the_selected_remote_schema_even_when_missing() {
         use crate::args::ConfigSource;
         use crate::settings::Resolver;
-        use std::cell::RefCell;
 
         let (dir, _) = any_schema("remote-queue");
         let file = dir.join("a.json");
@@ -1793,7 +1789,7 @@ mod tests {
         let allowed = format!("remote-schemas = [\"{prefix}\"]\n");
         let overridden =
             format!("{allowed}schemas = [{{ files = \"*.json\", schema = \"s.json\" }}]\n");
-        for (settings, target, queued) in [
+        for (settings, target, selected) in [
             ("", url.as_str(), false),
             (&allowed, "https://elsewhere.test/s.json", false),
             (&allowed, &url, true),
@@ -1807,15 +1803,13 @@ mod tests {
             )
             .expect("resolver");
             let text = format!(r#"{{"$schema":"{target}"}}"#);
-            let calls = RefCell::new(Vec::new());
-            super::check_file(&file, &text, resolver, &|_| {}, &|url| {
-                calls.borrow_mut().push(url.to_owned());
+            let mut observed = None;
+            super::check_file(&file, &text, resolver, &|_| {}, |url, fresh| {
+                assert!(!fresh, "the URL has no cached copy");
+                observed = Some(url);
             })
             .expect("file check");
-            assert_eq!(
-                calls.into_inner(),
-                if queued { vec![target] } else { vec![] }
-            );
+            assert_eq!(observed.as_deref(), selected.then_some(target));
         }
         let _ = std::fs::remove_dir_all(dir);
     }

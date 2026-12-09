@@ -138,6 +138,66 @@ fn explicit_configured_and_local_schemas_override_catalog() {
 }
 
 #[test]
+fn a_missing_cache_home_only_affects_selected_downloads() {
+    let path = setup();
+    std::fs::write(
+        path.join("own.toml"),
+        format!("remote-schemas = ['{SCHEMA}']"),
+    )
+    .expect("download settings");
+    std::fs::write(path.join("local.json"), "true").expect("local schema");
+    for name in ["one.json", "two.json"] {
+        std::fs::write(
+            path.join(name),
+            serde_json::json!({"$schema": SCHEMA}).to_string(),
+        )
+        .expect("document");
+    }
+    for fallback in [None, Some("relative-home")] {
+        for (args, code, notes) in [
+            (&["package.json"][..], 0, 0),
+            (&["--schema", "local.json", "one.json"], 0, 0),
+            (&["one.json", "two.json"], 0, 1),
+            (
+                &["--schema-catalog", "--schema", "local.json", "one.json"],
+                0,
+                0,
+            ),
+            (&["--schema-catalog", "one.json", "two.json"], 0, 1),
+            (&["--schema-catalog", "package.json"], 2, 0),
+        ] {
+            let mut command = common::jsonvet_command();
+            command
+                .current_dir(&path)
+                .env_remove("XDG_CACHE_HOME")
+                .env_remove("LOCALAPPDATA")
+                .env_remove("HOME")
+                .env_remove("JSONVET_LOCALE")
+                .env("LC_ALL", "C")
+                .args(["--config", "own.toml"])
+                .args(args);
+            if let Some(home) = fallback {
+                command.env("HOME", home).env("LOCALAPPDATA", home);
+            }
+            let result = command.output().expect("run jsonvet");
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert_eq!(result.status.code(), Some(code), "{args:?}: {stderr}");
+            assert_eq!(
+                stderr.matches("checked without a schema").count(),
+                notes,
+                "{args:?}: {stderr}"
+            );
+            assert_eq!(
+                stderr.contains("schema downloads need"),
+                notes == 1 || code == 2,
+                "{args:?}: {stderr}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
 fn catalog_precedence_uses_the_fixed_schema_declaration() {
     let path = setup();
     std::fs::write(path.join("local.json"), "{}\n").expect("local schema");
@@ -457,8 +517,7 @@ fn inspection_matches_the_json_lines_check_when_the_catalog_has_no_match() {
     );
     assert!(run(&path, &["--no-config", "other.jsonl"]).status.success());
     let checked = run(&path, &["--no-config", "--schema-catalog", "other.jsonl"]);
-    assert_eq!(checked.status.code(), Some(1), "{checked:?}");
-    assert!(String::from_utf8_lossy(&checked.stdout).contains("error[schema]"));
+    assert!(checked.status.success(), "{checked:?}");
     let inspect = run(
         &path,
         &[
@@ -468,8 +527,9 @@ fn inspection_matches_the_json_lines_check_when_the_catalog_has_no_match() {
             "other.jsonl",
         ],
     );
+    let policy = String::from_utf8_lossy(&inspect.stdout);
     assert!(
-        String::from_utf8_lossy(&inspect.stdout).contains("local.json ($schema)"),
+        policy.contains("Schema: none (no match in the cached SchemaStore index)"),
         "{inspect:?}"
     );
 }

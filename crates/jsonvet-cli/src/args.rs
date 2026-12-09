@@ -52,17 +52,18 @@ Options:
                                 does not force it. On a terminal, each problem also shows
                                 the line of the file it is on; elsewhere it stays one line.
       --schema FILE             Check each file against the JSON Schema in FILE, reported
-                                under the rule schema, instead of the schemas setting
-                                or a file's own local $schema. Nothing is fetched. Limits:
-                                docs/usage.md in the repository.
+                                under the rule schema. Overrides the schemas setting and a
+                                file's local $schema or $schema URL.
+                                Limits: docs/usage.md in the repository.
       --schema-catalog          Enable HTTPS SchemaStore lookup by file name as a fallback.
-                                Cache downloads for seven days; default runs stay offline.
+                                Cached downloads stay fresh for seven days.
       --require-schema-files    Report a local $schema that names no file as a schema error
                                 at its value. Without it, the run prints a note.
       --stdin-filename PATH     Name standard input PATH in the output, and pick its dialect
                                 and settings by PATH. With no FILE, check standard input.
       --config FILE             Read settings from FILE instead of searching for one.
-      --no-config               Do not read a settings file.
+      --no-config               Skip project and personal settings, including remote-schemas.
+                                Does not disable --schema-catalog.
       --inspect FILE            Show discovery, dialect and schema policy for FILE.
                                 Does not write files or fetch schemas.
                                 Use --inspect=FILE if a file is named --inspect.
@@ -82,7 +83,8 @@ the next line. unused-suppression reports one that hides nothing.
 Settings come from jsonvet.toml, or [tool.jsonvet] in pyproject.toml: for each file, the nearest
 one in its folder or a parent, up to the repository root (without .git, the working directory).
 With none, jsonvet/jsonvet.toml in $XDG_CONFIG_HOME or ~/.config (%APPDATA% on Windows) applies.
-Options on the command line win.
+Checks also read that file for remote-schemas when a project file applies. Only your own
+settings or --config FILE may opt into $schema URL downloads. Options on the command line win.
 
 jsonvet fmt rewrites the files in place and keeps their comments. With --check it writes
 nothing, lists the files it would change and exits 1 if there are any. Standard input goes to
