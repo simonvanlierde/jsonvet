@@ -65,7 +65,8 @@ By dialect:
 A comment between a key and its colon stays there if it is a block comment. A line comment
 there moves to after the colon.
 
-A file with a syntax error is left as it is. jsonvet prints the error and exits 1.
+A file with a syntax error is left as it is. jsonvet prints only the first syntax error, even with
+`--check`, and exits 1.
 
 Formatting also leaves a file unchanged and exits 1 if reflowing it would change which problems an
 [inline suppression](usage.md#unused-suppression) hides. This keeps formatting from hiding or

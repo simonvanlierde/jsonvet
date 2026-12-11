@@ -361,6 +361,13 @@ mod tests {
     }
 
     #[test]
+    fn the_usage_guide_states_the_recovery_limit() {
+        let usage = include_str!("../../../../docs/usage.md");
+        let limit = format!("at most {} KiB of the file follows", WORK_BYTES / 1024);
+        assert!(usage.contains(&limit), "{limit}");
+    }
+
+    #[test]
     fn token_skip_leaves_the_following_delimiter() {
         let config = Config::new(Dialect::Json);
         for (text, start, end) in [
