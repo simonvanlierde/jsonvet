@@ -443,3 +443,48 @@ fn a_stray_character_touching_the_next_token_is_skipped_alone() {
         );
     }
 }
+
+#[test]
+fn recovery_after_a_typo_matches_the_report_on_the_repaired_text() {
+    // Each repair fixes only the first mistake and keeps every byte offset. Recovery may miss
+    // errors, but every error it adds must be one a check of the repaired text reports, in every
+    // dialect: a bare word read as a key after a virtual comma must not make the next token a
+    // second error. `exact` rows must find all of them.
+    #[rustfmt::skip]
+    let rows = [
+        (r#"{"name": John Smith, "b": ?}"#, r#"{"name": "JohnSmit", "b": ?}"#, true),
+        (r#"{"name": John Smith}"#, r#"{"name": "JohnSmit"}"#, true),
+        (r#"{"a": "it"s", "b": 1}"#, r#"{"a": "it's", "b": 1}"#, true),
+        // The stray quote opens a string that hides the rest of the object.
+        (r#"{"a": "it"s", "b": ?}"#, r#"{"a": "it's", "b": ?}"#, false),
+        (r#"{"a": new Date(1), "b": ?}"#, r#"{"a": "new Date1", "b": ?}"#, true),
+        (r#"{"a": True False, "b": ?}"#, r#"{"a": "TrueFals", "b": ?}"#, true),
+        // Outside JSON5, a comma after two skipped words is not evidence that `z` is a new error.
+        (r#"{"a": x y, z: ?}"#, r#"{"a":"xy", z: ?}"#, false),
+        (r#"{"a":1 "b":?}"#, r#"{"a":1,"b":?}"#, true),
+        (r#"{"a":1 "b": 2 "c":?}"#, r#"{"a":1,"b": 2 "c":?}"#, true),
+        (r#"{"a" = 1, "b" = 2}"#, r#"{"a" : 1, "b" = 2}"#, true),
+    ];
+    for (broken, repaired, exact) in rows {
+        assert_eq!(broken.len(), repaired.len(), "{broken}");
+        for dialect in [Dialect::Json, Dialect::Jsonc, Dialect::Json5] {
+            let config = Config::new(dialect);
+            let later: Vec<_> = after_first(broken, &config, 100)
+                .iter()
+                .map(Problem::offset)
+                .collect();
+            let oracle: Vec<_> = check(repaired, &config)
+                .problems()
+                .iter()
+                .filter(|p| p.rule() == Rule::Syntax)
+                .map(Problem::offset)
+                .collect();
+            if exact {
+                assert_eq!(later, oracle, "{dialect:?}: {broken}");
+            } else {
+                let added = later.iter().find(|at| !oracle.contains(at));
+                assert_eq!(added, None, "{dialect:?}: {broken}: {later:?}");
+            }
+        }
+    }
+}

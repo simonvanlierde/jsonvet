@@ -44,6 +44,10 @@ pub(super) fn append<'a>(
         };
         // A repair is not evidence that the next error is independent. A real grammar step is.
         let mut advanced = false;
+        // After a virtual comma in an object, the next token is only a guessed key (often a bare
+        // word in JSON5) until a real `:` follows it. Without one, it was junk after the value.
+        let mut guessed_key = at.state == State::AfterValue && state == State::ObjectNext;
+        let guess_from = at.value_end;
         loop {
             let parser = &mut recovery.parser;
             let (step, token_start) = match parser.trivia() {
@@ -63,7 +67,12 @@ pub(super) fn append<'a>(
                         (State::AfterValue, State::ArrayNext | State::ObjectNext)
                             | (State::Colon, State::Value)
                     );
-                    advanced |= consumed || !separator;
+                    if guessed_key {
+                        advanced |= state == State::Colon;
+                        guessed_key = state == State::ObjectNext;
+                    } else {
+                        advanced |= consumed || !separator;
+                    }
                     state = next;
                     value_end = recovery.parser.pos;
                 }
@@ -78,10 +87,18 @@ pub(super) fn append<'a>(
                         }
                         problems.push(failure.clone());
                     }
-                    at = Resume {
-                        state,
-                        value_end,
-                        token_start,
+                    at = if guessed_key && state == State::Colon {
+                        Resume {
+                            state: State::AfterValue,
+                            value_end: guess_from,
+                            token_start,
+                        }
+                    } else {
+                        Resume {
+                            state,
+                            value_end,
+                            token_start,
+                        }
                     };
                     break;
                 }
