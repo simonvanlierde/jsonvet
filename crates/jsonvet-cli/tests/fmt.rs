@@ -851,6 +851,7 @@ fn fix_does_not_sort_keys() {
 
 /// What `fmt --diff` previews: files to reflow, one already formatted, no final newline, mixed and
 /// lone-CR line endings, a byte order mark, and a file that does not parse.
+#[cfg(unix)]
 const PREVIEWED: &[(&str, &str)] = &[
     ("ugly.json", UGLY),
     ("done.json", PRETTY),

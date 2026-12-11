@@ -402,6 +402,7 @@ fn a_stderr_that_cannot_be_written_exits_2_with_the_fixed_text() {
 /// What `--diff` previews: a clean file, one with only problems no fix removes, a safe fix, an
 /// unsafe one, a suppressed duplicate, a syntax error that only recovery reads past, a byte order
 /// mark and mixed line endings.
+#[cfg(unix)]
 const PREVIEWED: &[(&str, &str)] = &[
     ("clean.json", "{\"a\": 1}\n"),
     ("unfixable.json", "{\"a\": 1, \"a\": 2, \"n\": 01}\n"),

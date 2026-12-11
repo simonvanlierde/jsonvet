@@ -79,9 +79,11 @@ fn edits_within(old: &[&str], new: &[&str], max: usize) -> bool {
     ) else {
         return false;
     };
-    // `reach[k + max + 1]` is how far into `old` the furthest path on diagonal `k` has come.
-    let mut reach = vec![0; 2 * max.unsigned_abs() + 3];
-    let at = |k: isize| (k + max + 1).unsigned_abs();
+    // `reach[k + max]` is how far into `old` the furthest path on diagonal `k` has come. `k` stays
+    // within `-max..=max + 1`: the one read past `d` is diagonal 1, where the first path starts.
+    let mut reach = vec![0; 2 * max.unsigned_abs() + 2];
+    // `k + max` is never negative; a wrong index fails loudly rather than reading another one.
+    let at = |k: isize| usize::try_from(k + max).unwrap_or(usize::MAX);
     for d in 0..=max {
         for k in (-d..=d).step_by(2) {
             let mut x = if k == -d || (k != d && reach[at(k - 1)] < reach[at(k + 1)]) {
@@ -155,6 +157,8 @@ fn push_lines(out: &mut String, tag: char, lines: &[&str]) {
 
 #[cfg(test)]
 mod tests {
+    use similar::DiffOp;
+
     use super::{edits_within, ops, unified};
 
     #[test]
@@ -188,33 +192,158 @@ mod tests {
         assert_eq!(notes, Vec::<String>::new());
     }
 
-    /// Past the cap the middle is replaced whole, and the diff still covers every line.
+    /// Every pair of short texts over two letters, against the shortest edit script from their
+    /// longest common subsequence, for every bound around it.
     #[test]
-    fn a_large_change_is_one_replacement() {
-        let (cap, lines) = (400, 11);
-        // Reordered lines cost as much to search as new ones.
-        let old: Vec<String> = (0..lines).map(|i| format!("{i}\n")).collect();
-        let new: Vec<String> = old.iter().rev().cloned().collect();
-        let mut old: Vec<&str> = old.iter().map(String::as_str).collect();
-        let mut new: Vec<&str> = new.iter().map(String::as_str).collect();
-        old.insert(0, "[\n");
-        new.insert(0, "[\n");
-        let got = ops(&old, &new, cap);
-        assert_eq!(got.len(), 2);
-        assert_eq!(got[1].as_tag_tuple().1, 1..lines + 1);
-        // Under the cap the search finds the line that stays.
-        assert!(ops(&old, &new, 2 * cap).len() > 2);
+    fn edits_within_matches_the_shortest_edit_script() {
+        let texts: Vec<Vec<&str>> = (0..=5)
+            .flat_map(|len| {
+                (0..1 << len).map(move |bits: usize| {
+                    (0..len)
+                        .map(|i| if bits >> i & 1 == 1 { "a" } else { "b" })
+                        .collect()
+                })
+            })
+            .collect();
+        for old in &texts {
+            for new in &texts {
+                let mut lcs = vec![vec![0; new.len() + 1]; old.len() + 1];
+                for i in 0..old.len() {
+                    for j in 0..new.len() {
+                        lcs[i + 1][j + 1] = if old[i] == new[j] {
+                            lcs[i][j] + 1
+                        } else {
+                            lcs[i][j + 1].max(lcs[i + 1][j])
+                        };
+                    }
+                }
+                let edits = old.len() + new.len() - 2 * lcs[old.len()][new.len()];
+                for max in 0..=old.len() + new.len() + 1 {
+                    assert_eq!(
+                        edits_within(old, new, max),
+                        edits <= max,
+                        "{old:?} -> {new:?} within {max}"
+                    );
+                }
+            }
+        }
     }
 
+    /// The search runs while the lines that differ times the edits they need stay within the cap.
     #[test]
-    fn edits_within_counts_lines_added_and_removed() {
-        let old = ["a", "b", "c", "d"];
-        assert!(edits_within(&old, &old, 0));
-        assert!(edits_within(&old, &["a", "c", "d", "e"], 2));
-        assert!(!edits_within(&old, &["a", "c", "d", "e"], 1));
-        assert!(edits_within(&old, &["d", "c", "b", "a"], 6));
-        assert!(!edits_within(&old, &["d", "c", "b", "a"], 5));
-        assert!(edits_within(&[], &["a"], 1));
-        assert!(!edits_within(&["a"], &[], 0));
+    fn the_cap_bounds_lines_times_edits() {
+        // Four lines that differ, two edits: a work of 8.
+        let (old, new) = (["x", "a", "b", "y"], ["x", "b", "a", "y"]);
+        let searched = vec![
+            DiffOp::Equal {
+                old_index: 0,
+                new_index: 0,
+                len: 1,
+            },
+            DiffOp::Insert {
+                old_index: 1,
+                new_index: 1,
+                new_len: 1,
+            },
+            DiffOp::Equal {
+                old_index: 1,
+                new_index: 2,
+                len: 1,
+            },
+            DiffOp::Delete {
+                old_index: 2,
+                old_len: 1,
+                new_index: 3,
+            },
+            DiffOp::Equal {
+                old_index: 3,
+                new_index: 3,
+                len: 1,
+            },
+        ];
+        let replaced = vec![
+            DiffOp::Equal {
+                old_index: 0,
+                new_index: 0,
+                len: 1,
+            },
+            DiffOp::Replace {
+                old_index: 1,
+                old_len: 2,
+                new_index: 1,
+                new_len: 2,
+            },
+            DiffOp::Equal {
+                old_index: 3,
+                new_index: 3,
+                len: 1,
+            },
+        ];
+        assert_eq!(ops(&old, &new, 9), searched);
+        assert_eq!(ops(&old, &new, 8), searched);
+        assert_eq!(ops(&old, &new, 7), replaced);
+        // Six lines that differ, four edits: the lines are counted, not multiplied.
+        let (old, new) = (["x", "a", "c", "y"], ["x", "b", "c", "d", "e", "y"]);
+        assert!(ops(&old, &new, 24).len() > 3);
+        assert_eq!(
+            ops(&old, &new, 23)[1],
+            DiffOp::Replace {
+                old_index: 1,
+                old_len: 2,
+                new_index: 1,
+                new_len: 4,
+            }
+        );
+    }
+
+    /// A replacement keeps the lines both texts start and end with, and only those.
+    #[test]
+    fn a_replacement_keeps_the_common_ends() {
+        let old = ["p", "q", "a", "b", "c", "y", "z"];
+        let new = ["p", "q", "d", "y", "z"];
+        assert_eq!(
+            ops(&old, &new, 0),
+            [
+                DiffOp::Equal {
+                    old_index: 0,
+                    new_index: 0,
+                    len: 2,
+                },
+                DiffOp::Replace {
+                    old_index: 2,
+                    old_len: 3,
+                    new_index: 2,
+                    new_len: 1,
+                },
+                DiffOp::Equal {
+                    old_index: 5,
+                    new_index: 3,
+                    len: 2,
+                },
+            ]
+        );
+        assert_eq!(
+            ops(&["a"], &["b"], 0),
+            [DiffOp::Replace {
+                old_index: 0,
+                old_len: 1,
+                new_index: 0,
+                new_len: 1,
+            }]
+        );
+    }
+
+    /// Two changes far apart are two hunks, each with its own line numbers, and the line between
+    /// them that stays is not replaced.
+    #[test]
+    fn changes_apart_are_separate_hunks() {
+        let old = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n";
+        let new = old.replacen("2\n", "two\n", 1).replace("11\n", "eleven\n");
+        assert_eq!(
+            unified("a", old, &new).0,
+            "--- a\n+++ a\n\
+             @@ -1,5 +1,5 @@\n 1\n-2\n+two\n 3\n 4\n 5\n\
+             @@ -8,5 +8,5 @@\n 8\n 9\n 10\n-11\n+eleven\n 12\n"
+        );
     }
 }

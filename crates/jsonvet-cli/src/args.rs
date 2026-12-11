@@ -697,4 +697,23 @@ mod tests {
         assert!(parse(["--dialect", "yaml"].iter().map(Into::into)).is_err());
         assert!(parse(["--dialect"].iter().map(Into::into)).is_err());
     }
+
+    #[test]
+    fn diff_previews_a_fix_or_a_format_check_and_rejects_report_options() {
+        let args = check(&["--diff", "a.json"]);
+        assert!(args.diff && args.fix && args.fmt.is_none());
+        let args = check(&["fmt", "--diff", "a.json"]);
+        assert!(args.diff && !args.fix && args.fmt == Some(true));
+        let parsed = |args: &[&str]| parse(args.iter().map(Into::into)).err();
+        let report = Some(
+            "--diff prints text only, so --format and --max-warnings cannot be combined with it"
+                .to_owned(),
+        );
+        assert_eq!(parsed(&["--diff", "--format=json", "a.json"]), report);
+        assert_eq!(parsed(&["--diff", "--max-warnings=0", "a.json"]), report);
+        assert_eq!(
+            parsed(&["--inspect", "a.json", "--diff"]),
+            Some(crate::messages::text("error.inspect-options").to_owned())
+        );
+    }
 }
