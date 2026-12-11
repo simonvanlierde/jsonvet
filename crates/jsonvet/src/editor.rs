@@ -109,6 +109,7 @@ pub fn editor_cursor<'a>(
             }
             continue;
         }
+        state = implied_comma(state, token.kind, &text[..start], &mut stack);
         if token.kind == Kind::Atom && at >= start && (at < end || at == end && !hover) {
             // An unclosed quote can lex the rest of the line as its content, including a
             // closing brace or another value. Do not remove anything after the caret.
@@ -233,6 +234,27 @@ fn ambiguous_quote(
         }
     }
     true
+}
+
+/// A key that starts a later line than the value before it has an implied comma, as in recovery,
+/// so a member typed below one that lacks its comma still completes. `before` is the text before
+/// the key.
+fn implied_comma(state: State, kind: Kind, before: &str, stack: &mut [Frame<'_>]) -> State {
+    match stack.last_mut() {
+        Some(frame)
+            if state == State::After
+                && kind == Kind::Atom
+                && frame.object
+                && before
+                    .rsplit(['\r', '\n'])
+                    .next()
+                    .is_some_and(|line| line.trim().is_empty()) =>
+        {
+            frame.index += 1;
+            State::Key
+        }
+        _ => state,
+    }
 }
 
 fn advance<'a>(
@@ -435,6 +457,25 @@ mod tests {
             if let Some(cursor) = cursor {
                 assert!(text[cursor.span].ends_with("y\""), "{marked}");
             }
+        }
+    }
+
+    #[test]
+    fn a_key_on_a_later_line_completes_without_the_comma_before_it() {
+        let config = Config::new(Dialect::Jsonc);
+        for (marked, expected) in [
+            ("{\"name\": \"x\"\n  \"ki|", Some(true)),
+            ("{\"name\": \"x\" // note\r\n  \"ki|", Some(true)),
+            ("{\"a\": {\"b\": 1}\n  \"c\": 2\n  \"ki|", Some(true)),
+            ("{\"name\": \"x\"\n  \"kind\": |", Some(false)),
+            ("{\"name\": \"x\" \"ki|", None),
+            ("[\"x\"\n  \"y|", None),
+        ] {
+            let (before, after) = marked.split_once('|').expect("cursor");
+            let text = format!("{before}{after}");
+            let cursor = editor_cursor(&text, &config, before.len(), false);
+            let property = cursor.map(|c| matches!(c.kind, CursorKind::Property { .. }));
+            assert_eq!(property, expected, "{marked:?}");
         }
     }
 
