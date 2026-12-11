@@ -274,6 +274,13 @@ to see what each parser did on an individual file.
 
 ## Development
 
+You need [Rust](https://rustup.rs) and [just](https://just.systems).
+
+```sh
+git submodule update --init --quiet
+cargo test --workspace
+```
+
 [DEVELOPMENT.md](https://github.com/simonvanlierde/jsonvet/blob/main/DEVELOPMENT.md) says how to
 set up, check and test jsonvet, and
 [CONTRIBUTING.md](https://github.com/simonvanlierde/jsonvet/blob/main/CONTRIBUTING.md) how to send
