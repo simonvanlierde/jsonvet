@@ -14,7 +14,7 @@ Check JSON, I-JSON, JSONC, JWCC (HuJSON), JSON5 and JSON Lines files for syntax 
 duplicate keys and the rules of each dialect.
 
 Usage: jsonvet [OPTIONS] [FILE]...
-       jsonvet fmt [--check] [OPTIONS] [FILE]...
+       jsonvet fmt [--check | --diff] [OPTIONS] [FILE]...
        jsonvet lsp
 
 A FILE of - reads standard input. A directory stands for the files under it with an extension
@@ -41,6 +41,9 @@ Options:
                                 standard output, with the problems left on standard error.
       --unsafe-fixes            With --fix, also fix duplicate keys: keep the last of each key
                                 and drop the earlier members, as JSON.parse does.
+      --diff                    Print what --fix would change as a unified diff, and write
+                                nothing. Exits 1 if a file would change. With fmt, the same
+                                for formatting.
       --format FORMAT           Print problems as text (the default), sarif for code scanning,
                                 json (one document), jsonl (JSON Lines: a record for each
                                 problem and file, then a summary), or gitlab for GitLab
@@ -87,8 +90,9 @@ Checks also read that file for remote-schemas when a project file applies. Only 
 settings or --config FILE may opt into $schema URL downloads. Options on the command line win.
 
 jsonvet fmt rewrites the files in place and keeps their comments. With --check it writes
-nothing, lists the files it would change and exits 1 if there are any. Standard input goes to
-standard output. A file named fmt needs ./fmt. Settings: docs/format.md in the repository.
+nothing, lists the files it would change and exits 1 if there are any. With --diff it shows
+the changes instead of the names. Standard input goes to standard output. A file named fmt
+needs ./fmt. Settings: docs/format.md in the repository.
 
 jsonvet lsp runs a language server on standard input and output, for editors: problems as you
 type, the safe fixes, formatting, and schema completion and hover. It takes settings as a check
@@ -125,6 +129,9 @@ pub(crate) struct Args {
     pub(crate) fix: bool,
     /// `--unsafe-fixes`: with `fix`, also the fixes that can change what a file means.
     pub(crate) unsafe_fixes: bool,
+    /// `--diff`: print what `--fix` or `jsonvet fmt` would write as a unified diff, and write
+    /// nothing. It comes with `fix` set, or under `fmt` with `--check`.
+    pub(crate) diff: bool,
     pub(crate) config: ConfigSource,
     pub(crate) format: Format,
     /// Whether to color text output, from `--color`: `None` for `auto`.
@@ -230,6 +237,7 @@ pub(crate) fn error_output(args: &[OsString]) -> ErrorOutput {
             Ok(Some(Long("fix"))) => fix |= parser.optional_value().is_none(),
             Ok(Some(Long(
                 "unsafe-fixes"
+                | "diff"
                 | "no-config"
                 | "list-rules"
                 | "schema-catalog"
@@ -280,7 +288,7 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
     let mut files = Vec::new();
     let mut settings = Settings::default();
     let mut max_warnings = None;
-    let (mut fix, mut unsafe_fixes) = (false, false);
+    let (mut fix, mut unsafe_fixes, mut diff) = (false, false, false);
     let mut config = ConfigSource::Search;
     let mut format = Format::Text;
     let (mut color, mut schema) = (None, None);
@@ -320,6 +328,7 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
             Long("fix") => fix = true,
             Long("unsafe-fixes") => unsafe_fixes = true,
             Long("check") if fmt => check_only = true,
+            Long("diff") => diff = true,
             Long("format") => format = parse_format(&value(&mut parser)?)?,
             Long("color") => color = parse_color(&value(&mut parser)?)?,
             Long("config") => config = ConfigSource::File(PathBuf::from(value(&mut parser)?)),
@@ -361,6 +370,7 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
         }
         if fix
             || unsafe_fixes
+            || diff
             || stdin_filename.is_some()
             || list_rules
             || explain.is_some()
@@ -383,6 +393,12 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
             _ => Ok(Command::ListRules),
         };
     }
+    if diff && (format != Format::Text || max_warnings.is_some()) {
+        return Err(messages::text("error.diff-options").to_owned());
+    }
+    // `--diff` previews the write: `--fix` for a check, `--check` under `fmt`.
+    fix |= diff && !fmt;
+    check_only |= diff;
     finish_files(&mut files, stdin_filename.is_some(), fix, unsafe_fixes)?;
     let args = Box::new(Args {
         fmt: fmt.then_some(check_only),
@@ -391,6 +407,7 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
         max_warnings,
         fix,
         unsafe_fixes,
+        diff,
         config,
         format,
         color,
@@ -679,5 +696,24 @@ mod tests {
         assert!(parse(["--error", "nope"].iter().map(Into::into)).is_err());
         assert!(parse(["--dialect", "yaml"].iter().map(Into::into)).is_err());
         assert!(parse(["--dialect"].iter().map(Into::into)).is_err());
+    }
+
+    #[test]
+    fn diff_previews_a_fix_or_a_format_check_and_rejects_report_options() {
+        let args = check(&["--diff", "a.json"]);
+        assert!(args.diff && args.fix && args.fmt.is_none());
+        let args = check(&["fmt", "--diff", "a.json"]);
+        assert!(args.diff && !args.fix && args.fmt == Some(true));
+        let parsed = |args: &[&str]| parse(args.iter().map(Into::into)).err();
+        let report = Some(
+            "--diff prints text only, so --format and --max-warnings cannot be combined with it"
+                .to_owned(),
+        );
+        assert_eq!(parsed(&["--diff", "--format=json", "a.json"]), report);
+        assert_eq!(parsed(&["--diff", "--max-warnings=0", "a.json"]), report);
+        assert_eq!(
+            parsed(&["--inspect", "a.json", "--diff"]),
+            Some(crate::messages::text("error.inspect-options").to_owned())
+        );
     }
 }

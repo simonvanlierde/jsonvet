@@ -398,3 +398,124 @@ fn a_stderr_that_cannot_be_written_exits_2_with_the_fixed_text() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// What `--diff` previews: a clean file, one with only problems no fix removes, a safe fix, an
+/// unsafe one, a suppressed duplicate, a syntax error that only recovery reads past, a byte order
+/// mark and mixed line endings.
+#[cfg(unix)]
+const PREVIEWED: &[(&str, &str)] = &[
+    ("clean.json", "{\"a\": 1}\n"),
+    ("unfixable.json", "{\"a\": 1, \"a\": 2, \"n\": 01}\n"),
+    ("a comma.json", "[\n  1,\n  2,\n]\n"),
+    ("dup.json", "{\"a\": 1, \"b\": 2, \"a\": 3}\n"),
+    (
+        "suppressed.jsonc",
+        "{\n  \"a\": 1,\n  // jsonvet-ignore duplicate-key\n  \"a\": 2,\n  \"b\": 3,\n  \"b\": 4\n}\n",
+    ),
+    ("recovery.json", "[1,, 2,]\n"),
+    ("bom.json", "\u{feff}[1]\n"),
+    ("crlf.json", "[\r\n  1,\n  2\r\n]"),
+];
+
+/// Applying the diff gives the bytes `--fix` writes, file for file, and the preview writes
+/// nothing itself.
+#[cfg(unix)]
+#[test]
+fn diff_applies_to_the_bytes_fix_writes() {
+    for unsafe_fixes in [false, true] {
+        let flags: &[&str] = if unsafe_fixes {
+            &["--unsafe-fixes"]
+        } else {
+            &[]
+        };
+        let previewed = workdir(PREVIEWED);
+        let before = common::tree(&previewed);
+        let (code, diff, err) = run(&previewed, &[&["--diff", "."], flags].concat());
+        assert_eq!(common::tree(&previewed), before, "--diff wrote");
+        assert_eq!(code, 1, "{err}");
+        for quiet in ["clean.json", "unfixable.json", "recovery.json"] {
+            assert!(!diff.contains(quiet), "{quiet}: {diff}");
+        }
+        let fixed = workdir(PREVIEWED);
+        run(&fixed, &[&["--fix", "."], flags].concat());
+        common::patch(&previewed, &diff);
+        assert_eq!(common::tree(&previewed), common::tree(&fixed), "{diff}");
+        let (problems, files) = if unsafe_fixes { (5, 5) } else { (3, 3) };
+        assert!(
+            err.ends_with(&format!("would fix {problems} problems in {files} files\n")),
+            "{err}"
+        );
+        assert!(
+            err.contains("./bom.json: the diff removes a byte order mark")
+                && err.contains("./crlf.json: the diff changes line endings"),
+            "{err}"
+        );
+        // The suppressed copy of `a` stays; `b`'s earlier copy goes only with --unsafe-fixes.
+        assert_eq!(diff.contains("-  \"b\": 3,"), unsafe_fixes, "{diff}");
+        assert!(!diff.contains("-  \"a\": 1,"), "{diff}");
+    }
+}
+
+#[test]
+fn diff_shows_a_change_with_file_headers_and_context() {
+    let dir = workdir(&[("a.json", "[\n  1,\n  2,\n]\n")]);
+    assert_eq!(
+        run(&dir, &["--diff", "a.json"]),
+        (
+            1,
+            "--- a.json\t\n+++ a.json\t\n@@ -1,4 +1,4 @@\n [\n   1,\n-  2,\n+  2\n ]\n".to_owned(),
+            "would fix 1 problem in 1 file\n".to_owned()
+        )
+    );
+}
+
+#[test]
+fn diff_of_nothing_to_fix_prints_nothing_and_exits_0() {
+    let dir = workdir(&[("a.json", "[1]\n"), ("b.json", "{\"a\": 1, \"a\": 2}\n")]);
+    assert_eq!(
+        run(&dir, &["--diff", "a.json", "b.json"]),
+        (0, String::new(), String::new())
+    );
+}
+
+#[test]
+fn diff_of_an_unreadable_file_says_why_and_exits_1() {
+    let dir = workdir(&[("a.json", "[1]\n")]);
+    let (code, out, err) = run(&dir, &["--diff", "a.json", "missing.json"]);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert!(err.starts_with("missing.json: "), "{err}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+}
+
+/// With `-`, the diff takes the place of the fixed text, and applies to the file it came from.
+#[cfg(unix)]
+#[test]
+fn diff_of_standard_input_replaces_the_fixed_text() {
+    let input = "{\"a\": 1, \"a\": 2,}";
+    let dir = workdir(&[("x.json", input)]);
+    let args = ["--unsafe-fixes", "-", "--stdin-filename", "x.json"];
+    let (code, fixed, _) = run_stdin(&dir, &[&["--fix"], &args[..]].concat(), input);
+    assert_eq!(code, 0);
+    let (code, diff, err) = run_stdin(&dir, &[&["--diff"], &args[..]].concat(), input);
+    assert_eq!(code, 1, "{err}");
+    assert!(diff.starts_with("--- x.json\t\n+++ x.json\t\n"), "{diff}");
+    common::patch(&dir, &diff);
+    assert_eq!(read(&dir, "x.json"), fixed);
+}
+
+#[test]
+fn diff_with_a_report_format_max_warnings_or_inspect_is_a_usage_error() {
+    let dir = workdir(&[("a.json", "[1,]")]);
+    for extra in [
+        &["--format", "sarif"][..],
+        &["--format", "jsonl"],
+        &["--max-warnings", "0"],
+        &["--inspect", "a.json"],
+    ] {
+        let (code, _, err) = run(&dir, &[&["--diff", "a.json"], extra].concat());
+        assert_eq!(code, 2, "{extra:?}: {err}");
+    }
+    assert_eq!(read(&dir, "a.json"), "[1,]");
+    // `--format text` is the default, and fine.
+    assert_eq!(run(&dir, &["--diff", "--format", "text", "a.json"]).0, 1);
+}
