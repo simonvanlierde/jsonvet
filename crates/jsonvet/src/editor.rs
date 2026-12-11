@@ -109,7 +109,7 @@ pub fn editor_cursor<'a>(
             }
             continue;
         }
-        state = implied_comma(state, token.kind, text, start, &mut stack);
+        state = implied_comma(state, token.kind, text, start, &stack);
         if token.kind == Kind::Atom && at >= start && (at < end || at == end && !hover) {
             // An unclosed quote can lex the rest of the line as its content, including a
             // closing brace or another value. Do not remove anything after the caret.
@@ -238,27 +238,19 @@ fn ambiguous_quote(
 
 /// A key that starts a later line than the value before it has an implied comma, as in recovery,
 /// so a member typed below one that lacks its comma still completes. The key starts at `start`.
-fn implied_comma(
-    state: State,
-    kind: Kind,
-    text: &str,
-    start: usize,
-    stack: &mut [Frame<'_>],
-) -> State {
-    match stack.last_mut() {
-        Some(frame)
-            if state == State::After
-                && kind == Kind::Atom
-                && frame.object
-                && text[..start]
-                    .rsplit(['\r', '\n'])
-                    .next()
-                    .is_some_and(|line| line.trim().is_empty()) =>
-        {
-            frame.index += 1;
-            State::Key
-        }
-        _ => state,
+fn implied_comma(state: State, kind: Kind, text: &str, start: usize, stack: &[Frame<'_>]) -> State {
+    // Only arrays read a frame's index, so an object needs no count for the implied comma.
+    if state == State::After
+        && kind == Kind::Atom
+        && stack.last().is_some_and(|frame| frame.object)
+        && text[..start]
+            .rsplit(['\r', '\n'])
+            .next()
+            .is_some_and(|line| line.trim().is_empty())
+    {
+        State::Key
+    } else {
+        state
     }
 }
 
