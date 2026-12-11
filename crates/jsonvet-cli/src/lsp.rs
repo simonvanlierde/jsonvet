@@ -1382,8 +1382,8 @@ impl<'t> Lines<'t> {
     fn new(text: &'t str, utf8: bool) -> Lines<'t> {
         let bytes = text.as_bytes();
         let mut starts = vec![0];
-        for (at, &byte) in bytes.iter().enumerate() {
-            if byte == b'\n' || byte == b'\r' && bytes.get(at + 1) != Some(&b'\n') {
+        for at in memchr::memchr2_iter(b'\n', b'\r', bytes) {
+            if bytes[at] == b'\n' || bytes.get(at + 1) != Some(&b'\n') {
                 starts.push(at + 1);
             }
         }
@@ -1463,22 +1463,35 @@ impl<'t> Lines<'t> {
                 .and_then(Value::as_u64)
                 .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX))
         };
-        let Some(&start) = self.starts.get(number("line")) else {
+        let line = number("line");
+        let Some(&start) = self.starts.get(line) else {
             return self.text.len();
         };
-        let wanted = number("character");
-        let mut units = 0;
-        for (at, c) in self.text[start..].char_indices() {
-            if units >= wanted || c == '\n' || c == '\r' {
-                return start + at;
+        let end = self.starts.get(line + 1).map_or(self.text.len(), |&next| {
+            next - 1 - usize::from(self.text.as_bytes()[..next].ends_with(b"\r\n"))
+        });
+        let text = &self.text[start..end];
+        let (mut wanted, mut at) = (number("character"), 0);
+        // A character takes at least as many bytes as UTF-16 units, so the column lies at or
+        // past the next `wanted` bytes, or inside the character they end in, which a column
+        // inside a character takes whole.
+        while wanted > 0 && at < text.len() {
+            let mut next = (at + wanted).min(text.len());
+            while !text.is_char_boundary(next) {
+                next += 1;
             }
-            units += if self.utf8 {
-                c.len_utf8()
+            let part = &text[at..next];
+            wanted = wanted.saturating_sub(if self.utf8 {
+                part.len()
             } else {
-                c.len_utf16()
-            };
+                // Every byte but a continuation byte starts a character, and a 4-byte
+                // character takes two units.
+                part.bytes().filter(|&b| b & 0xC0 != 0x80).count()
+                    + part.bytes().filter(|&b| b >= 0xF0).count()
+            });
+            at = next;
         }
-        self.text.len()
+        start + at
     }
 
     /// The byte range of a range.
@@ -3880,6 +3893,49 @@ mod tests {
         assert_eq!((at(1, 0), at(2, 0), at(3, 0)), (8, 10, text.len()));
         let lines = Lines::new(text, true);
         assert_eq!(lines.offset(Some(&json!({ "line": 0, "character": 5 }))), 5);
+    }
+
+    #[test]
+    fn offsets_match_a_character_walk_on_any_line() {
+        // The column's character walked one at a time from the line's start.
+        let walk = |text: &str, start: usize, wanted: usize, utf8: bool| {
+            let mut units = 0;
+            for (at, c) in text[start..].char_indices() {
+                if units >= wanted || c == '\n' || c == '\r' {
+                    return start + at;
+                }
+                units += if utf8 { c.len_utf8() } else { c.len_utf16() };
+            }
+            text.len()
+        };
+        let long = format!("{}é{}😀中", "x".repeat(70_000), "😀a".repeat(5_000));
+        for text in [
+            "{\"a\": 1}\n[2]",
+            "aé中😀b\r\n😀😀\rx\n\n中",
+            "\r\n\r\r",
+            &format!("[\"{long}\"]\r\n{long}"),
+        ] {
+            for utf8 in [false, true] {
+                let lines = Lines::new(text, utf8);
+                for (line, &start) in lines.starts.iter().enumerate() {
+                    let width = text[start..]
+                        .find(['\r', '\n'])
+                        .unwrap_or(text.len() - start);
+                    let step = 1 + width / 500;
+                    let columns = (0..width + 3).step_by(step);
+                    for character in columns.chain(width.saturating_sub(5)..width + 3) {
+                        let position = json!({ "line": line, "character": character });
+                        let at = lines.offset(Some(&position));
+                        assert_eq!(at, walk(text, start, character, utf8), "{position}");
+                        // A column on a character boundary comes back unchanged.
+                        let units = |c: char| if utf8 { c.len_utf8() } else { c.len_utf16() };
+                        if text[start..at].chars().map(units).sum::<usize>() == character {
+                            assert_eq!(lines.position(at), position);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
