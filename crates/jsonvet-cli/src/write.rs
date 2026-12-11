@@ -18,18 +18,14 @@ pub(crate) fn write_atomically(path: &Path, text: &str) -> Result<(), String> {
     let target = std::fs::canonicalize(path).map_err(failed)?;
     let metadata = std::fs::metadata(&target).map_err(failed)?;
     let permissions = metadata.permissions();
-    let read_only = || messages::text("write.read-only").to_owned();
     // On Unix `readonly` means no write bit for anyone, which still stops root. Whether this user
-    // may write the file only an open for writing tells; on a FIFO that open would block.
-    if permissions.readonly() {
-        return Err(read_only());
-    }
-    if metadata.is_file() {
-        match OpenOptions::new().write(true).open(&target) {
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(read_only()),
-            Err(e) => return Err(failed(e)),
-            Ok(_) => {}
-        }
+    // may write the file only an open for writing tells; on a FIFO that open would block. Any
+    // refusal counts: besides a denied permission, only a read-only file system, a running
+    // program or a race can refuse it.
+    if permissions.readonly()
+        || (metadata.is_file() && OpenOptions::new().write(true).open(&target).is_err())
+    {
+        return Err(messages::text("write.read-only").to_owned());
     }
     let (mut file, temp) = temp_beside(&target, &permissions).map_err(failed)?;
     let write = || -> io::Result<()> {
