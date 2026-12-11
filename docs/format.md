@@ -212,9 +212,10 @@ becomes
   no key.
 - `--fix` and range formatting in the language server never sort. Formatting the whole file in the
   language server follows the setting.
-- Sorting leaves the file unchanged if it would reorder keys in an object that contains a
-  suppression that hides a problem, or the hidden problem itself. The formatter cannot tell
-  whether the suppression would still hide the same problem after the sort.
+- An object keeps its key order if it holds a suppression that hides a problem, or the hidden
+  problem, and sorting it could move one away from the other. A suppression and its problem in
+  the same member move together, so the objects around that member still sort. The rest of the
+  file is formatted and sorted as usual, and `jsonvet fmt` names each object it left in order.
 
 It is off by default.
 

@@ -1220,10 +1220,14 @@ fn sorting_does_not_move_a_suppression_to_another_problem() {
         assert_eq!(&text[warning.offset()..warning.end()], "2e999");
         assert!(warnings.next().is_none());
         assert!(format(&text, &config, &FormatOptions::default()).is_ok());
-        assert!(matches!(
-            format(&text, &config, &sorted()),
-            Err(jsonvet::FormatError::SuppressionTargets)
-        ));
+        // The object that holds the suppression keeps its order; the rest is formatted.
+        let out = sort_with(&config, &text);
+        assert!(
+            out.contains("  b: 1e999,\n") && out.contains("  a: 2e999\n"),
+            "{out}"
+        );
+        assert!(out.find("b: 1e999") < out.find("a: 2e999"), "{out}");
+        assert_eq!(shown(&text, &config), shown(&out, &config));
     }
 }
 
@@ -1263,6 +1267,118 @@ fn sorting_an_object_next_to_a_suppression_is_allowed() {
             "{formatted:?}"
         );
     }
+}
+
+/// Each problem a check shows, by rule and the text it points at, in order.
+fn shown(text: &str, config: &Config) -> Vec<String> {
+    let mut found: Vec<String> = check(text, config)
+        .problems()
+        .iter()
+        .filter(|p| p.rule() != Rule::MissingFinalNewline)
+        .map(|p| format!("{} {}", p.rule(), &text[p.offset()..p.end()]))
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn sorting_keeps_what_each_suppression_hides() {
+    // `S` is the suppression, for `rule`. Each pair must come in this order in the output.
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static [(&'static str, &'static str)],
+    );
+    let cases: [Case; 6] = [
+        // Nested in one member, it moves with that member, so the root still sorts.
+        (
+            "{\"m\": {S\n\"q\": 1e999}, \"a\": {\"d\": 1, \"c\": 2}}",
+            "invalid-number",
+            &[("\"a\"", "\"m\""), ("\"c\"", "\"d\"")],
+        ),
+        // The object that holds it keeps its order; the others sort.
+        (
+            "{\"z\": {\"y\": 1, \"x\": 2}, \"p\": {S\n\"b\": 1e999,\n\"a\": 1}}",
+            "invalid-number",
+            &[("\"p\"", "\"z\""), ("\"b\"", "\"a\""), ("\"x\"", "\"y\"")],
+        ),
+        // Before the root, it hides a problem in the root, which keeps its order.
+        (
+            "S\n{\"b\": 1e999, \"a\": 1}",
+            "invalid-number",
+            &[("\"b\"", "\"a\"")],
+        ),
+        (
+            "{\"b\": {\"k\": 1,\nS\n\"k\": 2}, \"a\": 1}",
+            "duplicate-key",
+            &[("\"a\"", "\"b\"")],
+        ),
+        // Inside an array.
+        (
+            "[{\"b\": [{\"d\": 1, \"c\": 2}], \"a\": {S\n\"q\": 1e999}}]",
+            "invalid-number",
+            &[("\"a\"", "\"b\""), ("\"c\"", "\"d\"")],
+        ),
+        // In one member, hiding a problem deeper in that member: the objects between keep their
+        // order, the root sorts.
+        (
+            "{\"n\": {S\n\"p\": {\"r\": 1e999, \"a\": 2}, \"o\": 1}, \"b\": 1}",
+            "invalid-number",
+            &[("\"b\"", "\"n\""), ("\"p\"", "\"o\""), ("\"r\"", "\"a\"")],
+        ),
+    ];
+    let forms = [
+        "// jsonvet-ignore R",
+        "/* jsonvet-ignore R */",
+        "// jsonvet-ignore R -- a reason",
+        "/* jsonvet-ignore unknown-rule, R -- a reason */",
+    ];
+    for dialect in [Dialect::Jsonc, Dialect::Json5] {
+        let config = Config::new(dialect)
+            .rule(Rule::InvalidNumber, jsonvet::Severity::Warning)
+            .rule(Rule::DuplicateKey, jsonvet::Severity::Warning);
+        for (text, rule, order) in cases {
+            for form in forms {
+                let text = text.replace('S', &form.replace('R', rule));
+                let out = sort_with(&config, &text);
+                assert_eq!(
+                    shown(&text, &config),
+                    shown(&out, &config),
+                    "{dialect}: {text:?}\n{out}"
+                );
+                for (first, second) in order {
+                    let at = |s| out.find(s).expect("key kept");
+                    assert!(at(first) < at(second), "{dialect}: {text:?}\n{out}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_objects_left_in_order_are_named_by_line_and_column() {
+    let config = Config::new(Dialect::Json5).rule(Rule::InvalidNumber, jsonvet::Severity::Warning);
+    // U+2028 ends a line in JSON5, and a byte order mark takes no column.
+    let text = "\u{feff}[1,\u{2028} {\n// jsonvet-ignore invalid-number\nb: 1e999,\na: 2}]";
+    let formatted = jsonvet::format_file(std::path::Path::new("a.json5"), text, &config, &sorted())
+        .expect("formatted");
+    let at: Vec<_> = formatted
+        .unsorted
+        .iter()
+        .map(|at| (at.line, at.column))
+        .collect();
+    assert_eq!(at, [(2, 2)]);
+}
+
+/// Formats with `sort-keys` on under `config`, and checks that a second run changes nothing.
+fn sort_with(config: &Config, text: &str) -> String {
+    let once = format(text, config, &sorted()).expect("formatted");
+    assert_eq!(
+        format(&once, config, &sorted()).expect("formatted twice"),
+        once,
+        "{text:?}"
+    );
+    once
 }
 
 #[test]

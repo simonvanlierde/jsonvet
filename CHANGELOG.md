@@ -77,8 +77,10 @@ breaking public contract.
   "the file is read-only". Only a file no one could write was refused; the rename replaced the
   rest ([Options](docs/format.md#options)).
 - The unknown-key error for a config file lists `remote-schemas` among the keys it expects.
-- Key sorting leaves a file unchanged if it could move a suppression away from the problem
-  it hides or make it hide a different one ([sort-keys](docs/format.md#sort-keys)).
+- Key sorting leaves an object in its order if sorting it could move a suppression away from the
+  problem it hides or make it hide a different one. The rest of the file is still formatted and
+  sorted, and `jsonvet fmt` and the language server say which object kept its order
+  ([sort-keys](docs/format.md#sort-keys)).
 - `jsonvet fmt` and the language server now read `.editorconfig` sections whose glob holds a
   path, such as `[src/**.json]` or `[docs/*.json]`. They were skipped, so their settings did not
   apply. `indent_size = tab` with `indent_style = space` takes `tab_width`

@@ -56,7 +56,7 @@ pub use editor::{
 pub use event::{Event, EventKind};
 #[doc(hidden)]
 pub use fixes::{Fix, Fixed, try_fix};
-pub use format::{FormatError, FormatOptions, Indent, format, format_file};
+pub use format::{FormatError, FormatOptions, Formatted, Indent, format, format_file};
 pub use messages::{MESSAGES, fill};
 pub use path::{PathStep, json_path, key_text};
 pub use problem::{Problem, Related, RelatedKind};

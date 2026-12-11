@@ -125,7 +125,7 @@ fn emit(done: &Done, out: &mut impl Write) -> io::Result<()> {
 
 /// The catalog text for a file the formatter refused. Sizes are in decimal units,
 /// rounded to a tenth.
-fn refusal(error: &jsonvet::FormatError<'_>) -> String {
+pub(crate) fn refusal(error: &jsonvet::FormatError<'_>) -> String {
     match error {
         jsonvet::FormatError::InputTooLarge => messages::text("fmt.input-too-large").to_owned(),
         jsonvet::FormatError::SuppressionTargets => {
@@ -172,7 +172,17 @@ fn one(
     let path = Path::new(shown);
     let (config, options) = setup(path, &text, resolver, styles)?;
     let formatted = match jsonvet::format_file(path, &text, &config, &options) {
-        Ok(formatted) => formatted,
+        Ok(formatted) => {
+            for at in formatted.unsorted {
+                done.problems.push(format!(
+                    "{name}:{}:{}: {}",
+                    at.line,
+                    at.column,
+                    messages::text("fmt.unsorted")
+                ));
+            }
+            formatted.text
+        }
         Err(jsonvet::FormatError::Syntax(report)) => {
             for problem in report
                 .problems()

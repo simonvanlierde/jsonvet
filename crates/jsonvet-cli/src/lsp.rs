@@ -141,7 +141,14 @@ fn serve(connection: &Connection) -> Result<bool, String> {
                 send(Message::Response(Response::new_ok(request.id, Value::Null)))?;
             }
             Event::Client(Message::Request(request)) => {
-                send(Message::Response(answer(&request, &documents, &client)))?;
+                let (response, log) = answer(&request, &documents, &client);
+                if let Some(message) = log {
+                    send(Message::Notification(Notification::new(
+                        "window/logMessage".to_owned(),
+                        json!({ "type": 3, "message": message }),
+                    )))?;
+                }
+                send(Message::Response(response))?;
             }
             Event::Client(Message::Notification(note)) if note.method == "exit" => {
                 return Ok(shut_down);
@@ -704,11 +711,16 @@ fn publish(uri: &str, version: Option<Value>, diagnostics: Vec<Value>) -> Notifi
     Notification::new("textDocument/publishDiagnostics".to_owned(), published)
 }
 
-/// The response to a request other than shutdown.
-fn answer(request: &Request, documents: &HashMap<String, Document>, client: &Client) -> Response {
+/// The response to a request other than shutdown, and a message to log about it.
+fn answer(
+    request: &Request,
+    documents: &HashMap<String, Document>,
+    client: &Client,
+) -> (Response, Option<String>) {
     if request.method == "codeAction/resolve" {
-        return resolve_action(request, documents, client);
+        return (resolve_action(request, documents, client), None);
     }
+    let mut log = None;
     let utf8 = client.utf8;
     let params = &request.params;
     let document = params
@@ -744,12 +756,12 @@ fn answer(request: &Request, documents: &HashMap<String, Document>, client: &Cli
         ),
         ("textDocument/formatting", Some((_, document, path))) => {
             let lines = Lines::new(&document.text, utf8);
-            formatting(&path, &lines, None, &client.roots)
+            formatting(&path, &lines, None, &client.roots, &mut log)
         }
         ("textDocument/rangeFormatting", Some((_, document, path))) => {
             let lines = Lines::new(&document.text, utf8);
             let range = lines.range(params.get("range"));
-            formatting(&path, &lines, Some(range), &client.roots)
+            formatting(&path, &lines, Some(range), &client.roots, &mut log)
         }
         // A document the server does not have, or one that is not a file, gets nothing.
         (
@@ -761,14 +773,15 @@ fn answer(request: &Request, documents: &HashMap<String, Document>, client: &Cli
             None,
         ) => Value::Null,
         (method, _) => {
-            return Response::new_err(
+            let error = Response::new_err(
                 request.id.clone(),
                 ErrorCode::MethodNotFound as i32,
                 format!("unknown method {method}"),
             );
+            return (error, None);
         }
     };
-    Response::new_ok(request.id.clone(), result)
+    (Response::new_ok(request.id.clone(), result), log)
 }
 
 /// The diagnostics for `text`, checked as the file at `path` is. A config file or schema that
@@ -1015,33 +1028,55 @@ fn workspace_edits<'n>(
 
 /// The edits that format the document as `jsonvet fmt` would, or with `range`, only those
 /// inside it, so the text outside stays as it is. `null` when the text cannot be formatted,
-/// such as for a syntax error.
+/// such as for a syntax error. `log` takes why it was not, or which objects kept their order.
 fn formatting(
     path: &Path,
     lines: &Lines<'_>,
     range: Option<Range<usize>>,
     roots: &[PathBuf],
+    log: &mut Option<String>,
 ) -> Value {
     let text = lines.text;
-    let resolver = match resolver(path, roots) {
-        Ok(resolver) => Mutex::new(resolver),
-        Err(_) => return Value::Null,
-    };
-    let Ok((config, mut options)) =
-        format::setup(path, text, &resolver, &editorconfig::Cache::default())
-    else {
-        return Value::Null;
+    let name = path.display();
+    let setup = resolver(path, roots).and_then(|resolver| {
+        format::setup(
+            path,
+            text,
+            &Mutex::new(resolver),
+            &editorconfig::Cache::default(),
+        )
+    });
+    let (config, mut options) = match setup {
+        Ok(setup) => setup,
+        Err(message) => {
+            *log = Some(format!("{name}: {message}"));
+            return Value::Null;
+        }
     };
     // Sorting moves members across the whole object, which a range cannot hold.
     options.sort_keys &= range.is_none();
-    let Ok(formatted) = jsonvet::format_file(path, text, &config, &options) else {
-        return Value::Null;
+    let formatted = match jsonvet::format_file(path, text, &config, &options) {
+        Ok(formatted) => formatted,
+        Err(error) => {
+            *log = Some(format!("{name}: {}", format::refusal(&error)));
+            return Value::Null;
+        }
     };
+    let notes: Vec<String> = formatted
+        .unsorted
+        .iter()
+        .map(|at| {
+            let why = messages::text("fmt.unsorted");
+            format!("{name}:{}:{}: {why}", at.line, at.column)
+        })
+        .collect();
+    *log = (!notes.is_empty()).then(|| notes.join("\n"));
+    let formatted = formatted.text;
     let mut edits = edits(text, &formatted);
     if let Some(range) = range {
         let same = |edits: &[(Range<usize>, &str)]| {
             jsonvet::format_file(path, &apply(text, edits), &config, &options)
-                .is_ok_and(|f| f == formatted)
+                .is_ok_and(|f| f.text == formatted)
         };
         edits = within(text, edits, &range, same);
     }
@@ -3463,7 +3498,7 @@ mod tests {
     }
 
     #[test]
-    fn cli_and_editor_refuse_to_retarget_a_suppression() {
+    fn cli_and_editor_keep_the_order_of_an_object_with_a_suppression_and_say_why() {
         let dir = folder("sort-edit-safety");
         std::fs::write(
             dir.join("jsonvet.toml"),
@@ -3472,20 +3507,53 @@ mod tests {
         .expect("settings written");
         let path = dir.join("a.json5");
         let file = uri(&path);
-        let text = "{\n// jsonvet-ignore invalid-number\nb: 1e999,\na: 2e999\n}";
+        let text = "{\n// jsonvet-ignore invalid-number\nb: 1e999,\na: 2e999, c: {e: 1, d: 2}\n}";
+        let formatted = "{\n  // jsonvet-ignore invalid-number\n  b: 1e999,\n  a: 2e999,\n  c: { d: 2, e: 1 }\n}\n";
         std::fs::write(&path, text).expect("fixture written");
         let (mut client, _) = Client::start(&json!({}));
-        client.open(&file, text);
-        assert_eq!(
-            client.request(
-                "textDocument/formatting",
-                json!({
-                    "textDocument": { "uri": file }, "options": {},
-                })
-            ),
-            Value::Null
+        let note = format!(
+            "{}:1:1: keys left in their order: sorting this object would change which problems \
+             an inline suppression hides",
+            path.display()
         );
-        assert_eq!(std::fs::read_to_string(&path).expect("file"), text);
+        let format = |client: &mut Client, text: &str| {
+            client.open(&file, text);
+            client.next += 1;
+            let id = RequestId::from(client.next);
+            let params = json!({ "textDocument": { "uri": file }, "options": {} });
+            client
+                .connection
+                .sender
+                .send(Message::Request(Request::new(
+                    id.clone(),
+                    "textDocument/formatting".to_owned(),
+                    params,
+                )))
+                .expect("sent");
+            let mut logged = Vec::new();
+            loop {
+                match receive(&client.connection) {
+                    Message::Response(response) if response.id == id => {
+                        return (response.response_result.expect("a result"), logged);
+                    }
+                    Message::Notification(note) if note.method == "window/logMessage" => {
+                        logged.push(note.params["message"].as_str().expect("text").to_owned());
+                    }
+                    _ => {}
+                }
+            }
+        };
+        let (edits, logged) = format(&mut client, text);
+        assert_eq!(apply_owned(text, &parse_edits(text, &edits)), formatted);
+        assert_eq!(logged, [note.as_str()]);
+        // A text it cannot format at all gets null, and the log says why.
+        let (edits, logged) = format(&mut client, "{\"a\": }");
+        assert_eq!(edits, Value::Null);
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert!(
+            logged[0].starts_with(&format!("{}: ", path.display())),
+            "{logged:?}"
+        );
         assert_eq!(
             crate::run_with(
                 ["fmt".into(), path.clone().into()],
@@ -3493,9 +3561,9 @@ mod tests {
                 crate::Terminal::default(),
                 Vec::new()
             ),
-            Ok(1)
+            Ok(0)
         );
-        assert_eq!(std::fs::read_to_string(&path).expect("file"), text);
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), formatted);
         client.stop();
         let _ = std::fs::remove_dir_all(dir);
     }

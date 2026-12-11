@@ -122,6 +122,20 @@ impl fmt::Display for FormatError<'_> {
 
 impl std::error::Error for FormatError<'_> {}
 
+/// What [`format_file`] made of a text.
+///
+/// Public for jsonvet-cli only and outside the semver contract: it can change in any release.
+#[doc(hidden)]
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Formatted {
+    /// The formatted text.
+    pub text: String,
+    /// With `sort_keys`, where the `{` of each object left in its own order is: sorting it could
+    /// change which problems an inline suppression hides.
+    pub unsorted: Vec<crate::Location>,
+}
+
 /// Format one text, keeping comments and values with line endings normalized.
 /// A text with a syntax error comes back as [`FormatError::Syntax`] with its report,
 /// and nothing is formatted. Formatting that changes which problems an inline suppression hides
@@ -148,7 +162,7 @@ pub fn format<'a>(
     config: &Config,
     options: &FormatOptions,
 ) -> Result<String, FormatError<'a>> {
-    format_inner(text, config, options, false)
+    format_inner(text, config, options, false).map(|formatted| formatted.text)
 }
 
 /// Format a named file and preserve whether its first line declares JSONC.
@@ -162,7 +176,7 @@ pub fn format_file<'a>(
     text: &'a str,
     config: &Config,
     options: &FormatOptions,
-) -> Result<String, FormatError<'a>> {
+) -> Result<Formatted, FormatError<'a>> {
     format_inner(text, config, options, crate::dialect::is_json_path(path))
 }
 
@@ -175,7 +189,7 @@ fn format_inner<'a>(
     config: &Config,
     options: &FormatOptions,
     preserve_modeline: bool,
-) -> Result<String, FormatError<'a>> {
+) -> Result<Formatted, FormatError<'a>> {
     if text.len() > MAX_TEXT {
         return Err(FormatError::InputTooLarge);
     }
@@ -225,26 +239,19 @@ fn format_inner<'a>(
     if dialect == Dialect::JsonLines {
         // Each record is worked out and written on its own, so the output is built as it goes.
         let capacity = (text.len() + text.len() / 4).min(usize::try_from(limit).unwrap_or(0));
-        let mut w = writer(false, capacity, false, false);
-        let mut parser = Parser::new(body, Dialect::Json, false, eol, options.sort_keys);
-        for line in body.split('\n') {
-            let line = line.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-            if line.is_empty() {
-                continue;
-            }
-            parser.reset(line);
-            let doc = parser.document().ok_or(FormatError::SuppressionTargets)?;
-            if let Some(value) = doc.value {
-                w.flat_value(&parser.t, value);
-                w.newline();
-            }
-        }
-        return w.finish();
+        let text = json_lines(
+            writer(false, capacity, false, false),
+            body,
+            eol,
+            options.sort_keys,
+        )?;
+        return Ok(Formatted {
+            text,
+            unsorted: Vec::new(),
+        });
     }
     let mut parser = Parser::new(body, dialect, norm, eol, options.sort_keys);
-    let doc = parser
-        .formatted_document(options.bracket_spacing, bom.len(), &hidden)
-        .ok_or(FormatError::SuppressionTargets)?;
+    let doc = parser.formatted_document(options.bracket_spacing, bom.len(), &hidden);
     // Dropping the leading blank line could turn an ordinary comment into a dialect directive.
     let keep_blank = preserve_modeline
         && doc.leading.first().is_some_and(|&comment| {
@@ -258,7 +265,9 @@ fn format_inner<'a>(
     let mut counted = writer(true, 0, options.bracket_spacing, keep_blank);
     counted.document(&parser.t, &doc);
     if counted.total > limit {
-        return counted.finish();
+        return Err(FormatError::OutputTooLarge {
+            bytes: counted.total,
+        });
     }
     let mut w = writer(
         false,
@@ -275,23 +284,102 @@ fn format_inner<'a>(
         .chain(&doc.leading)
         .chain(&doc.trailing)
         .any(|&c| crate::suppress::is_suppression(parser.t.comment(c)))
-        && suppressed(text, dialect, &hidden) != {
-            let (_, _, hidden) = check_ending(&out, config);
-            suppressed(&out, dialect, &hidden)
-        }
     {
+        keeps_hidden(text, &out, &hidden, config, options, preserve_modeline)?;
+    }
+    Ok(Formatted {
+        unsorted: locations(text, dialect == Dialect::Json5, bom.len(), &doc.kept),
+        text: out,
+    })
+}
+
+/// Where each of `offsets` in the text without its byte order mark, `bom` bytes, is in `text`.
+fn locations(text: &str, json5: bool, bom: usize, offsets: &[u32]) -> Vec<crate::Location> {
+    if offsets.is_empty() {
+        // Most texts have none, and a report allocates.
+        return Vec::new();
+    }
+    let report = Report::new(text, Vec::new(), json5);
+    offsets
+        .iter()
+        .map(|&at| report.location(at as usize + bom))
+        .collect()
+}
+
+/// JSON Lines records, each on one line, through `w`.
+#[allow(
+    clippy::result_large_err,
+    reason = "the error is the report the caller prints, and it is returned once per file"
+)]
+fn json_lines<'a>(
+    mut w: Writer<'_>,
+    body: &str,
+    eol: &'static str,
+    sort: bool,
+) -> Result<String, FormatError<'a>> {
+    let mut parser = Parser::new(body, Dialect::Json, false, eol, sort);
+    for line in body.split('\n') {
+        let line = line.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        if line.is_empty() {
+            continue;
+        }
+        parser.reset(line);
+        let doc = parser.document();
+        if let Some(value) = doc.value {
+            w.flat_value(&parser.t, value);
+            w.newline();
+        }
+    }
+    w.finish()
+}
+
+/// Whether `out` hides the problems `text` hides, each by the same suppression: a
+/// [`FormatError::SuppressionTargets`] if not.
+#[allow(
+    clippy::result_large_err,
+    reason = "the error is the report the caller prints, and it is returned once per file"
+)]
+fn keeps_hidden<'a>(
+    text: &'a str,
+    out: &str,
+    hidden: &[(usize, Problem)],
+    config: &Config,
+    options: &FormatOptions,
+    preserve_modeline: bool,
+) -> Result<(), FormatError<'a>> {
+    let dialect = config.dialect();
+    let (_, _, after) = check_ending(out, config);
+    if suppressed(text, dialect, hidden, false) == suppressed(out, dialect, &after, false) {
+        return Ok(());
+    }
+    if !options.sort_keys {
         return Err(FormatError::SuppressionTargets);
     }
-    Ok(out)
+    // Sorting moved a member that holds a suppression and what it hides, so their ordinals
+    // changed. The layout alone must keep them, which the run without sorting checks, and the
+    // sort must keep each one's distance to what it hides.
+    let plain = FormatOptions {
+        sort_keys: false,
+        ..options.clone()
+    };
+    let plain = format_inner(text, config, &plain, preserve_modeline)?.text;
+    let (_, _, unsorted) = check_ending(&plain, config);
+    if suppressed(&plain, dialect, &unsorted, true) == suppressed(out, dialect, &after, true) {
+        Ok(())
+    } else {
+        Err(FormatError::SuppressionTargets)
+    }
 }
 
 /// Each hidden problem's token ordinal, rule and suppression ordinal. Token ordinals survive
 /// white space changes and JSON5 normalization. Normalization can add or remove commas, so they
-/// have no identity here.
+/// have no identity here. With `relative`, the ordinal counts from the suppression's place
+/// instead, and the suppression has none, so moving both together changes nothing.
 fn suppressed(
     text: &str,
     dialect: Dialect,
     hidden: &[(usize, Problem)],
+    relative: bool,
 ) -> Vec<(usize, &'static str, Option<usize>)> {
     let mut lexer = Lexer {
         text,
@@ -312,13 +400,17 @@ fn suppressed(
             _ => tokens.push(start),
         }
     }
-    let token = |p: &Problem| tokens.partition_point(|&start| start <= p.offset());
+    let token = |at: usize| tokens.partition_point(|&start| start <= at);
     let mut list: Vec<_> = hidden
         .iter()
         .map(|(comment, p)| {
+            if relative {
+                // The problem is on a line after its suppression, so this does not underflow.
+                return (token(p.offset()) - token(*comment), p.rule().id(), None);
+            }
             // Each comment that hides a problem is a suppression, so it is listed.
             let by = suppressions.binary_search(comment).ok();
-            (token(p), p.rule().id(), by)
+            (token(p.offset()), p.rule().id(), by)
         })
         .collect();
     list.sort_unstable();
@@ -365,7 +457,7 @@ mod tests {
     fn equal_counts_with_other_hidden_tokens_differ() {
         let list = |text| {
             let (_, _, hidden) = check_ending(text, &numbers());
-            suppressed(text, Dialect::Json5, &hidden)
+            suppressed(text, Dialect::Json5, &hidden, false)
         };
         // Each token's number counts the tokens up to it, from 1 at the `[`.
         let number = "invalid-number";
@@ -454,7 +546,6 @@ struct List {
 struct Container {
     object: bool,
     trailing_comma: bool,
-    protects_suppression: bool,
     /// The width on one line, or `NONE` if a comment inside forces lines.
     flat: u32,
     /// Comments on the line of the opening bracket, after it.
@@ -523,6 +614,10 @@ struct Tree<'a> {
     /// `containers`, in that order. They belong to no key, so they stay at the top. Kept apart
     /// from `Container` so a file that is not sorted takes no room for them.
     heads: Vec<(u32, List)>,
+    /// The objects sorting must leave in order, by index into `containers`, in that order, with
+    /// the offset of their `{`: each holds an end of a suppression and the problem it hides, and
+    /// sorting it could move one away from the other.
+    protected: Vec<(u32, u32)>,
 }
 
 impl<'a> Tree<'a> {
@@ -559,8 +654,10 @@ impl<'a> Tree<'a> {
 
     /// Put each object's members in key order, a stable sort so duplicate keys keep theirs. A
     /// member's comments go with it, but the comments on the lines before the first key move to the
-    /// object's `heads` so they stay first.
-    fn sort_keys(&mut self) -> bool {
+    /// object's `heads` so they stay first. Gives the offsets of the protected objects it left
+    /// unsorted.
+    fn sort_keys(&mut self) -> Vec<u32> {
+        let mut kept = Vec::new();
         let mut order: Vec<usize> = Vec::new();
         let mut place: Vec<u32> = Vec::new();
         let mut moved: Vec<Member> = Vec::new();
@@ -582,9 +679,12 @@ impl<'a> Tree<'a> {
             if order.windows(2).all(|pair| pair[0] < pair[1]) {
                 continue;
             }
-            if c.protects_suppression {
-                // After a reorder, a token or comment ordinal can name a different item.
-                return false;
+            if let Ok(at) = self
+                .protected
+                .binary_search_by_key(&narrow(index), |&(i, _)| i)
+            {
+                kept.push(self.protected[at].1);
+                continue;
             }
             moved.clear();
             moved.extend(order.iter().map(|&i| members[i]));
@@ -630,7 +730,7 @@ impl<'a> Tree<'a> {
                 self.heads.push((narrow(index), head));
             }
         }
-        true
+        kept
     }
 
     fn clear(&mut self, text: &'a str) {
@@ -641,6 +741,7 @@ impl<'a> Tree<'a> {
         self.extras.clear();
         self.containers.clear();
         self.heads.clear();
+        self.protected.clear();
     }
 }
 
@@ -662,6 +763,8 @@ struct Document {
     value_blank: bool,
     value: Option<Value>,
     trailing: Vec<Comment>,
+    /// The offsets of the objects `sort-keys` left in their order.
+    kept: Vec<u32>,
 }
 
 struct Parser<'a> {
@@ -674,8 +777,11 @@ struct Parser<'a> {
     pad: bool,
     /// Whether [`Parser::document`] sorts each object's keys.
     sort: bool,
-    /// Source offsets of suppressions and the problems they hide, in order.
-    suppression_offsets: Vec<u32>,
+    /// Each suppression and a problem it hides, as their offsets, lower first, and whether a
+    /// container closed has held both.
+    pairs: Vec<(u32, u32, bool)>,
+    /// Both offsets of each of `pairs`, with its index there, in order.
+    ends: Vec<(u32, u32)>,
     t: Tree<'a>,
     /// The members of every open container, innermost last, so one vector serves them all.
     open: Vec<Member>,
@@ -697,7 +803,8 @@ impl<'a> Parser<'a> {
             eol,
             pad: false,
             sort,
-            suppression_offsets: Vec::new(),
+            pairs: Vec::new(),
+            ends: Vec::new(),
             t: Tree {
                 text,
                 ..Tree::default()
@@ -788,34 +895,39 @@ impl<'a> Parser<'a> {
         pad: bool,
         bom: usize,
         hidden: &[(usize, Problem)],
-    ) -> Option<Document> {
+    ) -> Document {
         self.pad = pad;
         if self.sort {
-            self.suppression_offsets = hidden
-                .iter()
-                .flat_map(|(comment, problem)| [*comment, problem.offset()])
-                .map(|offset| narrow(offset - bom))
-                .collect();
-            self.suppression_offsets.sort_unstable();
+            let body = |offset: usize| narrow(offset - bom);
+            for (comment, problem) in hidden {
+                let (a, b) = (body(*comment), body(problem.offset()));
+                let pair = narrow(self.pairs.len());
+                self.pairs.push((a.min(b), a.max(b), false));
+                self.ends.extend([(a, pair), (b, pair)]);
+            }
+            self.ends.sort_unstable();
         }
         self.reserve();
         self.document()
     }
 
-    fn document(&mut self) -> Option<Document> {
+    fn document(&mut self) -> Document {
         let leading = self.comments();
         let value_blank = self.cur.is_some_and(|t| t.nl >= 2);
         let value = matches!(self.kind(), Some(Kind::Open | Kind::Atom)).then(|| self.value().0);
         let trailing = self.comments();
-        if self.sort && !self.t.sort_keys() {
-            return None;
-        }
-        Some(Document {
+        let kept = if self.sort {
+            self.t.sort_keys()
+        } else {
+            Vec::new()
+        };
+        Document {
             leading,
             value_blank,
             value,
             trailing,
-        })
+            kept,
+        }
     }
 
     /// A value, and its width on one line, or `None` if a comment inside forces lines.
@@ -1037,16 +1149,26 @@ impl<'a> Parser<'a> {
         } else {
             narrow(width).min(NONE - 1)
         };
-        let protects_suppression = object
-            && !self.suppression_offsets.is_empty()
-            && self
-                .suppression_offsets
-                .get(self.suppression_offsets.partition_point(|&at| at < opened))
-                .is_some_and(|&at| at < self.cur.map_or(NONE, |tok| tok.start));
+        // A container that holds an end of a pair must keep its order, unless one of its members
+        // holds both, as the pair then moves whole. Its members closed first and marked those.
+        let end = self.cur.map_or(NONE, |tok| tok.start);
+        let mut protects = false;
+        let first = self.ends.partition_point(|&(at, _)| at < opened);
+        for &(_, pair) in self.ends[first..].iter().take_while(|&&(at, _)| at < end) {
+            let (lo, hi, held) = &mut self.pairs[pair as usize];
+            if !*held {
+                protects = true;
+                *held = *lo >= opened && *hi < end;
+            }
+        }
+        if protects && object {
+            self.t
+                .protected
+                .push((narrow(self.t.containers.len()), opened));
+        }
         self.t.containers.push(Container {
             object,
             trailing_comma,
-            protects_suppression,
             flat,
             open_trailing,
             tail,

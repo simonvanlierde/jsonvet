@@ -340,6 +340,10 @@ const ENGLISH: &[(&str, &str)] = &[
         "fmt.suppression-targets",
         "not formatted: formatting would change which problems an inline suppression hides",
     ),
+    (
+        "fmt.unsorted",
+        "keys left in their order: sorting this object would change which problems an inline suppression hides",
+    ),
     ("lsp.fix", "Fix {rule}"),
     ("lsp.fix.syntax", "Remove the trailing comma"),
     ("lsp.fix.byte-order-mark", "Remove the byte order mark"),
