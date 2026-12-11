@@ -49,6 +49,10 @@ const ENGLISH: &[(&str, &str)] = &[
     ),
     ("remote.download", "cannot download {url}: {error}"),
     (
+        "remote.session-limit",
+        "not downloaded, as the language server downloads at most {max} remote schemas per session; files use cached copies",
+    ),
+    (
         "remote.limit",
         "not downloaded, as a run downloads at most {max} remote schemas",
     ),

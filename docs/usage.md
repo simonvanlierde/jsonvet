@@ -797,7 +797,8 @@ The cache is under `$XDG_CACHE_HOME/jsonvet/schemastore` when `XDG_CACHE_HOME` i
 Otherwise it uses `~/.cache/jsonvet/schemastore` on Linux, `~/Library/Caches/jsonvet/schemastore`
 on macOS, or `%LOCALAPPDATA%/jsonvet/schemastore` on Windows. Each cache entry stores its URL,
 download time and body; the URL must match before reuse. Writes replace entries atomically
-after validation. Each write also deletes entries in that folder not downloaded for four weeks.
+after validation. Each write also deletes entries in that folder that were neither downloaded nor
+used as a stale copy for four weeks.
 Delete this directory to clear the cache.
 
 ## Remote schemas
@@ -844,8 +845,8 @@ download. It refreshes missing, stale or unusable copies one at a time, with up 
 waiting.
 If the queue is full, the server retries when the next download finishes, as long as an open
 file still needs the schema. It checks its current allowlist before each download, tries each
-queued URL once per session and logs failures. It downloads at most 32 URLs per session and logs
-once when it reaches that limit.
+queued URL once per session and logs failures. It downloads at most 32 schemas per session, not
+counting failed downloads, and logs once when it reaches that limit.
 After a successful download, it rechecks only open files that select that URL.
 
 ## JSON Schema limits

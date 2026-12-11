@@ -188,14 +188,14 @@ fn a_bad_prefix_is_a_usage_error() {
         "remote-schemas = [\"https://schemas.example.com/a/../\"]\n",
         "remote-schemas = [1]\n",
         "remote-schemas = \"https://schemas.example.com/\"\n",
+        "remote-schemas = [\"https://user:SECRET123@schemas.example.com/?token=SECRET123\"]\n",
     ] {
         let path = setup(Some(own));
         let result = run(&path, &["server.json"]);
         assert_eq!(result.status.code(), Some(2), "{own} {result:?}");
-        assert!(
-            text(&result.stderr).contains("remote-schemas"),
-            "{own} {result:?}"
-        );
+        let stderr = text(&result.stderr);
+        assert!(stderr.contains("remote-schemas"), "{own} {result:?}");
+        assert!(!stderr.contains("SECRET123"), "{stderr}");
         let _ = std::fs::remove_dir_all(path);
     }
 }
@@ -237,6 +237,29 @@ fn notes_and_reports_show_a_schema_url_without_its_query() {
         assert!(!stdout.contains("SECRET123"), "{format}: {stdout}");
         assert!(!stderr.contains("SECRET123"), "{format}: {stderr}");
     }
+    // Two schemas of 600 patterns each take the run past its pattern limit: a usage error that
+    // names the second schema.
+    let patterns: Vec<String> = (0..600)
+        .map(|i| format!(r#""p{i}":{{"pattern":"^{i}$"}}"#))
+        .collect();
+    let big = format!(r#"{{"properties":{{{}}}}}"#, patterns.join(","));
+    for name in ["a", "b"] {
+        let url = format!("https://schemas.example.com/{name}.json?token=SECRET123");
+        seed(&path, &url, &big, true);
+        std::fs::write(
+            path.join(format!("project/{name}.json")),
+            format!(r#"{{"$schema":"{url}"}}"#),
+        )
+        .expect("document");
+    }
+    let result = run(&path, &["a.json", "b.json"]);
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let stderr = text(&result.stderr);
+    assert!(
+        stderr.contains("https://schemas.example.com/b.json"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("SECRET123"), "{stderr}");
     let _ = std::fs::remove_dir_all(path);
 }
 

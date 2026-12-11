@@ -57,10 +57,12 @@ An error in the user's config stops those runs too. With remote prefixes set, js
 
 A repository picks the paths and queries under a prefix, so it would pick the number of
 downloads too. A CLI run, or a language server session, downloads at most 32 remote schemas, a
-fixed count rather than a time budget (ADR 0010); cached copies do not count. A cache write
-deletes entries in its folder not downloaded for four weeks, so query variants do not pile up.
-Four weeks rather than the seven-day staleness window, as a run that refreshes one entry may still
-need another's stale copy as its fallback. Messages, reports and logs show a schema URL without
+fixed count rather than a time budget (ADR 0010). Cached copies and requests skipped after an
+origin failed do not count; in the language server, failed downloads do not either, as a `$schema`
+typed one key at a time names many URLs that fail. A cache write deletes entries in its folder
+neither downloaded nor used as a stale copy for four weeks, so query variants do not pile up.
+Four weeks rather than the seven-day staleness window, as the catalog index is saved before the
+schemas, and a run that refreshes one entry may still need another's stale copy as its fallback. Messages, reports and logs show a schema URL without
 its user name, query or fragment.
 
 ## Confirmation

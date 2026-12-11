@@ -217,10 +217,13 @@ impl Catalog {
                 SCHEMA_BYTES,
                 &allow,
                 |url, max| {
-                    if self.remote_downloads == MAX_REMOTE_DOWNLOADS {
-                        return Err(Failed::other(&remote_limit()));
+                    // A request to an origin that already failed is skipped, not sent.
+                    if !self.remote_down.skips(url) {
+                        if self.remote_downloads == MAX_REMOTE_DOWNLOADS {
+                            return Err(Failed::other(&remote_limit()));
+                        }
+                        self.remote_downloads += 1;
                     }
-                    self.remote_downloads += 1;
                     self.remote_down.fetch(url, max, &allow)
                 },
                 |text| compile_remote(url, text, admit),
@@ -473,19 +476,19 @@ fn compile_remote(
 /// `url` as messages and reports show it: without user info, query or fragment, which can hold
 /// a token.
 pub(crate) fn shown_url(url: &str) -> String {
-    let url = url.split(['?', '#']).next().unwrap_or_default();
-    let Some(start) = url
+    // User info first: in a URL that does not parse, it can hold a `?` or `#` of its own.
+    let start = url
         .find("//")
         .filter(|&at| at == 0 || url[..at].ends_with(':'))
-        .map(|at| at + 2)
-    else {
-        return url.to_owned();
-    };
+        .map_or(0, |at| at + 2);
     let end = url[start..].find('/').map_or(url.len(), |at| start + at);
-    match url[start..end].rfind('@') {
-        Some(at) => format!("{}{}", &url[..start], &url[start + at + 1..]),
-        None => url.to_owned(),
-    }
+    let host = url[start..end]
+        .rfind('@')
+        .filter(|_| start > 0)
+        .map_or(start, |at| start + at + 1);
+    let rest = &url[host..];
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    format!("{}{rest}", &url[..start])
 }
 
 pub(crate) fn remote_limit() -> String {
@@ -593,16 +596,29 @@ fn fetch(
 #[derive(Default)]
 struct FailedOrigins(HashMap<(String, u16), String>);
 
+fn origin(uri: &ureq::http::Uri) -> Option<(String, u16)> {
+    Some((
+        uri.host()?.to_ascii_lowercase(),
+        uri.port_u16().unwrap_or(443),
+    ))
+}
+
 impl FailedOrigins {
+    /// Whether a request for `url` would be skipped, as its origin already failed.
+    fn skips(&self, url: &str) -> bool {
+        url.parse()
+            .ok()
+            .and_then(|uri| origin(&uri))
+            .is_some_and(|origin| self.0.contains_key(&origin))
+    }
+
     fn request<T>(
         &mut self,
         uri: &ureq::http::Uri,
         send: impl FnOnce() -> Result<T, Failed>,
     ) -> Result<T, Failed> {
-        let host = uri
-            .host()
-            .ok_or_else(|| Failed::other(messages::text("catalog.redirect")))?;
-        let origin = (host.to_ascii_lowercase(), uri.port_u16().unwrap_or(443));
+        let origin =
+            origin(uri).ok_or_else(|| Failed::other(messages::text("catalog.redirect")))?;
         if let Some(message) = self.0.get(&origin) {
             return Err(Failed::skipped(message));
         }
@@ -751,18 +767,30 @@ fn prune(cache: &Path) {
         return;
     };
     let old = SystemTime::now() - Duration::from_secs(PRUNE_AGE);
+    let abandoned = SystemTime::now() - Duration::from_secs(60 * 60);
     for entry in dir.flatten() {
         let name = entry.file_name();
-        let ours = name.to_str().is_some_and(|name| {
-            name.strip_suffix(".json")
-                .is_some_and(|hash| hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-        });
-        // `DirEntry::metadata` does not follow a symbolic link.
-        if ours
-            && entry.metadata().is_ok_and(|metadata| {
-                metadata.is_file() && metadata.modified().is_ok_and(|time| time < old)
-            })
+        let name = name.to_str().unwrap_or_default();
+        let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        let cutoff = if name
+            .strip_suffix(".json")
+            .is_some_and(|hash| hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
         {
+            old
+        } else if name
+            .strip_prefix('.')
+            .and_then(|temp| temp.split_once('-'))
+            .is_some_and(|(pid, n)| digits(pid) && digits(n))
+        {
+            // A temporary file a crashed write left behind. A write takes seconds, not an hour.
+            abandoned
+        } else {
+            continue;
+        };
+        // `DirEntry::metadata` does not follow a symbolic link.
+        if entry.metadata().is_ok_and(|metadata| {
+            metadata.is_file() && metadata.modified().is_ok_and(|time| time < cutoff)
+        }) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -817,6 +845,11 @@ fn resource<T>(
         }
         Err(error) => {
             if let Some(parsed) = old.and_then(|(body, _)| parse(&body).ok()) {
+                // A copy in use as a fallback is not pruned: only a write moves its time.
+                let _ = std::fs::File::options()
+                    .write(true)
+                    .open(cache_path(cache, url))
+                    .and_then(|file| file.set_modified(SystemTime::now()));
                 notes.push((
                     "warning",
                     messages::fill("catalog.stale", &[("url", &shown), ("error", &error)]),
@@ -1824,6 +1857,12 @@ mod tests {
             ("//user@example.com/s.json", "//example.com/s.json"),
             ("x.json?token=X", "x.json"),
             ("a//user@b", "a//user@b"),
+            ("https://user:pa#ss@example.com/x", "https://example.com/x"),
+            (
+                "https://user:pa?ss@example.com/x?q",
+                "https://example.com/x",
+            ),
+            ("x@y.json?token=X", "x@y.json"),
         ] {
             assert_eq!(shown_url(url), shown, "{url}");
         }
@@ -1877,12 +1916,64 @@ mod tests {
                 .expect("backdate entry");
         }
         std::fs::write(cache.join("other.txt"), "").expect("foreign file");
+        for (temp, minutes) in [(".1-0", 61), (".1-1", 59)] {
+            std::fs::File::create(cache.join(temp))
+                .and_then(|file| {
+                    file.set_modified(SystemTime::now() - Duration::from_secs(minutes * 60))
+                })
+                .expect("left-over temporary file");
+        }
         save(&cache, CATALOG, "{}").expect("new entry");
         let gone = |url: &str| !cache_path(&cache, url).exists();
         assert!(gone("https://example.com/old.json"));
         assert!(!gone("https://example.com/kept.json"));
         assert!(!gone(CATALOG));
         assert!(cache.join("other.txt").exists());
+        assert!(!cache.join(".1-0").exists(), "an hour-old temporary file");
+        assert!(cache.join(".1-1").exists(), "a write that may still run");
+        let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
+    fn requests_skipped_after_an_origin_fails_do_not_count_against_the_cap() {
+        let cache = folder();
+        let mut catalog = Catalog {
+            remote_cache: OnceCell::from(Ok(cache.clone())),
+            remote: vec![remote_prefix("https://down.example.com/").expect("prefix")],
+            ..Catalog::default()
+        };
+        let down = "https://down.example.com/s.json".parse().expect("URI");
+        let _ = catalog
+            .remote_down
+            .request(&down, || Err::<(), _>(Failed::network("timeout")));
+        let schemas = Schemas::default();
+        for i in 0..=MAX_REMOTE_DOWNLOADS {
+            let url = format!("https://down.example.com/{i}.json");
+            let error = catalog
+                .remote_schema(&url, &schemas)
+                .err()
+                .expect("skipped");
+            assert!(error.contains("not tried"), "{error}");
+        }
+        assert_eq!(catalog.remote_downloads, 0);
+        let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
+    fn a_stale_copy_in_use_is_not_pruned() {
+        let cache = folder();
+        let url = "https://www.schemastore.org/stale.json";
+        save(&cache, url, "{}").expect("stale entry");
+        expire(&cache, url);
+        let month = SystemTime::now() - Duration::from_secs(29 * 86_400);
+        std::fs::File::options()
+            .write(true)
+            .open(cache_path(&cache, url))
+            .and_then(|file| file.set_modified(month))
+            .expect("backdate entry");
+        resource(&cache, url, SCHEMA_BYTES, &offline, |_| Ok(())).expect("stale fallback");
+        save(&cache, CATALOG, "{}").expect("another entry");
+        assert!(cache_path(&cache, url).exists());
         let _ = std::fs::remove_dir_all(cache);
     }
 
