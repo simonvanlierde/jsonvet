@@ -81,6 +81,11 @@ breaking public contract.
   means `*`. Patterns without `/` still match the file name at any depth, and the first matching
   entry still wins ([SchemaStore catalog](docs/usage.md#schemastore-catalog)).
 
+### Security
+
+- Before the release is drafted, the archives and wheels must also verify against their SBOM
+  attestation from `release.yml` for the release tag.
+
 ## [4.1.1] - 2026-12-01
 
 ### Fixed
