@@ -36,7 +36,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # the diff against the base branch
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
@@ -74,7 +74,7 @@ jobs:
           persist-credentials: false
           submodules: true # tests/json5-tests, for the conformance test
           fetch-depth: 0 # the diff against the base branch
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -86,7 +86,9 @@ jobs:
           tool: cargo-mutants@27.1.0
       # Exit 3 means some mutants hung until the timeout, which counts as caught; a missed one
       # gives 2, unless a timeout came too, so check the list as well. As in mutants.yml, each
-      # process gets 8 GiB of address space.
+      # process gets 8 GiB of address space. A shard's auto timeout is twice its unmutated test
+      # run, which can be 21 s, while a mutant that only slows the suite down takes up to 80 s:
+      # the floor keeps such a mutant from passing as a hang, as the weekly run's 90 s and more do.
       - name: cargo mutants on the diff
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -96,7 +98,7 @@ jobs:
           git diff "$BASE...HEAD" > pr.diff
           ulimit -v 8388608
           cargo mutants --workspace --no-shuffle --in-diff pr.diff --shard "$SHARD/$SHARDS" --sharding round-robin \
-            --profile mutants || [ $? -eq 3 ]
+            --profile mutants --minimum-test-timeout 150 || [ $? -eq 3 ]
           test ! -s mutants.out/missed.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

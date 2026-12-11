@@ -594,6 +594,19 @@ proptest! {
 }
 
 #[test]
+fn a_line_ending_rewrite_inside_another_fix_is_left_out() {
+    // The proptest's smallest case: the lone CR's rewrite overlaps the edit after it.
+    let text = "[\r1, // c\r\n1]\n";
+    let by_fix = fixed(text, Dialect::Jwcc).expect("the mixed endings are fixed");
+    assert_eq!(by_fix, "[\n1, // c\n1]\n");
+    let by_fmt = formatted(text, Dialect::Jwcc).expect("formats");
+    assert_eq!(
+        kinds(&by_fmt),
+        kinds(&formatted(&by_fix, Dialect::Jwcc).expect("formats"))
+    );
+}
+
+#[test]
 fn a_json5_syntax_error_from_fmt_counts_its_line_separators() {
     // U+2028 starts a line in JSON5, so the stray `x` is on line 2.
     let Err(jsonvet::FormatError::Syntax(report)) = format(
