@@ -158,10 +158,6 @@ struct KeptSchema {
 }
 
 impl KeptSchemas {
-    pub(crate) fn clear(&self) {
-        lock(&self.0).clear();
-    }
-
     /// Drop the schemas at none of `paths`, the schemas open documents use.
     pub(crate) fn retain(&self, paths: &BTreeSet<PathBuf>) {
         let paths: BTreeSet<PathBuf> = paths.iter().map(|path| canonical(path)).collect();

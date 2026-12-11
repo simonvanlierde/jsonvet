@@ -163,8 +163,6 @@ fn serve(connection: &Connection) -> Result<bool, String> {
                 if let Some(event) = note.params.get("event") {
                     move_roots(&mut client.roots, event);
                 }
-                // A schema file or the settings that compile one may have changed.
-                client.schemas.clear();
                 // Requests between superseding changes must not see the old settings' fixes.
                 if superseded(&note, &queue) {
                     for document in documents.values_mut() {
@@ -189,14 +187,24 @@ fn serve(connection: &Connection) -> Result<bool, String> {
         for request in schema_watches(&params, &documents, &mut schema_paths, &mut watch_revision) {
             send(Message::Request(request))?;
         }
-        let open: BTreeSet<PathBuf> = documents.values().flat_map(|d| d.schemas.clone()).collect();
-        if open != kept_for {
-            client.schemas.retain(&open);
-            kept_for = open;
-        }
+        forget_closed_schemas(&documents, &mut kept_for, &client.schemas);
     }
     // The client went without saying exit.
     Ok(false)
+}
+
+/// Drop the kept schemas no open document uses, once the schemas they use differ from
+/// `kept_for`, the last set kept.
+fn forget_closed_schemas(
+    documents: &HashMap<String, Document>,
+    kept_for: &mut BTreeSet<PathBuf>,
+    kept: &KeptSchemas,
+) {
+    let open: BTreeSet<PathBuf> = documents.values().flat_map(|d| d.schemas.clone()).collect();
+    if open != *kept_for {
+        kept.retain(&open);
+        *kept_for = open;
+    }
 }
 
 /// A log message for an error answer to one of the server's own requests, the file watch
@@ -1708,6 +1716,93 @@ mod tests {
         assert_eq!(KEPT_MISSES.get(), 2);
         load("t.json");
         assert_eq!(KEPT_MISSES.get(), 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn problems_from_a_schema_check_are_reused_unless_it_stopped_at_a_syntax_error() {
+        let dir = folder("schema-check-problems");
+        std::fs::write(dir.join("s.json"), "true").expect("schema");
+        let path = dir.join("a.json");
+        let file = uri(&path);
+        let client = local_client(&dir);
+        let reused = |text: &str| {
+            let (_, _, scans) = super::diagnostics(&file, &path, text, &client);
+            assert!(scans.editor.get().is_some_and(Option::is_some), "a schema");
+            scans.problems.get().is_some()
+        };
+        assert!(reused(r#"{"$schema":"s.json","a":1,"a":2}"#));
+        assert!(!reused(r#"{"$schema":"s.json","a":}"#));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_check_is_not_run_again_for_hover() {
+        use crate::schema::select::KEPT_MISSES;
+        let dir = folder("failed-check-hover");
+        std::fs::write(dir.join("s.json"), "{").expect("schema");
+        let config = "schemas = [{ files = \"a.json\", schema = \"s.json\" }]\n";
+        std::fs::write(dir.join("jsonvet.toml"), config).expect("config");
+        let path = dir.join("a.json");
+        let file = uri(&path);
+        let client = local_client(&dir);
+        let text = "{}";
+        KEPT_MISSES.set(0);
+        let (_, _, scans) = super::diagnostics(&file, &path, text, &client);
+        assert_eq!(KEPT_MISSES.get(), 1);
+        let document = super::Document {
+            text: text.to_owned(),
+            version: None,
+            revision: 1,
+            schemas: BTreeSet::new(),
+            scans,
+        };
+        let params = json!({ "position": { "line": 0, "character": 1 } });
+        let hover = super::assistance::answer(&document, &path, &params, &client, true);
+        assert_eq!(hover, Value::Null);
+        assert_eq!(KEPT_MISSES.get(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn closing_the_last_document_using_a_schema_forgets_it() {
+        use crate::schema::select::{KEPT_MISSES, KeptSchemas, Schemas};
+        let dir = folder("forget-closed-schemas");
+        let schema = dir.join("s.json");
+        std::fs::write(&schema, "true").expect("schema");
+        let kept = KeptSchemas::default();
+        let kept = Arc::new(kept);
+        let settings = crate::settings::Settings::default();
+        let load = || {
+            Schemas::for_editor(&kept)
+                .get_under(&schema, true, &settings, |admit| {
+                    crate::schema::Schema::load(&schema, &settings, true, admit)
+                })
+                .expect("schema");
+        };
+        let mut documents = std::collections::HashMap::new();
+        let document = |schemas| super::Document {
+            text: "{}".to_owned(),
+            version: None,
+            revision: 1,
+            schemas,
+            scans: super::Scans::default(),
+        };
+        let mut kept_for = BTreeSet::new();
+        KEPT_MISSES.set(0);
+        load();
+        // The open documents' schemas are as they were: nothing is dropped.
+        super::forget_closed_schemas(&documents, &mut kept_for, &kept);
+        load();
+        assert_eq!(KEPT_MISSES.get(), 1, "unchanged");
+        documents.insert("a".to_owned(), document(BTreeSet::from([schema.clone()])));
+        super::forget_closed_schemas(&documents, &mut kept_for, &kept);
+        load();
+        assert_eq!(KEPT_MISSES.get(), 1, "still open");
+        documents.insert("a".to_owned(), document(BTreeSet::new()));
+        super::forget_closed_schemas(&documents, &mut kept_for, &kept);
+        load();
+        assert_eq!(KEPT_MISSES.get(), 2, "forgotten");
         let _ = std::fs::remove_dir_all(dir);
     }
 
