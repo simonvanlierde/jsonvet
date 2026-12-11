@@ -21,7 +21,7 @@ use crate::settings::Settings;
 use crate::{messages, output};
 
 const CATALOG: &str = "https://www.schemastore.org/api/json/catalog.json";
-const WEEK: u64 = 7 * 24 * 60 * 60;
+pub(crate) const WEEK: u64 = 7 * 24 * 60 * 60;
 const CATALOG_BYTES: u64 = 4 << 20;
 const SCHEMA_BYTES: u64 = 8 << 20;
 const MAX_ENTRIES: usize = 10_000;

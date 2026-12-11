@@ -86,6 +86,19 @@ breaking public contract.
   means `*`. Patterns without `/` still match the file name at any depth, and the first matching
   entry still wins ([SchemaStore catalog](docs/usage.md#schemastore-catalog)).
 
+- The language server marks each quick fix as preferred and names the diagnostics it fixes, so
+  VS Code's Auto Fix (`Shift+Alt+.`) applies it ([VS Code](editors/vscode/README.md#formatting)).
+- The language server answers a request the editor already cancelled with an error instead of
+  computing it, and a request on a document that changed after it with `ContentModified`.
+- The language server ignores, and logs, a document change that names a range: it takes whole
+  texts only, and took such a fragment for the whole document.
+- On Windows, the language server checks, fixes and formats files on a network share
+  (`\\server\share`). It skipped them.
+- The language server tries a remote schema download again a week after its last try, or after
+  a settings file or workspace folder changes. It tried each URL once per session, so a download
+  that failed while offline stayed failed until the editor restarted
+  ([Remote schemas](docs/usage.md#remote-schemas)).
+
 ## [4.1.1] - 2026-12-01
 
 ### Fixed
