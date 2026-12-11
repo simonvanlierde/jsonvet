@@ -249,7 +249,7 @@ What each crate and folder does, and how a check runs through them, is in [archi
 
 ## Testing
 
-How to run each layer is in [CONTRIBUTING.md](../CONTRIBUTING.md#tests). CI runs on Linux, macOS
+How to run each layer is in [DEVELOPMENT.md](../DEVELOPMENT.md#tests). CI runs on Linux, macOS
 and Windows, and on the oldest supported Rust (1.88). What each layer is for:
 
 - **Conformance** (json5-tests, all 114 cases of the pinned submodule, counted in `crates/jsonvet/tests/conformance.rs`): the spec's own answer for what must pass or fail.

@@ -71,7 +71,7 @@ differential CASES="5000" SEED="7":
     cargo build --release --locked -p jsonvet-cli
     uv run scripts/differential.py --cases {{ CASES }} --seed {{ SEED }} --jsonvet {{ target }}/release/jsonvet
 
-# ci.yml `lint` and `test` on this OS. CONTRIBUTING.md lists the CI jobs it leaves out.
+# ci.yml `lint` and `test` on this OS. DEVELOPMENT.md lists the CI jobs it leaves out.
 check: lint test
 
 # ci.yml `msrv`: the oldest Rust the crates support (`rust-version` in Cargo.toml).
@@ -80,7 +80,7 @@ msrv:
 
 # Package the VS Code extension as editors/vscode/jsonvet-<version>.vsix. Nothing is published.
 vsix:
-    cd editors/vscode && rm -rf bin && cp ../../LICENSE-MIT ../../LICENSE-APACHE . && pnpm install --frozen-lockfile && pnpm run build && pnpm exec vsce package --no-dependencies --skip-license --allow-unused-files-pattern
+    cd editors/vscode && rm -rf bin && cp ../../LICENSE-MIT ../../LICENSE-APACHE ../../CHANGELOG.md . && pnpm install --frozen-lockfile && pnpm run build && pnpm exec vsce package --no-dependencies --skip-license --allow-unused-files-pattern
 
 # Re-run the conformance matrix (needs docker), then render docs/conformance.md.
 matrix:
@@ -108,7 +108,7 @@ fuzz TARGET:
 mutants:
     ulimit -v 8388608 2>/dev/null || echo "no memory cap on this system"; cargo mutants --workspace --no-shuffle --profile mutants
 
-# CI cannot move a tag past workflow changes (CONTRIBUTING.md), so this runs by hand. A draft
+# CI cannot move a tag past workflow changes (DEVELOPMENT.md), so this runs by hand. A draft
 # or pre-release stops it.
 [doc("Point the major tag (vX) at the newest published vX.Y.Z (CI cannot move it).")]
 major:

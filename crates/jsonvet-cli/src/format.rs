@@ -286,4 +286,60 @@ mod tests {
             (Indent::Spaces(2), 80, false, false)
         );
     }
+
+    /// The playground prints its Format rows as a `[format]` table to copy into jsonvet.toml, and
+    /// starts each at its own default. Each row's key must parse here, every key must have a row,
+    /// and the defaults must be the formatter's.
+    #[test]
+    fn the_playground_format_rows_match_the_format_table_and_its_defaults() {
+        let source = include_str!("../../../playground/settings.mjs");
+        let field = |row: &str, name: &str| {
+            let rest = row.split_once(&format!("{name}: ")).map(|(_, rest)| rest);
+            let value = rest.and_then(|rest| rest.split([',', ' ', '}']).next());
+            value
+                .unwrap_or_else(|| panic!("no {name} in {row}"))
+                .to_owned()
+        };
+        let rows: Vec<String> = source
+            .split("tool: ")
+            .filter(|row| row.starts_with("\"format\""))
+            .map(|row| {
+                // The playground writes a numeric choice such as "2" unquoted, as tomlValue does.
+                let default = field(row, "default");
+                let default = default.trim_matches('"');
+                let default =
+                    if default.parse::<f64>().is_ok() || default == "true" || default == "false" {
+                        default.to_owned()
+                    } else {
+                        format!("\"{default}\"")
+                    };
+                format!("{} = {default}", field(row, "toml").trim_matches('"'))
+            })
+            .collect();
+        let toml = format!("[format]\n{}\n", rows.join("\n"));
+        let settings = crate::settings::load_str("settings.mjs".as_ref(), &toml, false, None)
+            .unwrap_or_else(|e| panic!("{e}\n{toml}"));
+        let FormatSettings {
+            indent,
+            width,
+            normalize_json5,
+            bracket_spacing,
+            fill_numbers,
+            sort_keys,
+        } = settings.format;
+        assert!(
+            indent.is_some()
+                && width.is_some()
+                && normalize_json5.is_some()
+                && bracket_spacing.is_some()
+                && fill_numbers.is_some()
+                && sort_keys.is_some(),
+            "a [format] key has no row in playground/settings.mjs:\n{toml}"
+        );
+        assert_eq!(
+            options(&settings.format, false, Style::default()),
+            FormatOptions::default(),
+            "{toml}"
+        );
+    }
 }

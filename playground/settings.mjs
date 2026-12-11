@@ -1,7 +1,8 @@
 // The options of the Fix and Format actions, as one table. A row gives the control (kind, choices,
 // limits), the default, the dialects it applies to, how it reaches the wasm call (`arg`) and how
 // the real config spells it (`toml` for a `jsonvet.toml` key, `flag` for a CLI flag). A new option
-// is a new row.
+// is a new row. A test in crates/jsonvet-cli/src/format.rs checks the Format rows' keys and
+// defaults against the CLI's `[format]` table.
 
 export const TOOLS = {
   fix: {
