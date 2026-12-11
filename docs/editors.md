@@ -52,7 +52,9 @@ When the editor can watch files for the server, the server asks it to watch `jso
 `pyproject.toml`, the user's own config file and the local schemas used by open files. It
 checks every open file again when one changes. Schema watches follow the files as they open,
 change schemas and close. Other clients can send `workspace/didChangeWatchedFiles` for those
-files themselves.
+files themselves. Between edits the server keeps the compiled local schemas of open files, and
+reads one again once the schema file or the config file that applies to it changes, watched or
+not.
 
 The server checks the whole file on each change without waiting for typing to stop. Changes that
 arrive while a check runs are checked once, at the latest text.

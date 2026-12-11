@@ -848,3 +848,61 @@ fn fix_does_not_sort_keys() {
     assert_eq!(run(&dir, &["--fix", "a.json"], "").0, 0);
     assert_eq!(read(&dir, "a.json"), "{\"b\": 1, \"a\": 2}\n");
 }
+
+/// What `fmt --diff` previews: files to reflow, one already formatted, no final newline, mixed and
+/// lone-CR line endings, a byte order mark, and a file that does not parse.
+#[cfg(unix)]
+const PREVIEWED: &[(&str, &str)] = &[
+    ("ugly.json", UGLY),
+    ("done.json", PRETTY),
+    ("short one.jsonc", "[1,2]"),
+    ("mixed.jsonc", "{\r\n\"a\":1,\n\"b\":2}\r\n"),
+    ("cr.jsonc", "{\r// c\r\"a\": 1\r}"),
+    ("bom.json", "\u{feff}[1,2]\n"),
+    ("bad.json", "{"),
+];
+
+/// Applying the diff gives the bytes `jsonvet fmt` writes, and the preview writes nothing.
+#[cfg(unix)]
+#[test]
+fn fmt_diff_applies_to_the_bytes_fmt_writes() {
+    for flags in [
+        &["fmt", "--diff", "."][..],
+        &["fmt", "--check", "--diff", "."],
+    ] {
+        let previewed = workdir(PREVIEWED);
+        let before = common::tree(&previewed);
+        let (code, diff, err) = run(&previewed, flags, "");
+        assert_eq!(common::tree(&previewed), before, "--diff wrote");
+        assert_eq!(code, 1, "{err}");
+        assert!(
+            !diff.contains("done.json") && !diff.contains("bad.json"),
+            "{diff}"
+        );
+        assert!(err.contains("./bad.json:1:2: "), "{err}");
+        assert!(err.ends_with("would reformat 5 files\n"), "{err}");
+        let formatted = workdir(PREVIEWED);
+        run(&formatted, &["fmt", "."], "");
+        common::patch(&previewed, &diff);
+        assert_eq!(common::tree(&previewed), common::tree(&formatted), "{diff}");
+    }
+}
+
+#[test]
+fn fmt_diff_prints_nothing_for_formatted_files_and_diffs_standard_input() {
+    let dir = workdir(&[("done.json", PRETTY)]);
+    assert_eq!(
+        run(&dir, &["fmt", "--diff", "done.json"], ""),
+        (0, String::new(), String::new())
+    );
+    let (code, out, err) = run(&dir, &["fmt", "--diff", "-"], "[1,2]\n");
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (
+            1,
+            "--- -\t\n+++ -\t\n@@ -1 +1 @@\n-[1,2]\n+[1, 2]\n",
+            "would reformat 1 file\n"
+        )
+    );
+    assert_eq!(read(&dir, "done.json"), PRETTY);
+}
