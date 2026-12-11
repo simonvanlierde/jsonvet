@@ -1,0 +1,5 @@
+# The heap and allocation tests measure whole 8-10 MB runs. Each takes every test thread, so it
+# runs alone rather than beside the rest of the suite under load.
+[[profile.default.overrides]]
+filter = "package(jsonvet-cli) & (binary(schema_memory) | binary(format_memory) | binary(allocations))"
+threads-required = "num-test-threads"
