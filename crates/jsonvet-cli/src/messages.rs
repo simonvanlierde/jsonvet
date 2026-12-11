@@ -343,7 +343,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ("lsp.fix-all", "Fix every problem that has a safe fix"),
     (
         "lsp.ranged-change",
-        "ignored a change to {uri} that names a range: jsonvet takes whole texts only",
+        "ignored a change to {uri} that names a range: jsonvet takes whole texts only, and checks the file again at the next one",
     ),
     (
         "lsp.refused",

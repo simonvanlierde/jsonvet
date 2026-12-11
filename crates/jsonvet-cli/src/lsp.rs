@@ -157,8 +157,8 @@ fn serve(connection: &Connection) -> Result<bool, String> {
             Event::Downloaded { url, result } => {
                 after_download(&url, result, &mut documents, &client).try_for_each(send)?;
             }
-            // A settings file or a workspace folder changed: every open document again, unless
-            // another settings change waits.
+            // A settings file, a watched schema or a workspace folder changed: every open document
+            // again, and failed downloads may retry, unless another settings change waits.
             Event::Client(Message::Notification(note))
                 if note.method == "workspace/didChangeWatchedFiles"
                     || note.method == "workspace/didChangeWorkspaceFolders" =>
@@ -714,9 +714,11 @@ fn update(
                     .get("contentChanges")
                     .and_then(Value::as_array)
                     .and_then(|changes| changes.last())?;
-                // A fragment taken for the document would make fixes and formatting edit
-                // the wrong text, so the document keeps its last full text.
+                // A fragment taken for the document, or the text before it, would make fixes
+                // and formatting edit text the editor no longer has: drop the document, so
+                // requests answer nothing until the next whole text. Logged once per document.
                 if change.get("range").is_some() {
+                    documents.remove(&uri)?;
                     let message = messages::fill("lsp.ranged-change", &[("uri", &uri)]);
                     return Some(Notification::new(
                         "window/logMessage".to_owned(),
@@ -5296,7 +5298,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_with_a_range_is_logged_and_leaves_the_text() {
+    fn a_change_with_a_range_is_logged_once_and_drops_the_document() {
         let dir = folder("ranged-change");
         let file = uri(&dir.join("a.jsonc"));
         let (mut client, _) = Client::start(&json!({}));
@@ -5319,6 +5321,14 @@ mod tests {
             }
         };
         assert_eq!(log["type"], 2);
+        client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": { "uri": file, "version": 3 },
+                "contentChanges": [{ "range": range((0, 1), (0, 1)), "text": " " }],
+            }),
+        );
+        // The editor holds `[ 1]` now: no fix or edit may come from the old `[1,]`.
         let actions = client.request(
             "textDocument/codeAction",
             json!({
@@ -5327,7 +5337,17 @@ mod tests {
                 "context": { "diagnostics": [], "only": ["quickfix"] },
             }),
         );
-        assert_eq!(actions[0]["title"], "Remove the trailing comma");
+        assert_eq!(actions, Value::Null);
+        let edits = client.request(
+            "textDocument/formatting",
+            json!({ "textDocument": { "uri": file }, "options": { "tabSize": 2, "insertSpaces": true } }),
+        );
+        assert_eq!(edits, Value::Null);
+        assert!(
+            !client.skipped.iter().any(|m| m == "window/logMessage"),
+            "{:?}",
+            client.skipped
+        );
         client.stop();
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -95,7 +95,7 @@ breaking public contract.
 - On Windows, the language server checks, fixes and formats files on a network share
   (`\\server\share`). It skipped them.
 - The language server tries a remote schema download again a week after its last try, or after
-  a settings file or workspace folder changes. It tried each URL once per session, so a download
+  a settings file, a local schema or a workspace folder changes. It tried each URL once per session, so a download
   that failed while offline stayed failed until the editor restarted
   ([Remote schemas](docs/usage.md#remote-schemas)).
 
