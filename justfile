@@ -16,7 +16,9 @@ setup:
     prek install
 
 # cargo deny runs first, so a failure in a later check cannot hide a new RustSec advisory on
-# the weekly run. prek runs the repo's Python (the hook placeholder and scripts/) and the workflows
+# the weekly run. The fuzz crate is a workspace with its own Cargo.lock, so it gets a call of its
+# own, without the licence check: it never ships, and libfuzzer-sys adds NCSA.
+# prek runs the repo's Python (the hook placeholder and scripts/) and the workflows
 # through the ruff and zizmor hooks in .pre-commit-config.yaml, so its revs are the only ruff and
 # zizmor pins, and citesync, so the citation files cannot drift in a commit made without the
 # hooks. Only these: the other hooks guard commits or repeat the cargo steps. check-versions.py:
@@ -30,6 +32,7 @@ setup:
 [doc("ci.yml `lint`, which runs this recipe.")]
 lint:
     cargo deny check --hide-inclusion-graph advisories bans licenses sources
+    cargo deny --manifest-path fuzz/Cargo.toml check --hide-inclusion-graph advisories bans sources
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
@@ -49,7 +52,7 @@ test:
 # Counts instructions on an input of size n and 10n, so a quadratic path fails.
 [doc("ci.yml `scaling`: code paths that could turn quadratic stay linear (needs valgrind, so Linux).")]
 scaling:
-    cargo build --release --manifest-path fuzz/Cargo.toml --bin diff_json5
+    cargo build --release --locked --manifest-path fuzz/Cargo.toml --bin diff_json5
     JSONVET_DIFF_JSON5={{ absolute_path(env("CARGO_TARGET_DIR", "fuzz/target")) }}/release/diff_json5 \
         cargo test --release --locked -p jsonvet-cli --test scaling -- --ignored
 
