@@ -29,27 +29,10 @@ pub(crate) fn marked(body: &[u8]) -> bool {
         .is_some_and(|rest| rest.first().is_none_or(u8::is_ascii_whitespace))
 }
 
-/// Whether a suppression can hide one of `rule`'s problems on a line: the per-line rules other
-/// than `unused-suppression`, whose problems are added after the suppressions apply.
-fn hideable(rule: Rule) -> bool {
-    hides(rule) && rule != Rule::UnusedSuppression
-}
-
-/// Whether a comment, given whole with its `//` or `/*` and `*/`, names a rule a suppression can
-/// hide.
-pub(crate) fn has_target(comment: &str) -> bool {
-    let body = match comment.as_bytes()[1] {
-        b'*' => &comment[2..comment.len() - 2],
-        _ => &comment[2..],
-    };
-    if !marked(body.as_bytes()) {
-        return false;
-    }
-    let list = &body.trim_ascii_start()[MARKER.len()..];
-    list[..reason(list).unwrap_or(list.len())]
-        .split(',')
-        .filter_map(|name| name.trim().parse().ok())
-        .any(hideable)
+/// Whether a comment, given whole with its `//` or `/*`, is a suppression. An empty
+/// `/* jsonvet-ignore*/` hides nothing, so it need not count.
+pub(crate) fn is_suppression(comment: &str) -> bool {
+    marked(&comment.as_bytes()[2..])
 }
 
 /// Why a name in a suppression hides nothing.

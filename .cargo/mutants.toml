@@ -119,6 +119,9 @@ exclude_re = [
   "format.rs:.* replace match guard tok.kind == Kind::Atom with true in Parser<'a>::value$",
   # OR of a bit that an offset in a text under 512 MiB never has.
   "format.rs:\\d+:56: replace \\| with \\^ in Parser<'a>::atom$",
+  # No hidden problem or suppression comment starts at an object's opening brace: the rules a
+  # suppression hides sit on keys, numbers and strings.
+  "format.rs:\\d+:72: replace < with <= in Parser<'a>::container$",
   # A container cannot be 4 GiB wide in a text under 512 MiB.
   "format.rs:\\d+:36: replace - with / in Parser<'a>::container$",
   # Nothing reaches it: the count pass has no output to drop, and the second pass writes what
