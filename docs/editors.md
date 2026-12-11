@@ -81,7 +81,8 @@ codium --install-extension simonvanlierde.jsonvet
 ```
 
 To build it yourself, run `just vsix` from the repository root, then install the file. That
-package runs `jsonvet` from your `PATH`, which needs to be 3.4.0 or later:
+package runs `jsonvet` from your `PATH`, which needs to be 3.4.0 or later, and 4.2.0 or later for
+schema completion and hover:
 
 ```bash
 code --install-extension editors/vscode/jsonvet-<version>.vsix

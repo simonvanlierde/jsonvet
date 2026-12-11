@@ -1,6 +1,6 @@
 //! Replacing a file safely, for `--fix` and `jsonvet fmt`.
 
-use std::fs::{File, Permissions};
+use std::fs::{File, OpenOptions, Permissions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,14 +11,20 @@ use crate::messages;
 /// file's owner and group (each where the process may) and permissions, then rename it over the
 /// file, so a crash leaves the old text or the new one and never half of either. A symlink is
 /// followed and stays a symlink. A hard link to the file is not followed: the other names keep
-/// the old text. A read-only file is refused, as the rename would replace it anyway. The error is
-/// a message ready to show.
+/// the old text. A file the user may not write is refused, as the rename would replace it anyway.
+/// The error is a message ready to show.
 pub(crate) fn write_atomically(path: &Path, text: &str) -> Result<(), String> {
     let failed = |e: io::Error| messages::fill("write.failed", &[("error", &e.to_string())]);
     let target = std::fs::canonicalize(path).map_err(failed)?;
     let metadata = std::fs::metadata(&target).map_err(failed)?;
     let permissions = metadata.permissions();
-    if permissions.readonly() {
+    // On Unix `readonly` means no write bit for anyone, which still stops root. Whether this user
+    // may write the file only an open for writing tells; on a FIFO that open would block. Any
+    // refusal counts: besides a denied permission, only a read-only file system, a running
+    // program or a race can refuse it.
+    if permissions.readonly()
+        || (metadata.is_file() && OpenOptions::new().write(true).open(&target).is_err())
+    {
         return Err(messages::text("write.read-only").to_owned());
     }
     let (mut file, temp) = temp_beside(&target, &permissions).map_err(failed)?;
@@ -50,7 +56,7 @@ pub(crate) fn write_atomically(path: &Path, text: &str) -> Result<(), String> {
 fn temp_beside(target: &Path, permissions: &Permissions) -> io::Result<(File, PathBuf)> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let name = target.file_name().unwrap_or_default().to_string_lossy();
-    let mut options = std::fs::OpenOptions::new();
+    let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     // The umask can narrow this; `set_permissions` later restores the rest.
     #[cfg(unix)]
@@ -108,6 +114,30 @@ mod tests {
         let gid = std::fs::metadata(&target).expect("metadata").gid();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(gid, other);
+    }
+
+    /// A file its owner may not write is refused and keeps its text, even when its group and
+    /// others may write it.
+    #[test]
+    fn a_file_the_user_cannot_write_is_refused() {
+        let dir = std::env::temp_dir().join(format!("jsonvet-denied-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temporary directory");
+        let target = dir.join("a.json");
+        std::fs::write(&target, "{}").expect("written");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o464))
+            .expect("permissions set");
+        // Root may write any file, so it cannot tell.
+        let writable = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&target)
+            .is_ok();
+        let got = write_atomically(&target, "[]");
+        let text = std::fs::read_to_string(&target).expect("read");
+        let _ = std::fs::remove_dir_all(&dir);
+        if !writable {
+            assert_eq!(got, Err("the file is read-only".to_owned()));
+            assert_eq!(text, "{}");
+        }
     }
 
     /// A file only its owner may read gets a temporary file only its owner may read, from the

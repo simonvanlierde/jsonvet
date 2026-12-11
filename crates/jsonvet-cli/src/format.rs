@@ -84,6 +84,11 @@ pub(crate) fn run(
     let stdin_name = stdin_name.unwrap_or_else(|| STDIN.into());
     let write_error = |e: io::Error| messages::fill("error.write", &[("error", &e)]);
     let styles = editorconfig::Cache::default();
+    // Every config file is read before any file is written, so a bad one changes nothing.
+    for file in files {
+        let shown = if file == STDIN { &stdin_name } else { file };
+        lock(resolver).for_file(Path::new(shown))?;
+    }
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let done = parallel(
         files,

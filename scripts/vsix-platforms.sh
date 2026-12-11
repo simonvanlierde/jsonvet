@@ -5,8 +5,9 @@
 #
 # Usage: scripts/vsix-platforms.sh DIR
 #
-# The registries serve each editor its platform's package. linux-armhf and web get the universal
-# package from `just vsix`, which runs jsonvet from PATH.
+# The registries serve each editor its platform's package. On linux-armhf and web, Open VSX serves
+# the universal package from `just vsix`, which runs jsonvet from PATH; the Marketplace gets only
+# the platform packages (release.yml says why).
 set -euo pipefail
 
 dir=$(realpath "$1")
