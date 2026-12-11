@@ -36,7 +36,7 @@ use args::{Command, STDIN};
 use output::{Format, Look, Printer};
 use schema::Schema;
 use schema::select::{
-    Job, OwnSchemaFile, Schemas, SelectedSchema, check_own_schema, jobs, with_schema,
+    Job, KeptSchemas, OwnSchemaFile, Schemas, SelectedSchema, check_own_schema, jobs, with_schema,
 };
 use settings::{Resolver, Settings};
 use write::write_atomically;
@@ -1233,6 +1233,7 @@ enum EditorSource {
     Deferred {
         file: OwnSchemaFile,
         settings: Arc<Settings>,
+        kept: Arc<KeptSchemas>,
         schema: OnceCell<Option<schema::assistance::Assistance>>,
     },
 }
@@ -1244,6 +1245,7 @@ impl EditorSchema {
             EditorSource::Deferred {
                 file,
                 settings,
+                kept,
                 schema,
             } => schema
                 .get_or_init(|| {
@@ -1252,8 +1254,8 @@ impl EditorSchema {
                         return None;
                     }
                     let path = file.path();
-                    Schemas::default()
-                        .get(&path, true, |admit| {
+                    Schemas::for_editor(kept)
+                        .get_under(&path, true, settings, |admit| {
                             Schema::load(&path, settings, true, admit)
                         })
                         .ok()
@@ -1264,8 +1266,9 @@ impl EditorSchema {
     }
 }
 
-/// Check `text` as a run checks the file at `path`, and keep the schema for editor requests.
-/// `Err` is what ends such a run: a config file or schema that cannot be used.
+/// Check `text` as a run checks the file at `path`, with its checking config, and keep the schema
+/// for editor requests. Local schemas compiled before come from `kept`, unless their file
+/// changed. `Err` is what ends such a run: a config file or schema that cannot be used.
 /// `on_schema` receives local schema dependencies, including missing ones and failed loads.
 /// A `$schema` URL under a `remote-schemas` prefix is never downloaded here: its cached copy is
 /// used, and `on_remote` receives the selected URL and whether its cached copy is fresh.
@@ -1273,17 +1276,19 @@ fn check_file<'t>(
     path: &Path,
     text: &'t str,
     mut resolver: Resolver,
+    kept: &Arc<KeptSchemas>,
     on_schema: &impl Fn(&Path),
     on_remote: impl FnOnce(String, bool),
-) -> Result<(Checked<'t>, Option<EditorSchema>), String> {
+) -> Result<(Checked<'t>, Config, Option<EditorSchema>), String> {
     let remote = resolver.remote_schemas()?;
     let resolver = Mutex::new(resolver);
     let settings_for = |path: &Path| lock(&resolver).for_file(path);
-    let schemas = Schemas::for_editor();
+    let schemas = Schemas::for_editor(kept);
     let load = |path: &Path, quiet| {
         on_schema(path);
-        schemas.get(path, quiet, |admit| {
-            Schema::load(path, &*settings_for(path)?, quiet, admit)
+        let settings = settings_for(path)?;
+        schemas.get_under(path, quiet, &settings, |admit| {
+            Schema::load(path, &settings, quiet, admit)
         })
     };
     let root = |path: &Path| lock(&resolver).root(path);
@@ -1326,6 +1331,7 @@ fn check_file<'t>(
     };
     schemas.observe_missing(on_schema);
     schemas.over()?;
+    let config = settings.config_for(&name, text);
     let editor = selected.and_then(|selected| {
         let source = match selected {
             SelectedSchema::Ready(schema) => EditorSource::Ready(schema.assistance()),
@@ -1335,16 +1341,17 @@ fn check_file<'t>(
                 EditorSource::Deferred {
                     file,
                     settings: settings_for(&path).ok()?,
+                    kept: Arc::clone(kept),
                     schema: OnceCell::new(),
                 }
             }
         };
         Some(EditorSchema {
-            config: settings.config_for(&name, text),
+            config: config.clone(),
             source,
         })
     });
-    Ok((checked, editor))
+    Ok((checked, config, editor))
 }
 
 /// How text output looks: code frames on a terminal and lines otherwise, so tools reading a pipe
@@ -1889,7 +1896,8 @@ mod tests {
             .expect("resolver");
             let text = format!(r#"{{"$schema":"{target}"}}"#);
             let mut observed = None;
-            super::check_file(&file, &text, resolver, &|_| {}, |url, fresh| {
+            let kept = Arc::default();
+            super::check_file(&file, &text, resolver, &kept, &|_| {}, |url, fresh| {
                 assert!(!fresh, "the URL has no cached copy");
                 observed = Some(url);
             })
