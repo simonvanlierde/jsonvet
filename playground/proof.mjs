@@ -68,18 +68,43 @@ export function lineCount(starts, length) {
 }
 
 // Screen readers skip most punctuation at their default level, so a message naming one is read with
-// the mark's name: "missing comma", not "missing".
+// the mark's name: "missing comma", not "missing". Every ASCII mark is named, since the parser can
+// quote any of them as the character it found.
 const GLYPHS = {
-  ",": "comma",
-  ":": "colon",
-  "{": "opening brace",
-  "}": "closing brace",
-  "[": "opening bracket",
-  "]": "closing bracket",
-  ".": "dot",
+  "!": "exclamation mark",
   '"': "double quote",
+  "#": "hash",
+  $: "dollar sign",
+  "%": "percent sign",
+  "&": "ampersand",
   "'": "single quote",
+  "(": "opening parenthesis",
+  ")": "closing parenthesis",
+  "*": "asterisk",
+  "+": "plus sign",
+  ",": "comma",
+  "-": "minus sign",
+  ".": "dot",
+  "/": "slash",
+  ":": "colon",
+  ";": "semicolon",
+  "<": "less-than sign",
+  "=": "equals sign",
+  ">": "greater-than sign",
+  "?": "question mark",
+  "@": "at sign",
+  "[": "opening bracket",
+  "\\": "backslash",
+  "]": "closing bracket",
+  "^": "caret",
+  _: "underscore",
+  "`": "backtick",
+  "{": "opening brace",
+  "|": "vertical bar",
+  "}": "closing brace",
+  "~": "tilde",
 };
 
 // A message as it is read aloud: code spans lose their backticks, and a lone punctuation mark is named.
-export const spoken = (message) => message.replace(/`([^`]*)`/g, (_, code) => GLYPHS[code] ?? code);
+// A found backtick is written as three of them.
+export const spoken = (message) => message.replace(/`(`|[^`]*)`/g, (_, code) => GLYPHS[code] ?? code);

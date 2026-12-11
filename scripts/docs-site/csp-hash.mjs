@@ -93,12 +93,18 @@ export function finish(dir, site) {
 }
 
 /** Takes the playground's own tooling out of the site, which publicDir copies whole: its notes
- * (*.md) and every module its page does not load (the tests, the e2e and smoke scripts, the local
- * server). */
+ * (*.md), its build-time HTML fragments (header.html, footer.html: every page at the root but the
+ * playground and the 404) and every module its page does not load (the tests, the e2e and smoke
+ * scripts, the local server). */
 export function prune(dir) {
   const page = readFileSync(resolve(dir, "index.html"), "utf8");
   for (const name of readdirSync(dir))
-    if (name.endsWith(".md") || (name.endsWith(".mjs") && !page.includes(`"${name}"`))) rmSync(resolve(dir, name));
+    if (
+      name.endsWith(".md") ||
+      (name.endsWith(".html") && name !== "index.html" && name !== "404.html") ||
+      (name.endsWith(".mjs") && !page.includes(`"${name}"`))
+    )
+      rmSync(resolve(dir, name));
 }
 
 export default function cspHash() {

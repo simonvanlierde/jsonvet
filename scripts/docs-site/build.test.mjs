@@ -212,7 +212,7 @@ test("the playground page keeps its strict CSP and its own files, with no inline
   assert.doesNotMatch(page, /<script(?![^>]*\ssrc=)[^>]*>|<style|\sstyle=|unsafe-inline/);
 });
 
-test("the site ships the playground's runtime files, not its tests, tools or notes", () => {
+test("the site ships the playground's runtime files, not its tests, tools, notes or fragments", () => {
   const root = readdirSync(site);
   const page = read("index.html");
   for (const name of [
@@ -223,8 +223,12 @@ test("the site ships the playground's runtime files, not its tests, tools or not
     "share.test.mjs",
     "PRODUCT.md",
     "DESIGN.md",
+    "header.html",
+    "footer.html",
   ])
     assert.ok(!root.includes(name), `${name} ships`);
+  // Every other HTML file at the root is a fragment the pages are built from, not a page.
+  assert.deepEqual(root.filter((n) => n.endsWith(".html")).sort(), ["404.html", "index.html"]);
   for (const name of root.filter((n) => /\.(?:m?js|md)$/.test(n)))
     assert.ok(page.includes(`"${name}"`), `${name} ships`);
   for (const name of ["main.mjs", "theme.js", "chrome.css", "style.css", "favicon.svg", "og.png"])
