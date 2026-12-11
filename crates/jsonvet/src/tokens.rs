@@ -99,8 +99,15 @@ impl Lexer<'_> {
                 }
                 _ => {
                     i += c.len_utf8();
-                    let stop =
-                        |c: char| c.is_whitespace() || c == '\u{feff}' || ",:[]{}\"'/".contains(c);
+                    // `matches!`, not `str::contains`: the closure runs per character of every
+                    // atom, and the `contains` call is not inlined here.
+                    let stop = |c: char| {
+                        c.is_whitespace()
+                            || matches!(
+                                c,
+                                '\u{feff}' | ',' | ':' | '[' | ']' | '{' | '}' | '"' | '\'' | '/'
+                            )
+                    };
                     i = text[i..].find(stop).map_or(text.len(), |at| i + at);
                     Kind::Atom
                 }

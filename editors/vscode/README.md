@@ -4,8 +4,10 @@ Shows jsonvet's problems in JSON, JSONC, JWCC, JSON5 and JSON Lines files as you
 safe fixes as quick fixes, and formats a file or a selection as `jsonvet fmt` does. It is a thin
 client for `jsonvet lsp`, the language server in the jsonvet command. The extension comes with
 the jsonvet of its own release for Windows, macOS and Linux (x64 and arm64, Alpine included), so
-there is nothing else to install. On other platforms it runs `jsonvet` from your `PATH`, which
-needs jsonvet 3.4 or later:
+there is nothing else to install. On other platforms, such as linux-armhf, install it from Open
+VSX or the `.vsix` on the GitHub release; the VS Code Marketplace has no package for them. That
+package runs `jsonvet` from your `PATH`, which needs jsonvet 3.4 or later, and 4.2 or later for
+schema completion and hover:
 
 ```bash
 uv tool install jsonvet     # or: pipx install jsonvet, cargo binstall jsonvet-cli
@@ -30,8 +32,9 @@ VS Code's own JSON validation also reports syntax errors and duplicate keys in J
 files. While it is on (`json.validate.enable`, on by default), the extension leaves those two to
 it and shows jsonvet's other problems beside it, so none shows twice. VS Code also checks the JSON
 Schemas it knows, such as those it downloads from SchemaStore for `package.json` and
-`tsconfig.json`; jsonvet checks only the local schemas a file's `$schema` or `jsonvet.toml` names,
-and fetches nothing. JSON5 and JSON Lines files get all of jsonvet's problems.
+`tsconfig.json`; jsonvet checks the local schemas a file's `$schema` or `jsonvet.toml` names, and
+downloads a `$schema` URL only when your own config file lists it under
+[`remote-schemas`](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#remote-schemas). JSON5 and JSON Lines files get all of jsonvet's problems.
 
 The two do not agree on trailing commas in JSONC. jsonvet's `jsonc` rejects them, VS Code only
 warns, and it allows them without a warning in files whose schema permits them, such as

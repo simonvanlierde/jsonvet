@@ -73,7 +73,6 @@ const MAX_LINK = 50_000;
 const MAX_FILE = 10 << 20;
 const none = new Uint32Array(0);
 const wide = matchMedia("(min-width: 860px)");
-$("playground").hidden = false;
 function placeVerdict() {
   const focused = document.activeElement;
   if (wide.matches) proof.after(verdictLine);
@@ -93,6 +92,7 @@ let rowOf;
 let encode;
 let decode;
 let tokenEnd;
+let spoken;
 let stack;
 let formatMs;
 let lineCount;
@@ -115,7 +115,7 @@ let jsonvetVersion = "";
 let loaded = false;
 let dialect = "json5";
 let current = [];
-// Whether the text or dialect changed since the page loaded, so the address bar should hold them.
+// Whether the text or dialect changed since the page loaded, so a share link has to hold them.
 let edited = false;
 // What the text is, for the caption above the editor and the command-line snippet.
 let source = SAMPLE_NAME;
@@ -136,10 +136,11 @@ function el(tag, cls, text) {
   return node;
 }
 
-// Appends `text` to `node`, with each `code` span and the JSONPath `path` in mono.
+// Appends `text` to `node`, with each `code` span and the JSONPath `path` in mono. A code span of
+// one character gets a ground, so a lone `,` reads as code and not as the sentence's punctuation.
 function rich(node, text, path) {
   text.split(/(`[^`]*`)/).forEach((part, i) => {
-    if (i % 2) return node.append(el("code", "", part.slice(1, -1)));
+    if (i % 2) return node.append(el("code", [...part].length === 3 ? "glyph" : "", part.slice(1, -1)));
     const at = path ? part.indexOf(path) : -1;
     if (at < 0) return node.append(part);
     node.append(part.slice(0, at), el("code", "", path), part.slice(at + path.length));
@@ -171,10 +172,15 @@ function summary({ errors, warnings }) {
 }
 
 // Shows a dialect's verdict in the stages: a tick, or its counts by severity and where the first
-// problem is. `null` means it was not checked.
-function mark(d, problems) {
+// problem is. `null` means it was not checked. An empty text gets no verdict, as in the proof.
+function mark(d, problems, empty) {
   const r = radio(d);
   const v = r.querySelector(".v");
+  if (empty) {
+    v.replaceChildren(el("span", "empty", "empty"));
+    r.setAttribute("aria-label", `${nameOf(d)}, empty text`);
+    return;
+  }
   if (!problems) {
     v.replaceChildren(el("span", "none", "not checked"));
     r.setAttribute("aria-label", `${nameOf(d)}, not checked: the text is long`);
@@ -325,7 +331,7 @@ function note(p, n, problems) {
   const num = el("span", "n", n);
   num.setAttribute("aria-hidden", "true");
   button.append(rich(el("span", "msg"), p.message, p.path));
-  button.setAttribute("aria-label", [p.message.replaceAll("`", ""), `${p.line}:${p.column}`, p.severity, relText].filter(Boolean).join(", "));
+  button.setAttribute("aria-label", [spoken(p.message), `${p.line}:${p.column}`, p.severity, relText].filter(Boolean).join(", "));
   const rows = related ? [p.row, related.row] : [p.row];
   button.addEventListener("click", () => goTo(p));
   button.addEventListener("pointerenter", () => light(rows, item, true));
@@ -348,7 +354,7 @@ function note(p, n, problems) {
     if (own.every((f) => f.safe) || fixValues.unsafe) {
       const apply = el("button", "link apply", "apply");
       apply.type = "button";
-      apply.setAttribute("aria-label", `Apply the fix for ${p.line}:${p.column}, ${p.message.replaceAll("`", "")}`);
+      apply.setAttribute("aria-label", `Apply the fix for ${p.line}:${p.column}, ${spoken(p.message)}`);
       apply.addEventListener("click", () => act("fix", own.map((f) => f.index)));
       slot.append(apply);
     } else {
@@ -392,7 +398,9 @@ function run() {
     p.row = rowOf(starts, p.index);
     for (const r of p.related) r.row = rowOf(starts, r.index);
   }
-  current = problems;
+  // An empty text is not judged: no counts, no marks, and the verdict asks for a text.
+  const empty = !text.trim();
+  current = empty ? [] : problems;
   // A fix is a second scan of the text: not for a text that waits for a pause in typing.
   try {
     fixes = text.length > BIG ? null : (JSON.parse(runFix(text, dialect, true, none))?.fixes ?? []);
@@ -401,7 +409,7 @@ function run() {
   }
   rows = starts.length;
   big = rows > MAX_ROWS;
-  const shown = problems.slice(0, MAX_ITEMS);
+  const shown = current.slice(0, MAX_ITEMS);
   gutter.hidden = big;
   if (big) {
     gutter.replaceChildren();
@@ -428,30 +436,31 @@ function run() {
     setLayer(texts, cols);
     setGutter(texts.length, numbers);
   }
-  const items = shown.map((p, i) => note(p, i + 1, problems));
-  if (problems.length > MAX_ITEMS) items.push(el("li", "more", `and ${problems.length - MAX_ITEMS} more`));
+  const items = shown.map((p, i) => note(p, i + 1, current));
+  if (current.length > MAX_ITEMS) items.push(el("li", "more", `and ${current.length - MAX_ITEMS} more`));
   list.replaceChildren(...items);
   // One note for each related place, however many problems name it.
   const rel = new Map(shown.flatMap((p) => p.related).map((r) => [r.index, r]));
   sheet.replaceChildren(list, ...[...rel.values()].map(relNote));
-  verdict(problems);
+  verdict(current, empty);
   $("lines").textContent = plural(lineCount(starts, text.length), "line");
   $("t1").textContent = formatMs(took, resolution);
   $("took").hidden = false;
-  mark(dialect, problems);
+  mark(dialect, problems, empty);
   fixState();
   others(text, big || text.length > BIG);
   layout();
-  saveSoon();
 }
 
 // A rule can flag text that parses.
-function verdict(problems) {
+function verdict(problems, empty) {
   const count = tally(problems);
   const name = nameOf(dialect);
   const syntax = problems.find((p) => p.rule === "syntax");
   const counts = [count.errors && plural(count.errors, "error"), count.warnings && plural(count.warnings, "warning")].filter(Boolean).join(", ");
-  if (syntax) {
+  if (empty) {
+    setStatus("Paste or drop a file to check it.");
+  } else if (syntax) {
     setStatus(`Does not parse as ${name}.`);
   } else if (count.errors) {
     setStatus(`Parses as ${name}, but rules found ${counts}.`);
@@ -465,10 +474,12 @@ function verdict(problems) {
   if (first) {
     const related = first.related[0];
     const firstPlace = related ? `, ${near[related.message] ?? related.message} ${related.line}:${related.column}` : "";
+    const text = `${first.message} at ${first.line}:${first.column}${firstPlace}`;
     verdictProblem.replaceChildren();
-    rich(verdictProblem, `${first.message} at ${first.line}:${first.column}${firstPlace}`, first.path);
+    rich(verdictProblem, text, first.path);
+    verdictProblem.setAttribute("aria-label", spoken(text));
   }
-  status.className = count.errors ? "bad" : count.warnings ? "warn" : "ok";
+  status.className = empty ? "" : count.errors ? "bad" : count.warnings ? "warn" : "ok";
   syntaxNote.hidden = !syntax;
   if (syntax) syntaxNote.textContent = `After finding the first syntax error on line ${syntax.line}, jsonvet checks only for more syntax errors.`;
   // A byte order mark only some dialects flag: say so where nothing else does.
@@ -495,7 +506,7 @@ function others(text, long) {
     return;
   }
   // `run` marked the current dialect from the check it just made.
-  const all = () => rest.forEach((d) => mark(d, JSON.parse(check(text, d))));
+  const all = () => rest.forEach((d) => mark(d, JSON.parse(check(text, d)), !text.trim()));
   if (firstCheck) all();
   else othersTimer = setTimeout(all, 300);
   firstCheck = false;
@@ -614,6 +625,7 @@ stages.addEventListener("click", (e) => {
   const r = e.target.closest('[role="radio"]');
   if (!r || r.dataset.dialect === dialect) return;
   edited = true;
+  unshare();
   select(r.dataset.dialect);
 });
 // Arrow keys move through the dialects and choose one, as in a radio group.
@@ -623,6 +635,7 @@ stages.addEventListener("keydown", (e) => {
   if (to === undefined) return;
   e.preventDefault();
   edited = true;
+  unshare();
   select(radios[(to + radios.length) % radios.length].dataset.dialect, true);
 });
 
@@ -637,13 +650,14 @@ function load(text, name, { isGenerated = false, file } = {}) {
   acted.hidden = $("took-act").hidden = dropError.hidden = true;
   edited = !(text === SAMPLE && dialect === "json5");
   caption();
-  if (!edited) history.replaceState(null, "", location.pathname + location.search);
+  unshare();
   run();
 }
 
 input.addEventListener("input", () => {
   loadRevision++;
   edited = true;
+  unshare();
   if (generated || source === SAMPLE_NAME && !droppedName || !input.value) {
     source = "Your text";
     droppedName = undefined;
@@ -671,10 +685,10 @@ input.addEventListener("keydown", (e) => {
     ? current.findLast((q) => q.index < caret) ?? current.at(-1)
     : current.find((q) => q.index > caret) ?? current[0];
   goTo(p);
-  announce(`${p.line}:${p.column} ${p.severity}: ${p.message.replaceAll("`", "")}`);
+  announce(`${p.line}:${p.column} ${p.severity}: ${spoken(p.message)}`);
 });
 // Fix and Format replace the text through the editing commands, so Ctrl+Z undoes them, and the
-// input event they raise re-runs the check and updates the share link.
+// input event they raise re-runs the check.
 function replaceText(text) {
   const caret = input.selectionStart;
   input.focus({ preventScroll: true });
@@ -790,16 +804,9 @@ restore.addEventListener("click", () => {
   sync();
 });
 
-// The address bar holds the dialect and text once they change, so the URL is a share link. The
-// fragment stays in the browser: it is never sent to the server.
-let saveTimer;
-function saveSoon() {
-  if (!edited) return;
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, 500);
-}
+// "Copy share link" puts the dialect and text in the address bar's fragment, which is never sent to
+// the server. Only then: every URL the page sets lands in the browser's history, which may sync.
 async function save() {
-  clearTimeout(saveTimer);
   if (!edited) return true;
   const text = input.value;
   const selected = dialect;
@@ -808,6 +815,10 @@ async function save() {
   const fits = fragment && fragment.length <= MAX_LINK;
   history.replaceState(null, "", fits ? `#${fragment}` : location.pathname + location.search);
   return fits;
+}
+// The first change after a share takes the stale link out of the address bar.
+function unshare() {
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
 }
 share.addEventListener("click", async () => {
   let said = "Link copied.";
@@ -967,7 +978,7 @@ try {
   ]);
   ({ rowStarts, rowOf } = lines);
   ({ encode, decode } = shareMod);
-  ({ tokenEnd, stack, formatMs, lineCount } = proof);
+  ({ tokenEnd, stack, formatMs, lineCount, spoken } = proof);
   ({ hosts } = hostsMod);
   ({ fixesFor, fixSummary } = actions);
   ({ formatArgs } = settings);
@@ -997,11 +1008,13 @@ try {
   run();
   loaded = true;
   input.disabled = share.disabled = tryBig.disabled = fixButton.disabled = formatButton.disabled = false;
-  $("to-hook").hidden = $("use").hidden = $("scope").hidden = false;
+  $("to-hook").hidden = false;
+  for (const n of document.querySelectorAll(".pending")) n.classList.remove("pending");
 } catch (e) {
   console.error(e);
   input.disabled = share.disabled = tryBig.disabled = fixButton.disabled = formatButton.disabled = true;
   for (const r of radios) r.disabled = true;
+  for (const n of document.querySelectorAll(".pending")) n.hidden = true;
   setStatus("Could not load the checker.", "Reload the page to try again.");
   status.className = "bad";
   $("checker-unavailable").hidden = false;

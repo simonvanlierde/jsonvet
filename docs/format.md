@@ -235,8 +235,8 @@ cannot be read or written, or with `--check` would change, and 2 for a usage err
 
 A file is replaced through a temporary file in its folder and a rename. A symlink stays a
 symlink, and the file keeps its permissions. The rename replaces the file, so another hard link to
-it keeps the old content. A read-only file is not written: jsonvet says "the file is read-only"
-and exits 1.
+it keeps the old content. A file you cannot write is not written, even where its group or others
+may write it: jsonvet says "the file is read-only" and exits 1.
 
 ## Size limits
 
