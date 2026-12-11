@@ -21,6 +21,7 @@
 <meta name="theme-color" content="#1b1915" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="chrome.css">
 <link rel="stylesheet" href="style.css">
+<link rel="expect" href="#verdict" blocking="render">
 <link rel="modulepreload" href="main.mjs">
 <link rel="modulepreload" href="lines.mjs">
 <link rel="modulepreload" href="share.mjs">
@@ -42,18 +43,18 @@
   <h1>Check JSON, JSONC and JSON5 in your browser</h1>
   <p class="aside lede"><a href="/jsonvet/docs/usage.html#coming-from-check-json5">Formerly check-json5</a>. In your hook, change <code>id: check-json5</code> to <code>id: jsonvet</code>. <a href="#use" id="to-hook" hidden>Show the hook</a></p>
   <noscript><p class="aside">This checker needs JavaScript and WebAssembly. <a href="https://github.com/simonvanlierde/jsonvet#quick-start">Install jsonvet</a> or <a href="/jsonvet/docs/">read the docs</a>.</p></noscript>
-  <div id="playground" hidden>
+  <div id="playground">
   <div class="stages-row">
     <span id="dialect-label" class="vh">Dialect</span>
     <div id="dialects" class="stages" role="radiogroup" aria-labelledby="dialect-label" aria-describedby="dialect-hint">
-      <button type="button" role="radio" aria-checked="false" tabindex="-1" data-dialect="json"><span class="name">JSON</span><span class="v"></span></button>
-      <button type="button" role="radio" aria-checked="false" tabindex="-1" data-dialect="i-json"><span class="name">I-JSON</span><span class="v"></span></button>
-      <button type="button" role="radio" aria-checked="false" tabindex="-1" data-dialect="jsonc"><span class="name">JSONC</span><span class="v"></span></button>
-      <button type="button" role="radio" aria-checked="false" tabindex="-1" data-dialect="jwcc"><span class="name">JWCC</span><span class="v"></span></button>
-      <button type="button" role="radio" aria-checked="true" tabindex="0" data-dialect="json5"><span class="name">JSON5</span><span class="v"></span></button>
-      <button type="button" role="radio" aria-checked="false" tabindex="-1" data-dialect="jsonl"><span class="name">JSON Lines</span><span class="v"></span></button>
+      <button type="button" role="radio" aria-checked="false" tabindex="-1" data-dialect="json"><span class="name">JSON</span><span class="v"><span class="pending">1 error</span><span class="none pending">first syntax at 2:3</span></span></button>
+      <button type="button" role="radio" aria-checked="false" tabindex="-1" data-dialect="i-json"><span class="name">I-JSON</span><span class="v"><span class="pending">1 error</span><span class="none pending">first syntax at 2:3</span></span></button>
+      <button type="button" role="radio" aria-checked="false" tabindex="-1" data-dialect="jsonc"><span class="name">JSONC</span><span class="v"><span class="pending">1 error</span><span class="none pending">first syntax at 2:3</span></span></button>
+      <button type="button" role="radio" aria-checked="false" tabindex="-1" data-dialect="jwcc"><span class="name">JWCC</span><span class="v"><span class="pending">1 error</span><span class="none pending">first syntax at 2:3</span></span></button>
+      <button type="button" role="radio" aria-checked="true" tabindex="0" data-dialect="json5"><span class="name">JSON5</span><span class="v"><span class="pending">1 error</span><span class="none pending">first syntax at 2:3</span></span></button>
+      <button type="button" role="radio" aria-checked="false" tabindex="-1" data-dialect="jsonl"><span class="name">JSON Lines</span><span class="v"><span class="pending">1 error</span><span class="none pending">first syntax at 2:3</span></span></button>
     </div>
-    <p id="dialect-hint" class="hint"></p>
+    <p id="dialect-hint" class="hint pending">Comments, trailing commas, single quotes and unquoted keys. By default, the CLI checks <code>.json</code> files as JSON5.</p>
   </div>
   <div class="editor-head" id="editor-head">
     <div class="tools" role="group" aria-label="Fix and format the text">
@@ -136,12 +137,12 @@
     <div>
       <p id="status">Loading…</p>
       <p id="checker-unavailable" class="scope" hidden><a href="https://github.com/simonvanlierde/jsonvet#quick-start">Install jsonvet</a> or <a href="/jsonvet/docs/">read the docs</a>.</p>
-      <button type="button" class="link" id="verdict-problem" hidden></button>
-      <p class="scope" id="scope" hidden>This check uses the selected dialect and default rules. <a href="/jsonvet/docs/usage.html#configuration-file">Set rules and dialects in your project</a>.</p>
+      <button type="button" class="link pending" id="verdict-problem">duplicate key <code>$.server.port</code> at 8:5, key first set at 5:5</button>
+      <p class="scope pending" id="scope">This check uses the selected dialect and default rules. <a href="/jsonvet/docs/usage.html#configuration-file">Set rules and dialects in your project</a>.</p>
     </div>
     <p id="said" class="vh" role="status"></p>
     <p class="slug-part speed">
-      <span id="took" hidden>WASM check and result decoding in <em id="t1"></em> (<a href="/jsonvet/docs/design.html#speed">CLI benchmarks</a>)</span>
+      <span id="took" class="pending">WASM check and result decoding in <em id="t1">0.1 ms</em> (<a href="/jsonvet/docs/design.html#speed">CLI benchmarks</a>)</span>
       <span id="took-act" hidden><span id="act-verb"></span> in <em id="t-act"></em></span>
     </p>
   </div>
@@ -149,7 +150,7 @@
   <p id="syntax-note" class="aside" hidden></p>
   <p id="big" class="aside" hidden></p>
   <p id="bom" class="aside" hidden></p>
-  <details class="use" id="use" hidden>
+  <details class="use pending" id="use">
     <summary>Use this check in your project</summary>
     <div class="tabs" role="tablist" aria-label="Where to run the check">
       <button type="button" role="tab" id="tab-hook" aria-selected="true" aria-controls="panel-hook">pre-commit or prek hook</button>

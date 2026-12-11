@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { formatMs, lineCount, stack, tokenEnd } from "./proof.mjs";
+import { formatMs, lineCount, spoken, stack, tokenEnd } from "./proof.mjs";
 
 test("a mark covers a quoted string, a word or one character", () => {
   const row = '    "port": 8443, \'a\\\'b\' x';
@@ -45,3 +46,28 @@ test("lines are counted as the CLI counts them", () => {
   assert.equal(lineCount([0, 5], 5), 1); // "{...}\n"
   assert.equal(lineCount([0, 5], 6), 2);
 });
+
+test("a punctuation mark in a message is named when read aloud", () => {
+  assert.equal(spoken("missing `,`"), "missing comma");
+  assert.equal(spoken("expected `,` or `}`, found `.`"), "expected comma or closing brace, found dot");
+  assert.equal(spoken("expected `:`, found 1"), "expected colon, found 1");
+  assert.equal(spoken("unknown rule `dup` in a suppression"), "unknown rule dup in a suppression");
+});
+
+// Every message the library writes with a code span, read from messages.rs.
+const [messages] = readFileSync(new URL("../crates/jsonvet/src/messages.rs", import.meta.url), "utf8").split("#[cfg(test)]");
+const templates = [...messages.matchAll(/"((?:[^"\\\n]|\\.)*`(?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]);
+const ASCII_MARKS = [...String.fromCharCode(...Array.from({ length: 95 }, (_, i) => i + 32))].filter((c) => /[^\w\s]|_/.test(c));
+
+for (const mark of ASCII_MARKS) {
+  test(`a found ${mark} is read aloud by its name`, () => {
+    assert.ok(templates.some((t) => t === "missing `,`"), "messages.rs was read");
+    // Each `{name}` filled with the mark, as the parser quotes a character it found.
+    // A template's own marks, such as the `;` that starts an appended clause, are not counted.
+    const bare = (text) => text.split(/\s/).filter((word) => word === mark).length;
+    for (const template of templates) {
+      const said = spoken(template.replace(/`\{\w+\}`/g, () => `\`${mark}\``).replace(/\{\w+\}/g, "x"));
+      assert.ok(!said.includes("`") && bare(said) === bare(template), `${template}: ${said}`);
+    }
+  });
+}
