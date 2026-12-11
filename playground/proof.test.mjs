@@ -52,20 +52,29 @@ test("a punctuation mark in a message is named when read aloud", () => {
   assert.equal(spoken("expected `,` or `}`, found `.`"), "expected comma or closing brace, found dot");
   assert.equal(spoken("expected `:`, found 1"), "expected colon, found 1");
   assert.equal(spoken("unknown rule `dup` in a suppression"), "unknown rule dup in a suppression");
-  // Every message the library writes with a code span, each `{name}` in one filled with each mark:
-  // none may be read with a bare mark or a backtick.
-  const [source] = readFileSync(new URL("../crates/jsonvet/src/messages.rs", import.meta.url), "utf8").split(
-    "#[cfg(test)]",
-  );
-  const templates = [...source.matchAll(/"((?:[^"\\\n]|\\.)*`(?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]);
-  assert.ok(
-    templates.some((t) => t === "missing `,`"),
-    "messages.rs was read",
-  );
-  for (const template of templates) {
-    for (const mark of [",", ":", "{", "}", "[", "]", ".", "'"]) {
-      const said = spoken(template.replace(/`\{\w+\}`/g, `\`${mark}\``).replace(/\{\w+\}/g, "x"));
-      assert.ok(!/`|(^|\s)[,:{}[\]'.](\s|$)/.test(said), `${template}: ${said}`);
-    }
-  }
 });
+
+// Every message the library writes with a code span, read from messages.rs.
+const [messages] = readFileSync(new URL("../crates/jsonvet/src/messages.rs", import.meta.url), "utf8").split(
+  "#[cfg(test)]",
+);
+const templates = [...messages.matchAll(/"((?:[^"\\\n]|\\.)*`(?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]);
+const ASCII_MARKS = [...String.fromCharCode(...Array.from({ length: 95 }, (_, i) => i + 32))].filter((c) =>
+  /[^\w\s]|_/.test(c),
+);
+
+for (const mark of ASCII_MARKS) {
+  test(`a found ${mark} is read aloud by its name`, () => {
+    assert.ok(
+      templates.some((t) => t === "missing `,`"),
+      "messages.rs was read",
+    );
+    // Each `{name}` filled with the mark, as the parser quotes a character it found.
+    // A template's own marks, such as the `;` that starts an appended clause, are not counted.
+    const bare = (text) => text.split(/\s/).filter((word) => word === mark).length;
+    for (const template of templates) {
+      const said = spoken(template.replace(/`\{\w+\}`/g, () => `\`${mark}\``).replace(/\{\w+\}/g, "x"));
+      assert.ok(!said.includes("`") && bare(said) === bare(template), `${template}: ${said}`);
+    }
+  });
+}
