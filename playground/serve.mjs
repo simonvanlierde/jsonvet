@@ -13,7 +13,11 @@ import { fileURLToPath } from "node:url";
 export async function serve(port = 0) {
   const root = mkdtempSync(join(tmpdir(), "site-"));
   symlinkSync(resolve("site"), join(root, "jsonvet"));
-  const child = spawn("python3", ["-u", "-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", root], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(
+    "python3",
+    ["-u", "-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", root],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
   const close = () => {
     child.kill();
     rmSync(root, { recursive: true, force: true });

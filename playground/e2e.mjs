@@ -54,7 +54,9 @@ async function pageWeight() {
           (sum, entry) => sum + entry.decodedBodySize,
           0,
         );
-        const wasm = resources.some((entry) => new URL(entry.name).pathname.endsWith(".wasm") && entry.decodedBodySize > 0);
+        const wasm = resources.some(
+          (entry) => new URL(entry.name).pathname.endsWith(".wasm") && entry.decodedBodySize > 0,
+        );
         const full = resources.length >= limit || performance.getEntriesByName("page-weight-buffer-full").length > 0;
         return { bytes, wasm, full };
       }, timingLimit);
@@ -89,7 +91,9 @@ const drop = (page, bytes, delay = 0) =>
       data.items.add(file);
       // Chrome's dataTransfer.files hands out copies, so hand the page this very file.
       Object.defineProperty(data, "files", { value: [file] });
-      document.getElementById("input").dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+      document
+        .getElementById("input")
+        .dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
     },
     [typeof bytes === "number" ? bytes : [...bytes], delay],
   );
@@ -201,7 +205,11 @@ const tests = {
     await page.fill("#input", text);
     await page.locator(".note button").evaluate((button) => button.click());
     const box = await page.locator("#input").evaluate((el) => ({
-      caret: el.selectionStart, left: el.scrollLeft, top: el.scrollTop, maxLeft: el.scrollWidth - el.clientWidth, maxTop: el.scrollHeight - el.clientHeight,
+      caret: el.selectionStart,
+      left: el.scrollLeft,
+      top: el.scrollTop,
+      maxLeft: el.scrollWidth - el.clientWidth,
+      maxTop: el.scrollHeight - el.clientHeight,
     }));
     assert.equal(box.caret, text.lastIndexOf(" 2"));
     // goTo centres the caret, so neither axis sits at an end.
@@ -222,7 +230,13 @@ const tests = {
       const seen = new MutationObserver((records) => {
         for (const r of records) window.touched += 1 + r.addedNodes.length + r.removedNodes.length;
       });
-      for (const id of ["layer", "gutter"]) seen.observe(document.getElementById(id), { subtree: true, childList: true, attributes: true, characterData: true });
+      for (const id of ["layer", "gutter"])
+        seen.observe(document.getElementById(id), {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          characterData: true,
+        });
       const input = document.getElementById("input");
       input.focus();
       input.setSelectionRange(2 + 3 * 2500, 2 + 3 * 2500);
@@ -242,7 +256,8 @@ const tests = {
   },
 
   async "the gutter's problem numbers follow the text while its rows stay"(page) {
-    const numbered = () => page.locator("#gutter div[data-n]").evaluateAll((rows) => rows.map((r) => [r.textContent, r.dataset.n]));
+    const numbered = () =>
+      page.locator("#gutter div[data-n]").evaluateAll((rows) => rows.map((r) => [r.textContent, r.dataset.n]));
     await page.fill("#input", '{"a": 1,\n"a": 2}');
     await page.waitForFunction(() => document.getElementById("gutter").children.length === 2);
     assert.deepEqual(await numbered(), [["2", "1"]]);
@@ -259,11 +274,15 @@ const tests = {
 
   async "an empty text gets no marks and asks for a text"(page) {
     await page.fill("#input", "");
-    await page.waitForFunction(() => document.getElementById("status").textContent === "Paste or drop a file to check it.");
+    await page.waitForFunction(
+      () => document.getElementById("status").textContent === "Paste or drop a file to check it.",
+    );
     assert.equal(await page.locator("#layer mark, #paths path, #problems li").count(), 0);
     assert.ok(await page.locator("#syntax-note").isHidden());
     // No stage judges it either: every one says "empty", with no error mark or count.
-    await page.waitForFunction(() => [...document.querySelectorAll(".stages .v")].every((v) => v.textContent === "empty"));
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll(".stages .v")].every((v) => v.textContent === "empty"),
+    );
     assert.equal(await page.locator(".stages .shape").count(), 0);
   },
 
@@ -299,7 +318,10 @@ const tests = {
 
 try {
   server = await serve();
-  browser = await chromium.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox", "--hide-scrollbars"] });
+  browser = await chromium.launch({
+    executablePath: process.env.CHROME || "/usr/bin/google-chrome",
+    args: ["--no-sandbox", "--hide-scrollbars"],
+  });
   const shots = process.argv.indexOf("--screenshots");
   if (shots > 0) {
     await screenshots(browser, server.base, process.argv[shots + 1]);

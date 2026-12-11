@@ -4,7 +4,12 @@
 // `screenshots` job in pages.yml links.
 import { mkdirSync, readdirSync } from "node:fs";
 
-const PAGES = { playground: "", "docs-usage": "docs/usage.html", "docs-conformance": "docs/conformance.html", "docs-matrix": "docs/matrix.html" };
+const PAGES = {
+  playground: "",
+  "docs-usage": "docs/usage.html",
+  "docs-conformance": "docs/conformance.html",
+  "docs-matrix": "docs/matrix.html",
+};
 const SIZES = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 900 } };
 
 export async function screenshots(browser, base, out) {

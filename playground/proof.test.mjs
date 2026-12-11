@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { formatMs, lineCount, spoken, stack, tokenEnd } from "./proof.mjs";
 
 test("a mark covers a quoted string, a word or one character", () => {
-  const row = '    "port": 8443, \'a\\\'b\' x';
+  const row = "    \"port\": 8443, 'a\\'b' x";
   assert.equal(tokenEnd(row, 4), 10); // "port"
   assert.equal(tokenEnd(row, 12), 16); // 8443
   assert.equal(tokenEnd(row, 16), 17); // ,
@@ -54,9 +54,14 @@ test("a punctuation mark in a message is named when read aloud", () => {
   assert.equal(spoken("unknown rule `dup` in a suppression"), "unknown rule dup in a suppression");
   // Every message the library writes with a code span, each `{name}` in one filled with each mark:
   // none may be read with a bare mark or a backtick.
-  const [source] = readFileSync(new URL("../crates/jsonvet/src/messages.rs", import.meta.url), "utf8").split("#[cfg(test)]");
+  const [source] = readFileSync(new URL("../crates/jsonvet/src/messages.rs", import.meta.url), "utf8").split(
+    "#[cfg(test)]",
+  );
   const templates = [...source.matchAll(/"((?:[^"\\\n]|\\.)*`(?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]);
-  assert.ok(templates.some((t) => t === "missing `,`"), "messages.rs was read");
+  assert.ok(
+    templates.some((t) => t === "missing `,`"),
+    "messages.rs was read",
+  );
   for (const template of templates) {
     for (const mark of [",", ":", "{", "}", "[", "]", ".", "'"]) {
       const said = spoken(template.replace(/`\{\w+\}`/g, `\`${mark}\``).replace(/\{\w+\}/g, "x"));

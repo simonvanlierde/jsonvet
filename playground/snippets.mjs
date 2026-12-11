@@ -1,22 +1,32 @@
 // Keep these suffixes in sync with Dialect::EXTENSIONS in crates/jsonvet/src/dialect.rs.
 const byExtension = new Map([
-  ["json", "json5"], ["json5", "json5"], ["geojson", "json5"], ["jsonld", "json5"],
-  ["webmanifest", "json5"], ["jsonc", "jsonc"], ["code-workspace", "jsonc"],
-  ["code-snippets", "jsonc"], ["hujson", "jwcc"], ["jwcc", "jwcc"],
-  ["jsonl", "jsonl"], ["ndjson", "jsonl"],
+  ["json", "json5"],
+  ["json5", "json5"],
+  ["geojson", "json5"],
+  ["jsonld", "json5"],
+  ["webmanifest", "json5"],
+  ["jsonc", "jsonc"],
+  ["code-workspace", "jsonc"],
+  ["code-snippets", "jsonc"],
+  ["hujson", "jwcc"],
+  ["jwcc", "jwcc"],
+  ["jsonl", "jsonl"],
+  ["ndjson", "jsonl"],
 ]);
 
 export function snippets({ version, dialect, file, text }) {
   const dot = file.lastIndexOf(".");
   const ext = dot < 0 ? "" : file.slice(dot + 1);
-  const jsoncModeline = file.endsWith(".json") && /^\uFEFF?[ \t]*\/\/ -\*- (?:mode: )?jsonc -\*-[ \t]*(?:\r|\n|$)/.test(text);
-  const automatic = jsoncModeline ? "jsonc" : byExtension.get(ext) ?? "json5";
+  const jsoncModeline =
+    file.endsWith(".json") && /^\uFEFF?[ \t]*\/\/ -\*- (?:mode: )?jsonc -\*-[ \t]*(?:\r|\n|$)/.test(text);
+  const automatic = jsoncModeline ? "jsonc" : (byExtension.get(ext) ?? "json5");
   const override = dialect !== automatic;
   const pattern = ext && byExtension.has(ext) ? `*.${ext}` : file === ".babelrc" ? ".babelrc" : "";
   const glob = override && pattern ? `${dialect}:${pattern}` : "";
   const path = file === "-" ? "./-" : file;
   const quoted = "'" + path.replaceAll("'", "'\\''") + "'";
-  const run = (...words) => ["uvx jsonvet", ...words, override && `--dialect ${dialect}`, "--", quoted].filter(Boolean).join(" ");
+  const run = (...words) =>
+    ["uvx jsonvet", ...words, override && `--dialect ${dialect}`, "--", quoted].filter(Boolean).join(" ");
   return {
     hook: [
       "repos:",

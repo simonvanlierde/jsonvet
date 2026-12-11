@@ -11,7 +11,9 @@ test("the generated file is about 2.7 MB of JSON, the same every time", () => {
 });
 
 test("it has one duplicate key and only made-up places", () => {
-  const dupes = text().split("\n").filter((row) => (row.match(/"port":/g) ?? []).length > 1);
+  const dupes = text()
+    .split("\n")
+    .filter((row) => (row.match(/"port":/g) ?? []).length > 1);
   assert.equal(dupes.length, 1);
   for (const ip of text().match(/"ip": "[^"]*"/g)) {
     assert.match(ip, /"(192\.0\.2|198\.51\.100|203\.0\.113)\.\d+"/);

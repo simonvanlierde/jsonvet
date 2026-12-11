@@ -49,7 +49,10 @@ test("a summary names mixed line endings", () => {
 test("the snippets give a complete hook config and a check-only workflow with checkout", () => {
   const s = snippets({ version: "4.0.0", dialect: "json5", file: "config.json", text: "{}" });
   assert.match(s.hook, /^repos:\n {2}- repo: .*\n {4}rev: v4\.0\.0\n {4}hooks:\n {6}- id: jsonvet$/);
-  assert.match(s.action, /steps:\n {6}- uses: actions\/checkout@[0-9a-f]{40}(?:[^\n]*\n){3} {6}- uses: simonvanlierde\/jsonvet@v4$/);
+  assert.match(
+    s.action,
+    /steps:\n {6}- uses: actions\/checkout@[0-9a-f]{40}(?:[^\n]*\n){3} {6}- uses: simonvanlierde\/jsonvet@v4$/,
+  );
   assert.doesNotMatch(s.action, /--fix|jsonvet fmt/);
   assert.equal(s.cli, "uvx jsonvet -- 'config.json'");
   assert.equal(s["cli-fix"], "uvx jsonvet --fix -- 'config.json'");
@@ -70,12 +73,20 @@ test("the CLI keeps the dropped name and quotes it for the shell", () => {
   assert.equal(snippets({ ...settings, dialect: "jsonc", file: "data.jsonc" }).cli, "uvx jsonvet -- 'data.jsonc'");
   assert.equal(snippets({ ...settings, dialect: "jsonc", file: ".jsonc" }).cli, "uvx jsonvet -- '.jsonc'");
   assert.equal(snippets({ ...settings, dialect: "json", file: "-" }).cli, "uvx jsonvet --dialect json -- './-'");
-  assert.equal(snippets({ ...settings, dialect: "json5", file: "data.ndjson" }).cli, "uvx jsonvet --dialect json5 -- 'data.ndjson'");
+  assert.equal(
+    snippets({ ...settings, dialect: "json5", file: "data.ndjson" }).cli,
+    "uvx jsonvet --dialect json5 -- 'data.ndjson'",
+  );
   assert.equal(snippets({ ...settings, dialect: "jsonl", file: "data.ndjson" }).tracked, true);
   assert.equal(snippets({ ...settings, dialect: "json", file: "-" }).tracked, false);
 });
 
 test("the CLI override accounts for the JSONC modeline", () => {
-  const s = snippets({ version: "4.0.0", dialect: "json5", file: "data.json", text: "\uFEFF // -*- mode: jsonc -*-\n{}" });
+  const s = snippets({
+    version: "4.0.0",
+    dialect: "json5",
+    file: "data.json",
+    text: "\uFEFF // -*- mode: jsonc -*-\n{}",
+  });
   assert.equal(s.cli, "uvx jsonvet --dialect json5 -- 'data.json'");
 });
