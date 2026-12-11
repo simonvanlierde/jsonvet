@@ -66,3 +66,10 @@ export function formatMs(ms, resolution) {
 export function lineCount(starts, length) {
   return starts.length > 1 && starts.at(-1) === length ? starts.length - 1 : starts.length;
 }
+
+// Screen readers skip most punctuation at their default level, so a message naming one is read with
+// the mark's name: "missing comma", not "missing".
+const GLYPHS = { ",": "comma", ":": "colon", "{": "opening brace", "}": "closing brace", "[": "opening bracket", "]": "closing bracket", ".": "dot", '"': "double quote", "'": "single quote" };
+
+// A message as it is read aloud: code spans lose their backticks, and a lone punctuation mark is named.
+export const spoken = (message) => message.replace(/`([^`]*)`/g, (_, code) => GLYPHS[code] ?? code);

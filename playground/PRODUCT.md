@@ -51,7 +51,7 @@ time from its note in the margin. Format sets the text with the chosen indent, w
 spacing, and normalises JSON5 when asked. Each has a settings popover that also shows the same
 settings as real config (a `jsonvet.toml` `[format]` table, or the `--fix` flags), so the page
 teaches how to set them in a repository. Both change the editor text so Ctrl+Z undoes them,
-check again, update the share link and show the time they took.
+check again and show the time they took.
 
 The verdict row times the WebAssembly check and result decoding in the visitor's own browser.
 The "hosts.json (2.7 MB)" sample builds a large made-up file in the page and checks it. Switching
@@ -92,8 +92,10 @@ fragment, which browsers do not send to a server.
   characters a check waits for a pause in typing, past either the other five dialects are not
   checked, and the list shows at most 200 problems.
 - Only the theme choice is kept in local storage. There are no cookies, and requests load only
-  the page's own files. The share link lives in the address bar (`#dialect:data`, the text deflated
-  and in base64url, by `share.mjs`). The page rejects dropped files that contain invalid UTF-8.
+  the page's own files. "Copy share link" puts the link in the address bar (`#dialect:data`, the
+  text deflated and in base64url, by `share.mjs`) and copies it; the next edit takes it out. Typing
+  alone never changes the URL, because every URL the page sets lands in the browser's history,
+  which may sync. The page rejects dropped files that contain invalid UTF-8.
 - `playground/e2e.mjs` loads the page in headless Chrome and expects the verdict
   `Parses as JSON5, but rules found 1 error.` for the sample text.
 - Fix and Format edit the text with the browser's editing commands (`insertText`), which keep
@@ -138,4 +140,5 @@ Help text is one sentence and about one line wide at 1440 px; a concept is expla
   well as a colour, so it shows in forced-colors mode and without colour vision.
 - The verdict live region clears when the verdict changes. Each correction is a button that moves
   the caret. Its name starts with the visible message and includes its position, severity and related place.
+  A lone punctuation mark in the message is named ("missing comma"), as screen readers skip it.
 - The editor text is 16px on narrow screens so iOS does not zoom on focus.
