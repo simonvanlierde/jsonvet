@@ -1,8 +1,8 @@
 name: fuzz
 
 # Every cargo-fuzz target runs for 20 minutes once a week (see docs/design.md), one job per
-# target, and for 30 seconds on a pull request that touches the library, the CLI or the targets,
-# all in one job that builds them once. The check target includes
+# target, and for 2 minutes on a pull request that touches the library, the CLI or the targets,
+# all in one job that builds them once and runs four at a time. The check target includes
 # crates/jsonvet/tests/common/mod.rs; the pull_request filter covers it through crates/jsonvet/**.
 # The corpus is cached between runs, so each run goes on where the last one stopped. A crashing
 # input is kept as an artifact.
@@ -48,6 +48,7 @@ jobs:
       # branch keeps new inputs for the next run of each target.
       - if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: restore
         with:
           path: fuzz/corpus
           key: fuzz-corpus-all-${{ github.run_id }}-${{ github.run_attempt }}
@@ -68,7 +69,10 @@ jobs:
             echo "$TARGET" > "$RUNNER_TEMP/targets"
           fi
       # Copied under content hashes, so files with the same name in different folders all land.
+      # A pull request that restored the weekly corpus skips the seeds: that corpus holds them,
+      # minimised, and adding them again brings back the inputs the minimising dropped.
       - name: Seed the corpus from json5-tests, the contract corpus and the conformance inputs
+        if: steps.restore.outputs.cache-matched-key == ''
         run: |
           while read -r target; do
             mkdir -p "fuzz/corpus/$target"
@@ -82,6 +86,7 @@ jobs:
       # The schema target reads a selector byte, a schema, a NUL and an instance; the prescan
       # target reads a selector byte and a document.
       - name: Seed schema and prescan from the SchemaStore fixtures
+        if: steps.restore.outputs.cache-matched-key == ''
         run: |
           while read -r target; do
             case $target in schema | prescan) ;; *) continue ;; esac
@@ -98,21 +103,39 @@ jobs:
             done
           done < "$RUNNER_TEMP/targets"
       # The installed cargo-fuzz is a musl build, and builds for its own target unless told
-      # otherwise; the address sanitizer needs the runner's glibc target. Every target runs even
-      # after one fails, so one run reports all crashes.
-      - run: cargo +nightly fuzz build -O --target x86_64-unknown-linux-gnu
+      # otherwise; the address sanitizer needs the runner's glibc target. cargo-fuzz has no
+      # --locked, so `cargo fetch --locked` fails first when fuzz/Cargo.lock is out of date.
+      - run: |
+          cargo +nightly fetch --locked
+          cargo +nightly fuzz build -O --target x86_64-unknown-linux-gnu
         working-directory: fuzz
+      # Four targets at a time on the runner's four cores, each logging to its own file. Every
+      # target runs even after one fails, so one run reports all crashes. The time includes
+      # loading the corpus, about a minute for check and schema on a pull request; a target that
+      # stops at INITED has not fuzzed.
       - name: Fuzz
         working-directory: fuzz
         env:
-          SECONDS_PER_TARGET: ${{ github.event_name == 'pull_request' && 30 || 1200 }}
+          SECONDS_PER_TARGET: ${{ github.event_name == 'pull_request' && 120 || 1200 }}
         run: |
           status=0
+          xargs -P 4 -I '{}' sh -c 'cargo +nightly fuzz run -O --target x86_64-unknown-linux-gnu "$1" -- \
+            -max_total_time="$SECONDS_PER_TARGET" -print_final_stats=1 < /dev/null > "$RUNNER_TEMP/fuzz-$1.log" 2>&1' \
+            sh '{}' < "$RUNNER_TEMP/targets" || status=1
           while read -r target; do
-            cargo +nightly fuzz run -O --target x86_64-unknown-linux-gnu "$target" -- \
-              -max_total_time="$SECONDS_PER_TARGET" -print_final_stats=1 < /dev/null || status=1
+            echo "::group::$target"
+            cat "$RUNNER_TEMP/fuzz-$target.log"
+            echo "::endgroup::"
           done < "$RUNNER_TEMP/targets"
           exit "$status"
+      # Merges the corpus into a fresh folder, keeping only inputs that add coverage, so the next
+      # run loads a third of the files. The cache and the artifact below save the result.
+      - name: Minimise the corpus
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        working-directory: fuzz
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo +nightly fuzz cmin -O --target x86_64-unknown-linux-gnu "$TARGET"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
