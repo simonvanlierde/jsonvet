@@ -1,11 +1,12 @@
-// An Astro integration that runs after the build: it gives every docs page a Content-Security-Policy
-// meta tag that allows exactly the inline scripts the page has, by their sha256, and it lists the
-// pages' canonical addresses in the sitemap, and takes the 404 page out of search engines. Starlight writes data-theme="dark" into every page and
+// An Astro integration that runs after the build. It removes the playground's tests and tools, it
+// gives every docs page a Content-Security-Policy meta tag that allows exactly the inline scripts
+// the page has, by their sha256, it lists the pages' canonical addresses in the sitemap, and it
+// takes the 404 page out of search engines. Starlight writes data-theme="dark" into every page and
 // its inline script corrects it; the attribute goes, so a reader without script gets the system's
-// theme from jsonvet.css. The playground's index.html, which the build copies in
-// as it is, keeps its own strict policy: no inline script or style at all.
+// theme from jsonvet.css. The playground's index.html, which the build copies in as it is, keeps
+// its own strict policy: no inline script or style at all.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -83,12 +84,22 @@ export function finish(dir, site) {
   );
 }
 
+/** Takes the playground's own tooling out of the site, which publicDir copies whole: its notes
+ * (*.md) and every module its page does not load (the tests, the e2e and smoke scripts, the local
+ * server). */
+export function prune(dir) {
+  const page = readFileSync(resolve(dir, "index.html"), "utf8");
+  for (const name of readdirSync(dir))
+    if (name.endsWith(".md") || (name.endsWith(".mjs") && !page.includes(`"${name}"`))) rmSync(resolve(dir, name));
+}
+
 export default function cspHash() {
   return {
     name: "csp-hash",
     hooks: {
       "astro:build:done": ({ dir }) => {
         finish(fileURLToPath(dir), "https://simonvanlierde.com/jsonvet/");
+        prune(fileURLToPath(dir));
       },
     },
   };

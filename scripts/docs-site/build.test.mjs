@@ -202,6 +202,25 @@ test("the playground page keeps its strict CSP and its own files, with no inline
   assert.doesNotMatch(page, /<script(?![^>]*\ssrc=)[^>]*>|<style|\sstyle=|unsafe-inline/);
 });
 
+test("the site ships the playground's runtime files, not its tests, tools or notes", () => {
+  const root = readdirSync(site);
+  const page = read("index.html");
+  for (const name of [
+    "e2e.mjs",
+    "serve.mjs",
+    "smoke.mjs",
+    "screenshots.mjs",
+    "share.test.mjs",
+    "PRODUCT.md",
+    "DESIGN.md",
+  ])
+    assert.ok(!root.includes(name), `${name} ships`);
+  for (const name of root.filter((n) => /\.(?:m?js|md)$/.test(n)))
+    assert.ok(page.includes(`"${name}"`), `${name} ships`);
+  for (const name of ["main.mjs", "theme.js", "chrome.css", "style.css", "favicon.svg", "og.png"])
+    assert.ok(root.includes(name), `${name} is missing`);
+});
+
 test("without script the system's theme holds: no page says it is dark", () => {
   for (const [path, text] of Object.entries(html))
     assert.doesNotMatch(text.match(/<html[^>]*>/)[0], /data-theme/, path);

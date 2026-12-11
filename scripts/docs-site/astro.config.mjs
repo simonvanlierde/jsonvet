@@ -1,6 +1,7 @@
 // The docs site: docs/*.md as Starlight pages under /jsonvet/docs/, built into ../../site next to
-// the playground's own files, which are copied in as they are (publicDir). `build.format: "file"`
-// keeps the published addresses: docs/usage.html, not docs/usage/.
+// the playground's own files, which are copied in (publicDir) less its tests, tools and notes
+// (csp-hash.mjs prunes them). `build.format: "file"` keeps the published addresses:
+// docs/usage.html, not docs/usage/.
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
