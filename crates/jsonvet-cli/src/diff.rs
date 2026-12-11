@@ -29,7 +29,7 @@ pub(crate) fn unified(name: &str, old: &str, new: &str) -> (String, Vec<String>)
     let old_lines: Vec<&str> = old.split_inclusive('\n').collect();
     let new_lines: Vec<&str> = new.split_inclusive('\n').collect();
     let ops = ops(&old_lines, &new_lines, SEARCH_CAP);
-    let _ = write!(out, "--- {name}\n+++ {name}\n");
+    let _ = write!(out, "--- {name}\t\n+++ {name}\t\n");
     let mut endings = false;
     for hunk in group_diff_ops(ops, CONTEXT) {
         let _ = writeln!(out, "{}", UnifiedHunkHeader::new(&hunk));
@@ -173,7 +173,7 @@ mod tests {
         let (diff, notes) = unified("a.json", old, new);
         assert_eq!(
             diff,
-            "--- a.json\n+++ a.json\n@@ -3,5 +3,5 @@\n 2,\n 3,\n 4,\n-5,\n-]\n\\ No newline at end of file\n+5\n+]\n"
+            "--- a.json\t\n+++ a.json\t\n@@ -3,5 +3,5 @@\n 2,\n 3,\n 4,\n-5,\n-]\n\\ No newline at end of file\n+5\n+]\n"
         );
         assert_eq!(notes, Vec::<String>::new());
     }
@@ -341,7 +341,7 @@ mod tests {
         let new = old.replacen("2\n", "two\n", 1).replace("11\n", "eleven\n");
         assert_eq!(
             unified("a", old, &new).0,
-            "--- a\n+++ a\n\
+            "--- a\t\n+++ a\t\n\
              @@ -1,5 +1,5 @@\n 1\n-2\n+two\n 3\n 4\n 5\n\
              @@ -8,5 +8,5 @@\n 8\n 9\n 10\n-11\n+eleven\n 12\n"
         );

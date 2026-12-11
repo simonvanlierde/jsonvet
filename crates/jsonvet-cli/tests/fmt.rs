@@ -855,7 +855,7 @@ fn fix_does_not_sort_keys() {
 const PREVIEWED: &[(&str, &str)] = &[
     ("ugly.json", UGLY),
     ("done.json", PRETTY),
-    ("short.jsonc", "[1,2]"),
+    ("short one.jsonc", "[1,2]"),
     ("mixed.jsonc", "{\r\n\"a\":1,\n\"b\":2}\r\n"),
     ("cr.jsonc", "{\r// c\r\"a\": 1\r}"),
     ("bom.json", "\u{feff}[1,2]\n"),
@@ -900,7 +900,7 @@ fn fmt_diff_prints_nothing_for_formatted_files_and_diffs_standard_input() {
         (code, out.as_str(), err.as_str()),
         (
             1,
-            "--- -\n+++ -\n@@ -1 +1 @@\n-[1,2]\n+[1, 2]\n",
+            "--- -\t\n+++ -\t\n@@ -1 +1 @@\n-[1,2]\n+[1, 2]\n",
             "would reformat 1 file\n"
         )
     );

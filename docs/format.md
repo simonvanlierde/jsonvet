@@ -234,7 +234,8 @@ Standard input goes to standard output; with `--check` it prints only its name.
 `patch -p0` applies to give the bytes `jsonvet fmt` writes. `--check --diff` is the same. A file
 that is formatted prints nothing, and standard input prints its diff. Standard error gets the
 problems that stop a file, a count such as `would reformat 2 files`, and a note for each removed
-byte order mark or changed line ending, which a diff prints but no one can see.
+byte order mark or changed line ending, which a diff prints but no one can see. `patch` refuses
+absolute paths, `..` and symbolic links, which `fmt` writes through: give `--diff` relative paths.
 
 Exit status: 0 when every file is formatted or was rewritten, 1 when a file has a syntax error,
 cannot be read or written, or with `--check` or `--diff` would change, and 2 for a usage error.

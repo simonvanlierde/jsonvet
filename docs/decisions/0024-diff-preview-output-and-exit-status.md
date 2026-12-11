@@ -27,8 +27,9 @@ brought into the lock file.
 
 - `jsonvet --diff` implies `--fix` and honours `--unsafe-fixes`; `jsonvet fmt --diff` implies
   `--check`, and `--check --diff` means the same.
-- Standard output carries only the diffs: `--- name` and `+++ name` with no `a/` or `b/`, so
-  `patch -p0` applies them, three lines of context, and `\ No newline at end of file` where it
+- Standard output carries only the diffs: `--- name` and `+++ name` with no `a/` or `b/`, each
+  name followed by a tab as `diff -u` writes it so a name with a space survives, so `patch -p0`
+  applies them, three lines of context, and `\ No newline at end of file` where it
   applies. A file that would not change prints nothing. Lines keep their own endings, since
   `patch` needs the bytes; only `\n` ends a line.
 - Standard error carries the files that cannot be read (and under `fmt`, the syntax errors and

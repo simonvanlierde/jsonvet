@@ -406,7 +406,7 @@ fn a_stderr_that_cannot_be_written_exits_2_with_the_fixed_text() {
 const PREVIEWED: &[(&str, &str)] = &[
     ("clean.json", "{\"a\": 1}\n"),
     ("unfixable.json", "{\"a\": 1, \"a\": 2, \"n\": 01}\n"),
-    ("comma.json", "[\n  1,\n  2,\n]\n"),
+    ("a comma.json", "[\n  1,\n  2,\n]\n"),
     ("dup.json", "{\"a\": 1, \"b\": 2, \"a\": 3}\n"),
     (
         "suppressed.jsonc",
@@ -463,7 +463,7 @@ fn diff_shows_a_change_with_file_headers_and_context() {
         run(&dir, &["--diff", "a.json"]),
         (
             1,
-            "--- a.json\n+++ a.json\n@@ -1,4 +1,4 @@\n [\n   1,\n-  2,\n+  2\n ]\n".to_owned(),
+            "--- a.json\t\n+++ a.json\t\n@@ -1,4 +1,4 @@\n [\n   1,\n-  2,\n+  2\n ]\n".to_owned(),
             "would fix 1 problem in 1 file\n".to_owned()
         )
     );
@@ -498,7 +498,7 @@ fn diff_of_standard_input_replaces_the_fixed_text() {
     assert_eq!(code, 0);
     let (code, diff, err) = run_stdin(&dir, &[&["--diff"], &args[..]].concat(), input);
     assert_eq!(code, 1, "{err}");
-    assert!(diff.starts_with("--- x.json\n+++ x.json\n"), "{diff}");
+    assert!(diff.starts_with("--- x.json\t\n+++ x.json\t\n"), "{diff}");
     common::patch(&dir, &diff);
     assert_eq!(read(&dir, "x.json"), fixed);
 }

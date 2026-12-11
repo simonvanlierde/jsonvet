@@ -105,6 +105,9 @@ jsonvet --diff config/ > fixes.diff
 patch -p0 < fixes.diff
 ```
 
+`patch` refuses absolute paths, `..` and symbolic links, which `--fix` writes through: give
+`--diff` relative paths inside the directory you run `patch` in.
+
 - Each file that would change gets `--- name` and `+++ name` lines and its hunks, with three
   lines of context. A file with nothing to fix prints nothing, as does a file jsonvet leaves as it
   is, such as one with a missing comma.
