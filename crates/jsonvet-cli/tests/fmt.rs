@@ -480,18 +480,51 @@ fn the_deepest_allowed_nesting_formats_without_overflowing_the_stack() {
     assert_eq!(out.lines().count(), 2 * (depth - 39) + 1);
 }
 
+/// A file the user may not write is refused: one no one may write (0444), and one only its
+/// group and others may write (0464), which the rename would otherwise replace.
 #[cfg(unix)]
 #[test]
-fn a_read_only_file_is_refused_and_left_alone() {
+fn a_file_the_user_cannot_write_is_refused_and_left_alone() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = workdir(&[("a.json", UGLY)]);
-    fs::set_permissions(dir.join("a.json"), fs::Permissions::from_mode(0o444)).expect("chmod");
-    let (code, out, err) = run(&dir, &["fmt", "a.json"], "");
-    assert_eq!((code, out.as_str()), (1, ""));
-    assert!(err.contains("a.json: the file is read-only"), "{err}");
-    assert_eq!(read(&dir, "a.json"), UGLY);
-    // --check writes nothing, so it still works.
-    assert_eq!(run(&dir, &["fmt", "--check", "a.json"], "").0, 1);
+    for mode in [0o444, 0o464] {
+        let dir = workdir(&[("a.json", UGLY)]);
+        let path = dir.join("a.json");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod");
+        // Root may write any file, so only 0444 stops it.
+        if mode != 0o444 && fs::OpenOptions::new().write(true).open(&path).is_ok() {
+            continue;
+        }
+        let (code, out, err) = run(&dir, &["fmt", "a.json"], "");
+        assert_eq!((code, out.as_str()), (1, ""), "{mode:o}");
+        assert!(
+            err.contains("a.json: the file is read-only"),
+            "{mode:o}: {err}"
+        );
+        assert_eq!(read(&dir, "a.json"), UGLY, "{mode:o}");
+        // --check writes nothing, so it still works.
+        assert_eq!(
+            run(&dir, &["fmt", "--check", "a.json"], "").0,
+            1,
+            "{mode:o}"
+        );
+    }
+}
+
+/// A bad config anywhere stops the run before any file is written, whether the files are named
+/// one by one or found in a folder.
+#[test]
+fn a_bad_config_anywhere_leaves_every_file_alone() {
+    for args in [&["fmt", "b/x.json", "a/x.json"][..], &["fmt", "."]] {
+        let dir = workdir(&[
+            ("a/jsonvet.toml", "bogus-key = 1\n"),
+            ("a/x.json", UGLY),
+            ("b/x.json", UGLY),
+        ]);
+        let (code, out, err) = run(&dir, args, "");
+        assert_eq!((code, out.as_str()), (2, ""), "{args:?}: {err}");
+        assert!(err.contains("unknown key `bogus-key`"), "{args:?}: {err}");
+        assert_eq!(read(&dir, "b/x.json"), UGLY, "{args:?}");
+    }
 }
 
 #[test]

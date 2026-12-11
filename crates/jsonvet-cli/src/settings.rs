@@ -853,17 +853,23 @@ pub(crate) fn load_str(
                 | "dialects" | "format"),
                 _,
             ) => return Err(at(here, &messages::text(&format!("config.{key}-type")))),
-            (key_text, _) => {
-                let hint = messages::did_you_mean(key_text, KEYS);
-                return Err(at(
-                    key.span().start,
-                    &messages::fill("config.unknown-key", &[("key", &key_text), ("hint", &hint)]),
-                ));
-            }
+            (key_text, _) => return Err(at(key.span().start, &unknown_key(key_text))),
         }
     }
     settings.rules.extend(per_file);
     Ok(settings)
+}
+
+/// The error for a top-level `key` a config file may not hold, which lists every one of [`KEYS`].
+fn unknown_key(key: &str) -> String {
+    messages::fill(
+        "config.unknown-key",
+        &[
+            ("key", &key),
+            ("hint", &messages::did_you_mean(key, KEYS)),
+            ("keys", &KEYS.join(messages::text("list.separator"))),
+        ],
+    )
 }
 
 /// The keys a config file may hold.
