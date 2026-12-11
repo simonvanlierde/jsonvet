@@ -37,27 +37,26 @@ jobs:
         with:
           persist-credentials: false
           submodules: true # json5-tests seeds the corpus
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: nightly
       - timeout-minutes: 5
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-fuzz@0.13.2
-      # No secrets or publishing here, so a cache written by any run is safe to restore. A pull
-      # request only restores, from the `corpus` job's entry of all targets: its 30-second run adds
-      # little, and an entry it saves is restorable by that pull request alone.
-      - if: github.event_name == 'pull_request'
+      # Branch runs start from the default branch's combined corpus. Only the default
+      # branch keeps new inputs for the next run of each target.
+      - if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz/corpus
-          key: fuzz-corpus-all-${{ github.run_id }}
+          key: fuzz-corpus-all-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: fuzz-corpus-all-
-      - if: github.event_name != 'pull_request'
+      - if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz/corpus/${{ matrix.target }}
-          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: fuzz-corpus-${{ matrix.target }}-
       - name: List the targets
         env:
@@ -143,7 +142,8 @@ jobs:
           for dir in fuzz/corpus/corpus-*; do
             mv "$dir" "fuzz/corpus/${dir#fuzz/corpus/corpus-}"
           done
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: needs.fuzz.result == 'success' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz/corpus
-          key: fuzz-corpus-all-${{ github.run_id }}
+          key: fuzz-corpus-all-${{ github.run_id }}-${{ github.run_attempt }}
