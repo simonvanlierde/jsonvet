@@ -500,10 +500,13 @@ impl Resolver {
             }
             searched.push(dir);
             if let Some(config) = config_in(dir) {
-                // The project goes on from here to where the search would have stopped.
-                let own = load(&config, Some(&project(dir, last)))?
-                    .overridden_by(Settings::clone(&self.cli));
-                settings = Some(Arc::new(own));
+                // In the user's own config folder, its file is the user's, not a project's.
+                if Some(&config) != user_config_path().as_ref() {
+                    // The project goes on from here to where the search would have stopped.
+                    let own = load(&config, Some(&project(dir, last)))?
+                        .overridden_by(Settings::clone(&self.cli));
+                    settings = Some(Arc::new(own));
+                }
                 break;
             }
             if ends_at(dir, last) {

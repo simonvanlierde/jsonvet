@@ -182,6 +182,20 @@ fn a_project_config_cannot_allow_downloads() {
 }
 
 #[test]
+fn a_file_in_the_user_config_folder_reads_that_config_as_the_users_own() {
+    let path = setup(Some(OWN_CONFIG));
+    std::fs::copy(
+        path.join("project/server.json"),
+        path.join("config/jsonvet/server.json"),
+    )
+    .expect("document next to the user config");
+    let result = run(&path, &["../config/jsonvet/server.json"]);
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(text(&result.stdout).contains("error[schema]"), "{result:?}");
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
 fn a_bad_prefix_is_a_usage_error() {
     for own in [
         "remote-schemas = [\"http://schemas.example.com/\"]\n",
