@@ -7,6 +7,8 @@ use crate::tokens::{Kind, Lexer, Tok};
 use crate::{Config, Dialect};
 
 /// One step from the document root to the cursor's object or value.
+///
+/// Public for jsonvet-cli only and outside the semver contract: it can change in any release.
 #[doc(hidden)]
 pub enum EditorStep<'a> {
     Key(Cow<'a, str>),
@@ -14,6 +16,8 @@ pub enum EditorStep<'a> {
 }
 
 /// The kind of edit or lookup at the cursor.
+///
+/// Public for jsonvet-cli only and outside the semver contract: it can change in any release.
 #[doc(hidden)]
 pub enum CursorKind {
     Property { object: usize, has_colon: bool },
@@ -22,6 +26,8 @@ pub enum CursorKind {
 }
 
 /// A replacement or hover span and the document path relevant to it.
+///
+/// Public for jsonvet-cli only and outside the semver contract: it can change in any release.
 #[doc(hidden)]
 pub struct Cursor<'a> {
     pub span: Range<usize>,
@@ -65,6 +71,8 @@ fn next_code(lexer: &mut Lexer<'_>) -> Option<Tok> {
 
 /// Find the slot or key at a byte offset. An unfinished token can be replaced without parsing
 /// it as a valid key or value. Punctuation inside strings and comments never changes the path.
+///
+/// Public for jsonvet-cli only and outside the semver contract: it can change in any release.
 #[doc(hidden)]
 pub fn editor_cursor<'a>(
     text: &'a str,
@@ -290,6 +298,8 @@ fn decode_prefix(text: &str, dialect: Dialect) -> Option<Cow<'_, str>> {
 
 /// Read the first root `$schema` declaration even if an earlier key or value is unfinished.
 /// The caller still applies the usual file selection and confinement checks.
+///
+/// Public for jsonvet-cli only and outside the semver contract: it can change in any release.
 #[doc(hidden)]
 pub fn editor_schema(text: &str, dialect: Dialect) -> Option<(usize, Cow<'_, str>)> {
     if u32::try_from(text.len()).is_err() {
@@ -319,6 +329,8 @@ pub fn editor_schema(text: &str, dialect: Dialect) -> Option<(usize, Cow<'_, str
 }
 
 /// Existing keys that can affect completion, except the key under edit.
+///
+/// Public for jsonvet-cli only and outside the semver contract: it can change in any release.
 #[doc(hidden)]
 pub fn editor_existing_keys(
     text: &str,

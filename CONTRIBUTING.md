@@ -158,7 +158,7 @@ licence and has no RustSec advisory or unmaintained notice. Renovate bumps the p
   when a mutant survives that `.cargo/mutants.toml` does not list. List one there only when it
   changes no behaviour, and say why. On a pull request, `mutants-diff.yml` runs it on the changed
   lines only, in one shard per 25 mutants, at most eight; locally, `git diff origin/main... > pr.diff && cargo mutants
-  --in-diff pr.diff --profile mutants` does the same.
+  --in-diff pr.diff --profile mutants --minimum-test-timeout 150` does the same.
 - **Differential.** `just differential` compares jsonvet with check-json5 1.4.1 on generated
   files. CI runs 5,000 cases with a new seed each run.
 - **Speed claims.** Measure with `just bench` on a quiet machine, and report the median. For a

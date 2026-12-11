@@ -1246,6 +1246,26 @@ fn sorting_another_object_keeps_a_suppression_unchanged() {
 }
 
 #[test]
+fn sorting_an_object_next_to_a_suppression_is_allowed() {
+    let config = Config::new(Dialect::Json5).rule(Rule::InvalidNumber, jsonvet::Severity::Warning);
+    // The hidden number ends right before the object; with a byte order mark, its offset is
+    // still read in the text without one.
+    for text in [
+        "[\n// jsonvet-ignore invalid-number\n1e999,{b: 1, a: 2}\n]",
+        "\u{feff}[\n// jsonvet-ignore invalid-number\n1e999,{b: 1, a: 2}\n]",
+        // The suppression starts right after the object's closing brace.
+        "[{b: 1, a: 2}// jsonvet-ignore invalid-number\n,1e999]",
+    ] {
+        let formatted = format(text, &config, &sorted()).expect("unrelated sorting is allowed");
+        assert!(formatted.contains("{ a: 2, b: 1 }"), "{formatted:?}");
+        assert!(
+            check(&formatted, &config).problems().is_empty(),
+            "{formatted:?}"
+        );
+    }
+}
+
+#[test]
 fn keys_sort_by_code_point_after_their_escapes_are_read() {
     // U+FFFF sorts before U+1F600, which UTF-16 order would put first; `\u0062` is `b`.
     assert_eq!(

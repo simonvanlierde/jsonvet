@@ -14,7 +14,7 @@ use crate::schema::select::{
 };
 use crate::{
     Resolver, WalkTarget,
-    catalog::{CachedMatch, Catalog, remote_allowed},
+    catalog::{CachedMatch, Catalog, remote_allowed, shown_url},
     lock, messages,
     output::printable,
     print, read,
@@ -151,16 +151,16 @@ fn policy(
                 own()
             };
             match (declared, remote) {
-                (OwnPolicy::Absent, Some(url)) => {
-                    let url = url.split('?').next().unwrap_or_default();
-                    source_for(&printable(url), messages::text("inspect.remote"))
-                }
+                (OwnPolicy::Absent, Some(url)) => source_for(
+                    &printable(&shown_url(&url)),
+                    messages::text("inspect.remote"),
+                ),
                 (OwnPolicy::Absent, None) if args.schema_catalog => {
                     match Catalog::new(true, Vec::new()).cached_match(&name) {
-                        Some(CachedMatch::Url(url)) => {
-                            let url = url.split(['?', '#']).next().unwrap_or_default();
-                            source_for(&printable(url), messages::text("inspect.catalog"))
-                        }
+                        Some(CachedMatch::Url(url)) => source_for(
+                            &printable(&shown_url(&url)),
+                            messages::text("inspect.catalog"),
+                        ),
                         Some(result @ (CachedMatch::NoMatch | CachedMatch::Blocked)) => {
                             if matches!(result, CachedMatch::Blocked) {
                                 no_schema(messages::text("inspect.catalog-blocked"))

@@ -3,7 +3,7 @@ use crate::{Config, Dialect, Problem, Rule, Severity};
 
 #[inline]
 pub(crate) fn enabled(config: &Config) -> bool {
-    config.max_syntax_errors > 1 && config.dialect() == Dialect::JsonLines
+    config.dialect() == Dialect::JsonLines
 }
 
 #[inline]

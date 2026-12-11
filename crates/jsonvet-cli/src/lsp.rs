@@ -442,10 +442,14 @@ struct Downloads {
     queue: Option<mpsc::Sender<Event>>,
     worker: OnceCell<DownloadWorker>,
     reported_start_error: Cell<bool>,
+    reported_limit: Cell<bool>,
+    /// Downloads queued, running or done, less those that failed: a `$schema` typed one key
+    /// at a time names many URLs that fail.
+    spent: Cell<usize>,
     /// Only accepted URLs count as tried. A full queue can turn a URL away temporarily.
     tried: RefCell<std::collections::HashSet<String>>,
     /// When each tried download ended. A URL is tried again once its result is as old as a
-    /// cached copy can get, or after a settings or workspace folder change.
+    /// cached copy can get, or after a settings file, local schema or workspace folder change.
     ended: RefCell<HashMap<String, SystemTime>>,
 }
 
@@ -490,6 +494,22 @@ impl Downloads {
         if tried.contains(url) && !expired {
             return true;
         }
+        if self.spent.get() >= crate::catalog::MAX_REMOTE_DOWNLOADS {
+            // Not tried: a download that fails gives its slot back, and the document retries
+            // when the next one ends. The log says so once.
+            if let Some(queue) = &self.queue
+                && !self.reported_limit.replace(true)
+            {
+                let _ = queue.send(Event::Downloaded {
+                    url: url.to_owned(),
+                    result: Err(messages::fill(
+                        "remote.session-limit",
+                        &[("max", &crate::catalog::MAX_REMOTE_DOWNLOADS)],
+                    )),
+                });
+            }
+            return false;
+        }
         let worker = self.worker.get().or_else(|| {
             let queue = self.queue.as_ref()?;
             match spawn(queue.clone()) {
@@ -511,6 +531,7 @@ impl Downloads {
         {
             tried.insert(url.to_owned());
             self.ended.borrow_mut().remove(url);
+            self.spent.set(self.spent.get() + 1);
             return true;
         }
         false
@@ -625,7 +646,14 @@ fn after_download<'a>(
     client: &'a Client,
 ) -> impl Iterator<Item = Message> + 'a {
     let refreshed = result.is_ok();
+    if !refreshed && client.downloads.tried.borrow().contains(url) {
+        client
+            .downloads
+            .spent
+            .set(client.downloads.spent.get().saturating_sub(1));
+    }
     let log = result.err().map(|error| {
+        let url = crate::catalog::shown_url(url);
         let message = messages::fill("remote.download", &[("url", &url), ("error", &error)]);
         Message::Notification(Notification::new(
             "window/logMessage".to_owned(),
@@ -5579,6 +5607,60 @@ mod tests {
             matches!(events.recv_timeout(std::time::Duration::from_secs(5)),
             Ok(super::Event::Downloaded { url: fetched, result: Ok(()) }) if fetched == url)
         );
+    }
+
+    #[test]
+    fn a_session_downloads_at_most_a_fixed_number_of_remote_schemas() {
+        use std::time::Duration;
+        let (queue, events) = std::sync::mpsc::channel();
+        let worker = super::DownloadWorker::new(queue.clone(), |url| {
+            if url.contains(".json") {
+                Ok(())
+            } else {
+                Err("404".to_owned())
+            }
+        });
+        let client = super::Client {
+            downloads: super::Downloads {
+                queue: Some(queue),
+                worker: std::cell::OnceCell::from(worker.expect("worker started")),
+                ..super::Downloads::default()
+            },
+            ..super::Client::from_params(&json!({}), false)
+        };
+        let mut documents = std::collections::HashMap::new();
+        let mut finish = |expected: &str| -> Vec<Message> {
+            match events.recv_timeout(Duration::from_secs(10)) {
+                Ok(super::Event::Downloaded { url, result }) => {
+                    assert_eq!(url, expected);
+                    super::after_download(&url, result, &mut documents, &client).collect()
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        // Typing a `$schema` value names a new URL at each key stroke. A URL that cannot be
+        // downloaded does not use up the session's downloads.
+        let typed = "https://example.test/schemas";
+        for end in 21..=typed.len() {
+            assert!(client.downloads.start(&typed[..end]));
+            assert_eq!(finish(&typed[..end]).len(), 1, "a logged failure");
+        }
+        for i in 0..crate::catalog::MAX_REMOTE_DOWNLOADS {
+            let url = format!("https://example.test/{i}.json");
+            assert!(client.downloads.start(&url));
+            assert!(finish(&url).is_empty());
+        }
+        let past = ["https://example.test/a.json", "https://example.test/b.json"];
+        for url in past {
+            assert!(!client.downloads.start(url), "{url}");
+        }
+        let logged = finish(past[0]);
+        assert!(
+            matches!(logged.as_slice(), [Message::Notification(note)]
+            if note.params["message"].as_str().is_some_and(|text| text.contains("per session"))),
+            "{logged:?}"
+        );
+        assert!(events.recv_timeout(Duration::from_millis(200)).is_err());
     }
 
     #[test]
