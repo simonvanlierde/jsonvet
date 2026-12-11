@@ -124,6 +124,8 @@ fn serve(connection: &Connection) -> Result<bool, String> {
     let mut revision = 0;
     let mut shut_down = false;
     let (mut schema_paths, mut watch_revision) = (BTreeSet::new(), 0);
+    // The schemas open documents use, which are all the server keeps compiled.
+    let mut kept_for = BTreeSet::new();
     while let Some(message) = queue.pop_front().or_else(|| receiver.recv().ok()) {
         queue.extend(receiver.try_iter());
         match message {
@@ -186,6 +188,11 @@ fn serve(connection: &Connection) -> Result<bool, String> {
         }
         for request in schema_watches(&params, &documents, &mut schema_paths, &mut watch_revision) {
             send(Message::Request(request))?;
+        }
+        let open: BTreeSet<PathBuf> = documents.values().flat_map(|d| d.schemas.clone()).collect();
+        if open != kept_for {
+            client.schemas.retain(&open);
+            kept_for = open;
         }
     }
     // The client went without saying exit.
@@ -778,8 +785,8 @@ fn diagnostics(
         )
     });
     let schemas = schemas.into_inner();
+    // On an error the config stays unset: fixes need no usable schema, and search for it again.
     let mut scans = Scans {
-        config: OnceCell::from(None),
         editor: OnceCell::from(None),
         remote,
         ..Scans::default()
@@ -799,8 +806,18 @@ fn diagnostics(
             );
         }
     };
+    // A schema check reads no deeper than `SCHEMA_MAX_DEPTH`, so its syntax problems can differ
+    // from those quick fixes are matched against.
+    let syntax = || {
+        report
+            .problems()
+            .iter()
+            .any(|p| p.rule() == jsonvet::Rule::Syntax)
+    };
+    if editor.is_none() || !syntax() {
+        scans.problems = OnceCell::from(report.problems().to_vec());
+    }
     scans.config = OnceCell::from(Some(config));
-    scans.problems = OnceCell::from(report.problems().to_vec());
     scans.editor = OnceCell::from(editor);
     let mut diagnostics = Vec::new();
     for problem in report.problems().iter().take(client.max_problems) {
@@ -905,8 +922,11 @@ fn code_actions(
     let target = (uri, document.version.as_ref().filter(|_| client.versioned));
     let mut actions = Vec::new();
     if wants("quickfix") {
-        let problems = (document.scans.problems)
-            .get_or_init(|| jsonvet::check(text, config).problems().to_vec());
+        let problems = document.scans.problems.get_or_init(|| {
+            #[cfg(test)]
+            CHECKS.set(CHECKS.get() + 1);
+            jsonvet::check(text, config).problems().to_vec()
+        });
         let in_range = |fix: &&jsonvet::Fix| {
             // The fix's problem may start after it, as a trailing comma's is the bracket after
             // it: the nearest problem of its rule from the fix on, else the fix's own place.
@@ -1169,6 +1189,7 @@ fn tokens(text: &str) -> Vec<Range<usize>> {
 thread_local! {
     static TOKENIZED_BYTES: Cell<usize> = const { Cell::new(0) };
     static SCANS: Cell<usize> = const { Cell::new(0) };
+    static CHECKS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// A text's lines as the protocol counts them, ended by LF, CRLF or a lone CR, to turn byte
@@ -1554,6 +1575,139 @@ mod tests {
             "{checked}"
         );
         client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_document_whose_schema_cannot_be_used_keeps_its_fixes() {
+        let dir = folder("unusable-schema-fixes");
+        std::fs::write(dir.join("s.json"), "{").expect("schema");
+        let config = "dialects = [{ files = \"a.json\", dialect = \"json\" }]\n\
+            schemas = [{ files = \"a.json\", schema = \"s.json\" }]\n";
+        std::fs::write(dir.join("jsonvet.toml"), config).expect("config");
+        let (mut client, _) = Client::start(&json!({"textDocument":{"codeAction":{
+            "dataSupport":true, "resolveSupport":{"properties":["edit"]},
+        }}}));
+        let file = uri(&dir.join("a.json"));
+        let opened = client.open(&file, "[1,]");
+        assert!(opened["diagnostics"][0].get("code").is_none(), "{opened}");
+        let actions = client.request(
+            "textDocument/codeAction",
+            json!({ "textDocument": { "uri": file }, "range": range((0, 0), (0, 4)) }),
+        );
+        let kinds: Vec<_> = actions
+            .as_array()
+            .expect("actions")
+            .iter()
+            .map(|a| a["kind"].clone())
+            .collect();
+        assert_eq!(kinds, [json!("quickfix"), json!(FIX_ALL)]);
+        let resolved = client.request("codeAction/resolve", actions[1].clone());
+        assert!(resolved.get("edit").is_some(), "{resolved}");
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn code_actions_reuse_the_problems_of_the_diagnostics() {
+        let dir = folder("actions-reuse-problems");
+        let path = dir.join("a.jsonl");
+        let file = uri(&path);
+        let text = "\u{feff}{}\n";
+        let client = local_client(&dir);
+        let (_, _, scans) = super::diagnostics(&file, &path, text, &client);
+        let document = super::Document {
+            text: text.to_owned(),
+            version: None,
+            revision: 1,
+            schemas: BTreeSet::new(),
+            scans,
+        };
+        let lines = Lines::new(text, false);
+        super::CHECKS.set(0);
+        let actions =
+            super::code_actions((&file, &document), &path, &lines, 0..1, &|_| true, &client);
+        assert_eq!(actions.as_array().map(Vec::len), Some(2));
+        assert_eq!(super::CHECKS.get(), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_kept_schema_is_compiled_again_when_its_settings_change_unwatched() {
+        let dir = folder("kept-schema-unwatched-settings");
+        std::fs::write(dir.join("s.json"), r#"{type:"string"}"#).expect("schema");
+        let path = dir.join("a.json");
+        let file = uri(&path);
+        let client = local_client(&dir);
+        let message = || {
+            let (diagnostics, ..) =
+                super::diagnostics(&file, &path, r#"{"$schema":"s.json"}"#, &client);
+            diagnostics[0]["message"].to_string()
+        };
+        assert!(message().contains("is not of type"));
+        // In strict JSON the schema's unquoted key is an error. No watch event comes.
+        let strict = "dialects = [{ files = \"s.json\", dialect = \"json\" }]\n";
+        std::fs::write(dir.join("jsonvet.toml"), strict).expect("config");
+        assert!(message().contains("cannot be used"), "{}", message());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_schema_is_read_again_after_a_copy_that_keeps_its_time() {
+        let dir = folder("kept-schema-same-time");
+        let schema = dir.join("s.json");
+        std::fs::write(&schema, r#"{"type":"string"}"#).expect("schema");
+        let modified = std::fs::metadata(&schema)
+            .and_then(|m| m.modified())
+            .expect("time");
+        let path = dir.join("a.json");
+        let file = uri(&path);
+        let client = local_client(&dir);
+        let errors = || {
+            super::diagnostics(&file, &path, r#"{"$schema":"s.json"}"#, &client)
+                .0
+                .len()
+        };
+        assert_eq!(errors(), 1);
+        // The same length and modification time, as `cp -p` leaves them.
+        std::fs::write(&schema, r#"{"type":"object"}"#).expect("schema");
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&schema)
+            .expect("open");
+        file.set_modified(modified).expect("time set");
+        assert_eq!(errors(), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn kept_schemas_go_with_the_last_document_using_them() {
+        use crate::schema::select::{KEPT_MISSES, KeptSchemas, Schemas};
+        let dir = folder("kept-schema-eviction");
+        for name in ["s.json", "t.json"] {
+            std::fs::write(dir.join(name), "true").expect("schema");
+        }
+        let kept = Arc::new(KeptSchemas::default());
+        let settings = crate::settings::Settings::default();
+        let load = |name: &str| {
+            let path = dir.join(name);
+            Schemas::for_editor(&kept)
+                .get_under(&path, true, &settings, |admit| {
+                    crate::schema::Schema::load(&path, &settings, true, admit)
+                })
+                .expect("schema");
+        };
+        KEPT_MISSES.set(0);
+        load("s.json");
+        load("t.json");
+        // Spelled another way than the kept path.
+        std::fs::create_dir_all(dir.join("x")).expect("folder");
+        kept.retain(&BTreeSet::from([dir.join("x").join("..").join("s.json")]));
+        load("s.json");
+        assert_eq!(KEPT_MISSES.get(), 2);
+        load("t.json");
+        assert_eq!(KEPT_MISSES.get(), 3);
         let _ = std::fs::remove_dir_all(dir);
     }
 

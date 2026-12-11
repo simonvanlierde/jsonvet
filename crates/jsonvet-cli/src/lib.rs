@@ -1170,7 +1170,7 @@ impl EditorSchema {
                     }
                     let path = file.path();
                     Schemas::for_editor(kept)
-                        .get(&path, true, |admit| {
+                        .get_under(&path, true, settings, |admit| {
                             Schema::load(&path, settings, true, admit)
                         })
                         .ok()
@@ -1201,8 +1201,9 @@ fn check_file<'t>(
     let schemas = Schemas::for_editor(kept);
     let load = |path: &Path, quiet| {
         on_schema(path);
-        schemas.get(path, quiet, |admit| {
-            Schema::load(path, &*settings_for(path)?, quiet, admit)
+        let settings = settings_for(path)?;
+        schemas.get_under(path, quiet, &settings, |admit| {
+            Schema::load(path, &settings, quiet, admit)
         })
     };
     let root = |path: &Path| lock(&resolver).root(path);

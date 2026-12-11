@@ -5414,6 +5414,76 @@ fn lsp_checks_a_document_over_stdio_and_exits_0_after_shutdown() {
 }
 
 #[test]
+fn lsp_compiles_a_kept_schema_again_when_the_user_config_changes_unwatched() {
+    use serde_json::json;
+    use std::io::{BufRead, BufReader, Read, Write};
+    let dir = workdir(&[
+        ("s.json", r#"{"type":"string","type":"object"}"#),
+        (
+            "user/jsonvet/jsonvet.toml",
+            "rules = { duplicate-key = \"ignore\" }\n",
+        ),
+    ]);
+    let path = dir.join("a.json").to_string_lossy().replace('\\', "/");
+    let uri = format!("file:///{}", path.trim_start_matches('/'));
+    let mut child = command(env!("CARGO_BIN_EXE_jsonvet"))
+        .arg("lsp")
+        .current_dir(&dir)
+        .env("XDG_CONFIG_HOME", dir.join("user"))
+        .env("APPDATA", dir.join("user"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("run jsonvet lsp");
+    let mut input = child.stdin.take().expect("stdin");
+    let mut output = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut read = || {
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            assert_ne!(
+                output.read_line(&mut line).expect("a line"),
+                0,
+                "server closed"
+            );
+            match line.trim_end().split_once(": ") {
+                Some(("Content-Length", n)) => length = n.parse().expect("a length"),
+                None if line.trim_end().is_empty() => break,
+                _ => {}
+            }
+        }
+        let mut body = vec![0; length];
+        output.read_exact(&mut body).expect("a body");
+        serde_json::from_slice::<serde_json::Value>(&body).expect("JSON")
+    };
+    let text = r#"{"$schema":"s.json"}"#;
+    // The client cannot watch files, so no watch event says the user config changed.
+    for message in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}}),
+        json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+        json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {
+            "uri": uri, "languageId": "json", "version": 1, "text": text,
+        }}}),
+    ] {
+        input.write_all(&lsp_message(&message)).expect("written");
+    }
+    assert_eq!(read()["id"], 1);
+    let opened = read();
+    assert!(!opened.to_string().contains("cannot be used"), "{opened}");
+    // Without the rule's override, the schema's duplicate key makes it unusable.
+    fs::write(dir.join("user/jsonvet/jsonvet.toml"), "").expect("user config");
+    let change = json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+        "textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": text}],
+    }});
+    input.write_all(&lsp_message(&change)).expect("written");
+    let changed = read();
+    assert!(changed.to_string().contains("cannot be used"), "{changed}");
+    drop(input);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
 fn lsp_exits_after_exit_while_the_client_keeps_its_pipe_open() {
     use serde_json::json;
     use std::io::Write;

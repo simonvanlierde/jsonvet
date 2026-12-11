@@ -113,15 +113,45 @@ pub(crate) struct Schemas {
 }
 
 /// Compiled local schemas a language server keeps from one check to the next, so a keystroke
-/// does not read and compile the document's schema again. Each is kept with the file's length
-/// and modification time when it was read, and read again once either differs. The settings
-/// that compiled it are not part of the key: the server empties this when a watched file or a
-/// workspace folder changes, and until then it holds every schema read.
+/// does not read and compile the document's schema again. Each is kept under the config file
+/// whose settings compiled it, with a [`Stamp`] of the schema file and one of that config file,
+/// and read again once either differs.
 #[derive(Default)]
-pub(crate) struct KeptSchemas(Mutex<HashMap<(PathBuf, bool), KeptSchema>>);
+pub(crate) struct KeptSchemas(Mutex<HashMap<KeptKey, KeptSchema>>);
+
+/// The canonical schema path, whether its errors are quiet, and the config file read for it.
+type KeptKey = (PathBuf, bool, Option<PathBuf>);
+
+/// What tells an edited file apart: its length and modification time, and on Unix its inode and
+/// change time, which still move when a copy or a coarse clock keeps the modification time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Option<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok()?,
+            #[cfg(unix)]
+            inode: meta.ino(),
+            #[cfg(unix)]
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+}
 
 struct KeptSchema {
-    stamp: (u64, std::time::SystemTime),
+    stamp: (Stamp, Option<Stamp>),
     /// Its regexes, as [`RUN_PATTERNS`] counts them, so each check counts them again.
     patterns: usize,
     schema: Arc<Schema>,
@@ -132,19 +162,26 @@ impl KeptSchemas {
         lock(&self.0).clear();
     }
 
-    /// The schema at the `canonical` path, kept if the file is unchanged, else from `load`.
+    /// Drop the schemas at none of `paths`, the schemas open documents use.
+    pub(crate) fn retain(&self, paths: &BTreeSet<PathBuf>) {
+        let paths: BTreeSet<PathBuf> = paths.iter().map(|path| canonical(path)).collect();
+        lock(&self.0).retain(|(path, ..), _| paths.contains(path));
+    }
+
+    /// The schema at the `canonical` path, read under the config file `source`, kept if neither
+    /// file changed, else from `load`.
     fn get(
         &self,
-        canonical: &Path,
-        quiet: bool,
+        (canonical, quiet, source): KeptKey,
         admit: &dyn Fn(usize) -> Result<(), String>,
         load: impl FnOnce(&dyn Fn(usize) -> Result<(), String>) -> Result<Schema, String>,
     ) -> Loaded {
-        // Taken before the read: a file written in between reads again next time.
-        let stamp = std::fs::metadata(canonical)
-            .and_then(|meta| Ok((meta.len(), meta.modified()?)))
-            .ok();
-        let key = (canonical.to_owned(), quiet);
+        // Taken before the reads: a file written in between reads again next time.
+        let stamp = Stamp::of(&canonical).and_then(|schema| match &source {
+            Some(source) => Some((schema, Some(Stamp::of(source)?))),
+            None => Some((schema, None)),
+        });
+        let key = (canonical, quiet, source);
         let mut kept = lock(&self.0);
         if let Some(found) = kept.get(&key).filter(|found| Some(found.stamp) == stamp) {
             admit(found.patterns)?;
@@ -220,6 +257,13 @@ pub(crate) enum DownloadSource {
     Remote,
 }
 
+/// `path` with symlinks and `..` resolved, so every spelling of a file is one key.
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .unwrap_or_else(|_| path.to_owned())
+}
+
 #[cfg(test)]
 thread_local! {
     /// How many schemas [`KeptSchemas`] had to read.
@@ -244,6 +288,24 @@ impl Schemas {
         }
     }
 
+    /// As [`Schemas::get`], for the schema at `path` read under `settings`: a language server's
+    /// schemas come from those it keeps while the file and the settings' config file are as
+    /// they were.
+    pub(crate) fn get_under(
+        &self,
+        path: &Path,
+        quiet: bool,
+        settings: &Settings,
+        load: impl FnOnce(&dyn Fn(usize) -> Result<(), String>) -> Result<Schema, String>,
+    ) -> Loaded {
+        let canonical = canonical(path);
+        let key = SchemaKey::Local(canonical.clone());
+        self.get_named(key, path, quiet, |admit| match &self.kept {
+            Some(kept) => kept.get((canonical, quiet, settings.source.clone()), admit, load),
+            None => load(admit).map(Arc::new),
+        })
+    }
+
     /// The schema at `path`, from `load` the first time it is asked for with `quiet`. Every
     /// spelling of a path, such as `x/../s.json` for `s.json`, reads it once: else a file
     /// could name one large schema many ways and have it read for each. `load` hands the number
@@ -255,14 +317,8 @@ impl Schemas {
         quiet: bool,
         load: impl FnOnce(&dyn Fn(usize) -> Result<(), String>) -> Result<Schema, String>,
     ) -> Loaded {
-        let canonical = std::fs::canonicalize(path)
-            .or_else(|_| std::path::absolute(path))
-            .unwrap_or_else(|_| path.to_owned());
-        let key = SchemaKey::Local(canonical.clone());
-        self.get_named(key, path, quiet, |admit| match &self.kept {
-            Some(kept) => kept.get(&canonical, quiet, admit, load),
-            None => load(admit).map(Arc::new),
-        })
+        let key = SchemaKey::Local(canonical(path));
+        self.get_named(key, path, quiet, |admit| load(admit).map(Arc::new))
     }
 
     pub(crate) fn get_download(
