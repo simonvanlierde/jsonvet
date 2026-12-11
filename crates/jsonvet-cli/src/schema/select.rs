@@ -325,7 +325,7 @@ impl Schemas {
     ) -> Loaded {
         self.get_named(
             SchemaKey::Download(source, url.to_owned()),
-            Path::new(url),
+            Path::new(&crate::catalog::shown_url(url)),
             false,
             |admit| load(admit).map(Arc::new),
         )

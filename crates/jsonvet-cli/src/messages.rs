@@ -49,6 +49,14 @@ const ENGLISH: &[(&str, &str)] = &[
     ),
     ("remote.download", "cannot download {url}: {error}"),
     (
+        "remote.session-limit",
+        "not downloaded, as the language server downloads at most {max} remote schemas per session; files use cached copies",
+    ),
+    (
+        "remote.limit",
+        "not downloaded, as a run downloads at most {max} remote schemas",
+    ),
+    (
         "remote.unusable",
         "{file}: checked without a schema, because its $schema {url} cannot be used: {error}",
     ),
@@ -263,7 +271,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ),
     (
         "config.unknown-key",
-        "unknown key `{key}`{hint}; expected rules, per-file-rules, per-file-format, dialects, exclude, schemas or format",
+        "unknown key `{key}`{hint}; expected one of {keys}",
     ),
     ("config.format-type", "`format` must be a table"),
     (

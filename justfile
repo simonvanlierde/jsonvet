@@ -7,6 +7,10 @@ target := env("CARGO_TARGET_DIR", "target")
 # The CPU `just counters` pins to, such as `just core=2 counters FILE`. Pick a P-core on a hybrid CPU.
 core := "0"
 
+# The CPU lists `just threads` times, such as `just cpus=0,0-15 threads`.
+cpus := "0,0-1,0-3,0-7"
+
+[doc("List the recipes.")]
 default:
     @just --list
 
@@ -178,11 +182,11 @@ compare REF DIR=(target / "profile-files"): profiling-build
             'BEGIN { printf "| %s | %.0f | %.0f | %+.1f%% |\n", c, b / 1e6, a / 1e6, (a - b) / b * 100 }'
     done
 
-# One hyperfine run per CPU list in CPUS, pinned with taskset. `s[0-9]` leaves out strings.json and
+# One hyperfine run per CPU list in `cpus`, pinned with taskset. `s[0-9]` leaves out strings.json and
 # strings-ascii.json, two of the large cases.
-[doc("How the 1,000 small files from `just profile-files` scale over more CPUs, with hyperfine.")]
-threads DIR=(target / "profile-files") CPUS="0,0-1,0-3,0-7": profiling-build
-    hyperfine --shell=bash --warmup 3 -L cpus {{ CPUS }} 'taskset -c {cpus} {{ target }}/profiling/jsonvet {{ DIR }}/s[0-9]*.json'
+[doc("How the 1,000 small files from `just profile-files` scale over 1 to 8 CPUs (hyperfine).")]
+threads DIR=(target / "profile-files"): profiling-build
+    hyperfine --shell=bash --warmup 3 -L cpus {{ cpus }} 'taskset -c {cpus} {{ target }}/profiling/jsonvet {{ DIR }}/s[0-9]*.json'
 
 # Needs the wasm32 target and wasm-bindgen-cli at the version in Cargo.lock; the deploy also runs
 # wasm-opt. Runs the page's tests and smoke test first, and builds into site/.
