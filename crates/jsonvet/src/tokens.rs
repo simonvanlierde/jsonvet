@@ -94,7 +94,7 @@ impl Lexer<'_> {
                     Kind::Block
                 }
                 '"' | '\'' => {
-                    (i, unterminated) = quoted(text, start, c);
+                    (i, unterminated) = quoted(text, start, bytes[i]);
                     Kind::Atom
                 }
                 _ => {
@@ -129,20 +129,27 @@ impl Lexer<'_> {
     }
 }
 /// A quoted atom ends at its closing quote or at a raw line break or EOF.
-fn quoted(text: &str, start: usize, quote: char) -> (usize, bool) {
-    let mut chars = text[start + 1..].char_indices();
-    while let Some((at, ch)) = chars.next() {
-        match ch {
-            '\\' => {
-                if let Some((_, '\r')) = chars.next()
-                    && chars.as_str().starts_with('\n')
-                {
-                    chars.next();
+fn quoted(text: &str, start: usize, quote: u8) -> (usize, bool) {
+    let bytes = text.as_bytes();
+    let mut i = start + 1;
+    // Every byte searched for is ASCII, which never occurs inside a multi-byte character.
+    while let Some(rest) = bytes.get(i..) {
+        let found = memchr::memchr3(quote, b'\\', b'\n', rest).unwrap_or(rest.len());
+        if let Some(cr) = memchr::memchr(b'\r', &rest[..found]) {
+            return (i + cr, true);
+        }
+        i += found;
+        match bytes.get(i) {
+            None => break,
+            Some(b'\\') => {
+                i += if bytes[i + 1..].starts_with(b"\r\n") {
+                    3
+                } else {
+                    2
                 }
             }
-            '\r' | '\n' => return (start + 1 + at, true),
-            ch if ch == quote => return (start + 1 + at + 1, false),
-            _ => {}
+            Some(b'\n') => return (i, true),
+            Some(_) => return (i + 1, false),
         }
     }
     (text.len(), true)
@@ -150,7 +157,9 @@ fn quoted(text: &str, start: usize, quote: char) -> (usize, bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Dialect, Kind, Lexer};
+    use proptest::prelude::*;
+
+    use super::{Dialect, Kind, Lexer, quoted};
 
     #[test]
     fn only_json5_counts_unicode_line_separators_as_line_breaks() {
@@ -185,6 +194,45 @@ mod tests {
             assert!(value.kind == Kind::Atom && !value.unterminated);
             assert_eq!(value.nl, 1);
             assert_eq!(&text[value.start as usize..value.end as usize], "0");
+        }
+    }
+
+    proptest! {
+        /// The byte scan ends each quoted atom where a walk over its characters does.
+        #[test]
+        fn quoted_atoms_end_where_a_character_walk_ends(
+            body in prop::collection::vec(
+                prop::sample::select(vec!["\"", "'", "\\", "\\\r\n", "\r", "\n", "é", "😀", "a"]),
+                0..48,
+            ),
+        ) {
+            let body = body.concat();
+            for quote in ['"', '\''] {
+                let text = format!("{quote}{body}");
+                let mut chars = text[1..].char_indices();
+                let mut walked = (text.len(), true);
+                while let Some((at, ch)) = chars.next() {
+                    match ch {
+                        '\\' => {
+                            if let Some((_, '\r')) = chars.next()
+                                && chars.as_str().starts_with('\n')
+                            {
+                                chars.next();
+                            }
+                        }
+                        '\r' | '\n' => {
+                            walked = (1 + at, true);
+                            break;
+                        }
+                        ch if ch == quote => {
+                            walked = (at + 2, false);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                prop_assert_eq!(quoted(&text, 0, quote as u8), walked, "{:?}", text);
+            }
         }
     }
 }
