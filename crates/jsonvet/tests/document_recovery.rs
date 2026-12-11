@@ -506,3 +506,35 @@ fn recovery_after_a_typo_matches_the_report_on_the_repaired_text() {
         }
     }
 }
+
+#[test]
+fn an_error_right_after_a_trailing_comma_repair_is_reported() {
+    // Dropping a trailing comma is not a guess: the closer after it is real, so the next error
+    // is as independent as after any value. Each repair blanks only the first comma, keeping
+    // offsets, and recovery must find every error a check of the repaired text reports.
+    #[rustfmt::skip]
+    let rows = [
+        (r#"{"a":[1,] "b":2}"#, r#"{"a":[1 ] "b":2}"#),
+        (r#"{"c":{"d":1,} "e":1}"#, r#"{"c":{"d":1 } "e":1}"#),
+        ("[[1,] 2]", "[[1 ] 2]"),
+        ("[[1,]}", "[[1 ]}"),
+        ("[{\"a\":1,}\n?]", "[{\"a\":1 }\n?]"),
+    ];
+    for dialect in [Dialect::Json, Dialect::IJson] {
+        let config = Config::new(dialect);
+        for (broken, repaired) in rows {
+            let later: Vec<_> = after_first(broken, &config, 100)
+                .iter()
+                .map(Problem::offset)
+                .collect();
+            let oracle: Vec<_> = check(repaired, &config)
+                .problems()
+                .iter()
+                .filter(|p| p.rule() == Rule::Syntax)
+                .map(Problem::offset)
+                .collect();
+            assert!(!oracle.is_empty(), "{repaired}");
+            assert_eq!(later, oracle, "{dialect:?}: {broken}");
+        }
+    }
+}

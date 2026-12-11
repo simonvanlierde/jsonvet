@@ -42,8 +42,11 @@ pub(super) fn append<'a>(
         } else {
             at.value_end
         };
-        // A repair is not evidence that the next error is independent. A real grammar step is.
-        let mut advanced = false;
+        // A repair is not evidence that the next error is independent. A real grammar step is,
+        // and so is the real closer a dropped trailing comma leaves behind.
+        let mut advanced = consumed
+            && matches!(&failure.detail, Detail::Syntax(error)
+                if matches!(error.kind, SyntaxKind::TrailingComma { .. }));
         // After a virtual comma in an object, the next token is only a guessed key (often a bare
         // word in JSON5) until a real `:` follows it. Without one, it was junk after the value.
         let mut guessed_key = at.state == State::AfterValue && state == State::ObjectNext;
