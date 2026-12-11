@@ -827,7 +827,9 @@ The cache is under `$XDG_CACHE_HOME/jsonvet/schemastore` when `XDG_CACHE_HOME` i
 Otherwise it uses `~/.cache/jsonvet/schemastore` on Linux, `~/Library/Caches/jsonvet/schemastore`
 on macOS, or `%LOCALAPPDATA%/jsonvet/schemastore` on Windows. Each cache entry stores its URL,
 download time and body; the URL must match before reuse. Writes replace entries atomically
-after validation. Delete this directory to clear the cache.
+after validation. Each write also deletes entries in that folder that were neither downloaded nor
+used as a stale copy for four weeks.
+Delete this directory to clear the cache.
 
 ## Remote schemas
 
@@ -839,10 +841,11 @@ remote-schemas = ["https://schemas.example.com/", "https://example.org/app.schem
 ```
 
 A prefix ending in `/` allows every URL below it. Any other prefix allows only that URL. Each
-prefix must be an HTTPS URL with no user name, query or fragment. Dot segments and escaped
-path separators are not allowed. A URL must use the same host and port, so
-`https://schemas.example.com.other.test/` does not match the first prefix. Every redirect must
-stay under a prefix too.
+prefix must be an HTTPS URL with no user name, query or fragment. Dot segments, also escaped or
+with a `;` parameter such as `..;`, escaped path separators, `%25` and `%00` are not allowed. A
+URL must use the same host and port, so `https://schemas.example.com.other.test/` does not match
+the first prefix; `:443` is the same as no port. Every redirect must stay under a prefix too. A
+redirect to a path-relative location, such as `v2.json`, is not followed.
 
 A file named with `--config` may hold `remote-schemas` as well. A project's `jsonvet.toml` or
 `pyproject.toml` may not: that is a usage error (exit 2), so a cloned repository cannot make
@@ -862,14 +865,18 @@ the file without its remote schema and reports a note. In a CLI check, a connect
 timeout or unknown host stops further document `$schema` requests to that HTTPS origin for the
 rest of the run. It does not affect other origins or SchemaStore lookups. jsonvet sends the
 schema URL, not the rest of the document or any local paths.
-`--inspect` shows the selected URL without its query and does not download it.
+A run downloads at most 32 remote schemas. Cached copies do not count. Past that, a file whose
+schema has no usable cached copy is checked without it, with a note, as for any unusable schema.
+Notes, reports and logs show a schema URL without its user name, query or fragment, which may
+hold a token. `--inspect` shows it the same way and does not download it.
 
 The language server checks against the cached copy, if it can use it, without waiting for a
 download. It refreshes missing, stale or unusable copies one at a time, with up to eight URLs
 waiting.
 If the queue is full, the server retries when the next download finishes, as long as an open
 file still needs the schema. It checks its current allowlist before each download, tries each
-queued URL once per session and logs failures.
+queued URL once per session and logs failures. It downloads at most 32 schemas per session, not
+counting failed downloads, and logs once when it reaches that limit.
 After a successful download, it rechecks only open files that select that URL.
 
 ## JSON Schema limits

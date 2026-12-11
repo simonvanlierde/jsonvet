@@ -38,9 +38,16 @@ a:hover { text-decoration-color: currentColor; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 code, kbd, pre { font-family: var(--mono); }
 code { font-size: .875em; }
+/* A one-character code span on the tint, so a lone `,` is not read as the sentence's own comma. */
+code.glyph { padding-inline: .15em; background: var(--tint); }
 .wrap { width: 100%; max-width: 1240px; margin-inline: auto; padding-inline: clamp(16px, 4vw, 48px); }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 [hidden] { display: none !important; }
+/* Text the size of what the checker writes there once it loads, so the page does not move then. */
+.pending { visibility: hidden; }
+/* Without script the checker cannot run; the noscript line says so. Set in CSS rather than shown by
+   main.mjs, so a first paint before the module runs already has the page's final layout. */
+@media (scripting: none) { #playground { display: none; } }
 .theme:not([data-theme]) { visibility: hidden; }
 button { font: inherit; color: inherit; }
 /* A control that reads as part of the line it sits in. */
@@ -72,6 +79,7 @@ main > h1 { margin: 22px 0 0; font-size: 1.25rem; font-weight: 600; line-height:
 .v { display: flex; flex-wrap: wrap; gap: 0 9px; min-height: 1.3em; font: 12.5px/1.4 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--pen); }
 .v .ok, .v .none { color: var(--faint); }
 .v .none { flex-basis: 100%; }
+.v .empty { color: var(--ink); }
 /* Severity as a printed shape, so it does not hang on colour: a square for an error, a triangle for
    a warning. */
 .shape::before { content: ""; display: inline-block; width: .55em; height: .55em; margin-right: .3em; background: currentColor; }
@@ -131,7 +139,8 @@ main > h1 { margin: 22px 0 0; font-size: 1.25rem; font-weight: 600; line-height:
 .proof { position: relative; display: grid; grid-template-columns: minmax(0, calc(80ch + 8ch + 32px)) minmax(18.5rem, 1fr); margin-top: 18px; font: var(--size)/var(--lh) var(--mono); }
 .margin { font: 1rem/1.5 var(--serif); }
 .proof.listed { grid-template-columns: minmax(0, 1fr); }
-.editor { position: relative; display: flex; min-width: 0; height: 248px; border-right: 1px solid var(--rule); }
+/* The sample's height (12 rows and the padding) until layout() sizes it, so the first check does not move the page. */
+.editor { position: relative; display: flex; min-width: 0; height: 280px; border-right: 1px solid var(--rule); }
 .proof.listed .editor { border-right: 0; }
 .editor.drop { outline: 2px dashed var(--ink); outline-offset: 4px; }
 .gutter, .layer, textarea { margin: 0; font: var(--size)/var(--lh) var(--mono); white-space: pre; tab-size: 4; }
@@ -198,8 +207,8 @@ textarea, textarea:focus-visible { padding: 8px 8px 8px 6px; border: 0; resize: 
 
 .verdict { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 20px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--rule); }
 #status { margin: 0; font-size: 1.125rem; }
-#status b { color: var(--pen); font-weight: 700; }
-#status.ok b { color: var(--ink); }
+#status b { font-weight: 700; }
+#status:is(.bad, .warn) b { color: var(--pen); }
 #status code { font-size: .82em; }
 #verdict-problem { display: none; margin-top: 4px; text-align: start; overflow-wrap: anywhere; }
 .scope { margin: 4px 0 0; color: var(--faint); font-size: .9375rem; }
@@ -243,7 +252,12 @@ kbd { padding: 0 4px; font-size: .8em; border: 1px solid var(--rule-strong); bor
   .v { overflow-wrap: anywhere; white-space: normal; }
 }
 @media (width < 860px) {
-  .verdict { margin-top: 8px; padding-top: 6px; }
+  /* main.mjs moves the verdict above the editor controls; the order shows it there before it runs.
+     index.html's `rel="expect"` link holds the first paint until the verdict is parsed, so a paint
+     of half the page cannot put the controls where the verdict then goes. */
+  #playground { display: flex; flex-direction: column; }
+  .stages-row { order: -2; }
+  .verdict { order: -1; margin-top: 8px; padding-top: 6px; }
   #verdict-problem { display: inline-block; }
   .keys-row { margin-top: 6px; }
   .proof { margin-top: 12px; }

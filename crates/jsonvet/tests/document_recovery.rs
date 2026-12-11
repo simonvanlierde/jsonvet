@@ -322,3 +322,124 @@ fn recovery_never_adds_findings_events_or_edits() {
     assert!(!report.passed());
     assert_eq!(report.problems(), check(text, &first_config).problems());
 }
+
+/// How recovery in `check` and editor completion read the token before a probe key.
+enum Reading {
+    /// Both resume at the probe key, or both treat it as part of an earlier token.
+    Same,
+    /// The two readers differ on purpose, for the reason given.
+    Differs(&'static str),
+}
+
+const ALL: &[Dialect] = &[
+    Dialect::Json,
+    Dialect::IJson,
+    Dialect::Jsonc,
+    Dialect::Jwcc,
+    Dialect::Json5,
+];
+const STRICT: &[Dialect] = &[Dialect::Json, Dialect::IJson];
+const NOT_JSON5: &[Dialect] = &[Dialect::Json, Dialect::IJson, Dialect::Jsonc, Dialect::Jwcc];
+const NOT_JWCC: &[Dialect] = &[
+    Dialect::Json,
+    Dialect::IJson,
+    Dialect::Jsonc,
+    Dialect::Json5,
+];
+const STRANDED: &str = "recovery takes a quote that starts the next line as the end of the \
+    broken string; completion takes it as a new string and never replaces text it cannot prove";
+
+#[test]
+fn recovery_and_completion_read_broken_tokens_alike() {
+    // Each text has a broken or unusual token, then a probe key `"b"` with the cursor at `|`,
+    // then a missing comma. A reader that agrees on where the token ends sees the probe: check
+    // reports the missing comma, and completion replaces `"b"`.
+    #[rustfmt::skip]
+    let rows: &[(&str, &[Dialect], &str, bool, Reading)] = &[
+        ("bad escape", ALL, "{\"a\": \"x\\q\", \"b|\": 2 3}", true, Reading::Same),
+        ("escaped quote", ALL, "{\"a\": \"x\\\"y\", \"b|\": 2 3}", true, Reading::Same),
+        ("bad escape after multi-byte text", ALL, "{\"a\": \"é雪😀\\q\", \"b|\": 2 3}", true, Reading::Same),
+        ("backslash before CRLF", ALL, "{\"a\": \"x\\\r\n\", \"b|\": 2 3}", true, Reading::Same),
+        ("backslash before a lone CR", ALL, "{\"a\": \"x\\\r\", \"b|\": 2 3}", true, Reading::Same),
+        ("backslash before LF", ALL, "{\"a\": \"x\\\n\", \"b|\": 2 3}", true, Reading::Same),
+        ("double quote in single quotes", ALL, "{\"a\": 'x\"y', \"b|\": 2 3}", true, Reading::Same),
+        ("LF in a string", ALL, "{\"a\": \"abc\n\", \"b|\": 2 3}", true, Reading::Differs(STRANDED)),
+        ("CRLF in a string", ALL, "{\"a\": \"abc\r\n\", \"b|\": 2 3}", true, Reading::Differs(STRANDED)),
+        ("lone CR in a string", ALL, "{\"a\": \"abc\r\", \"b|\": 2 3}", true, Reading::Differs(STRANDED)),
+        ("LF in a string after multi-byte text", ALL, "{\"a\": \"é😀\n\", \"b|\": 2 3}", true, Reading::Differs(STRANDED)),
+        ("line comment to LF", ALL, "{\"a\": 1 // c\n, \"b|\": 2 3}", true, Reading::Same),
+        ("line comment to CRLF", ALL, "{\"a\": 1 // c\r\n, \"b|\": 2 3}", true, Reading::Same),
+        ("line comment to a lone CR", NOT_JWCC, "{\"a\": 1 // c\r, \"b|\": 2 3}", true, Reading::Same),
+        ("JWCC line comment past a lone CR", &[Dialect::Jwcc], "{\"a\": 1 // c\r, \"b|\": 2 3}", false, Reading::Same),
+        ("JSON5 line comment to U+2028", &[Dialect::Json5], "{\"a\": 1 // c\u{2028}, \"b|\": 2 3}", true, Reading::Same),
+        ("JSON5 line comment to U+2029", &[Dialect::Json5], "{\"a\": 1 // c\u{2029}, \"b|\": 2 3}", true, Reading::Same),
+        ("line comment past U+2028", NOT_JSON5, "{\"a\": 1 // c\u{2028}, \"b|\": 2 3}", false, Reading::Same),
+        ("line comment past U+2029", NOT_JSON5, "{\"a\": 1 // c\u{2029}, \"b|\": 2 3}", false, Reading::Same),
+        ("block comment with punctuation", ALL, "{\"a\": 1 /* ] } , \" */, \"b|\": 2 3}", true, Reading::Same),
+        ("unclosed block comment", ALL, "{\"a\": 1 /* c, \"b|\": 2 3}", false, Reading::Same),
+        ("no-break space before a key", NOT_JSON5, "{\"a\": 1,\u{a0}\"b|\": 2 3}", true, Reading::Same),
+        ("byte order mark before a key", ALL, "{\"a\": 1,\u{feff}\"b|\": 2 3}", true, Reading::Same),
+        ("control character before a key", ALL, "{\"a\": 1,\u{1}\"b|\": 2 3}", true,
+            Reading::Differs("completion reads a control character as a value, so the key \
+                after it is a missing comma; recovery skips it as one stray character")),
+        ("comments in strict JSON", STRICT, "{\"a\": 1 /* c */, \"b|\": 2 3}", true, Reading::Same),
+    ];
+    for (name, dialects, marked, expected, reading) in rows {
+        let (before, after) = marked.split_once('|').expect("cursor");
+        let text = format!("{before}{after}");
+        let cursor = before.len();
+        let key = text.rfind("\"b\"").expect("probe key");
+        let missing_comma = text.rfind('3').expect("probe error");
+        for &dialect in *dialects {
+            let config = Config::new(dialect);
+            let report = check(&text, &config);
+            let recovered = report
+                .problems()
+                .iter()
+                .any(|p| p.rule() == Rule::Syntax && p.offset() == missing_comma);
+            let completed = jsonvet::editor_cursor(&text, &config, cursor, false)
+                .is_some_and(|c| c.span == (key..key + 3));
+            let label = format!("{name} ({dialect:?})");
+            assert_eq!(recovered, *expected, "check: {label}: {report:?}");
+            match reading {
+                Reading::Same => assert_eq!(completed, recovered, "completion: {label}"),
+                Reading::Differs(why) => {
+                    assert_ne!(completed, recovered, "completion: {label}, expected {why}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stray_character_touching_the_next_token_is_skipped_alone() {
+    // Each bad character comes before `2`, glued or spaced; `2 3` is the independent error.
+    for bad in ['\u{a0}', '\u{1}', '\u{feff}'] {
+        for gap in ["", " "] {
+            let text = format!("[1,{bad}{gap}2 3]");
+            let missing_comma = text.rfind(" 3").expect("independent error");
+            for dialect in [Dialect::Json, Dialect::Jsonc, Dialect::Json5] {
+                let config = Config::new(dialect);
+                let report = check(&text, &config);
+                let offsets: Vec<_> = report.problems().iter().map(Problem::offset).collect();
+                // JSON5 reads U+00A0 and U+FEFF as white space, so only the comma is missing.
+                let first = (dialect != Dialect::Json5 || bad == '\u{1}').then_some(3);
+                let expected: Vec<_> = first.into_iter().chain([missing_comma]).collect();
+                assert_eq!(offsets, expected, "{text:?} {dialect:?}");
+            }
+        }
+    }
+    let config = Config::new(Dialect::Jsonc);
+    for (text, sentinel) in [
+        ("[1, 2\u{a0}3 4]", " 4"),
+        ("{\u{a0}\"a\" 1}", "1"),
+        ("[1,\u{a0}2 3, 4 5]", " 3"),
+    ] {
+        let later = after_first(text, &config, 100);
+        assert_eq!(
+            later.first().map(Problem::offset),
+            text.rfind(sentinel),
+            "{text:?}: {later:?}"
+        );
+    }
+}

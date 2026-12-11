@@ -26,6 +26,11 @@ const CATALOG_BYTES: u64 = 4 << 20;
 const SCHEMA_BYTES: u64 = 8 << 20;
 const MAX_ENTRIES: usize = 10_000;
 const MAX_PATTERNS: usize = 100_000;
+/// Remote schema downloads per CLI run or language server session. A repository picks the paths
+/// and queries under a prefix, so without a cap it picks the number of downloads.
+pub(crate) const MAX_REMOTE_DOWNLOADS: usize = 32;
+/// Past four staleness windows, as a stale copy is a fallback the same run may still need.
+const PRUNE_AGE: u64 = 4 * WEEK;
 static TEMP: AtomicU64 = AtomicU64::new(0);
 
 /// The catalog's schema URLs and one glob set over all their `fileMatch` patterns, built once per
@@ -95,6 +100,8 @@ pub(crate) struct Catalog {
     /// SchemaStore shares one network failure across its index and schema hosts.
     store_down: RefCell<Option<String>>,
     remote_down: FailedOrigins,
+    /// Remote schemas requested this run, up to [`MAX_REMOTE_DOWNLOADS`].
+    remote_downloads: usize,
 }
 
 /// Only network failures are remembered across downloads. A status or policy error is specific
@@ -173,7 +180,11 @@ impl Catalog {
                                 "note",
                                 messages::fill(
                                     id,
-                                    &[("file", &name), ("url", &url), ("error", &error)],
+                                    &[
+                                        ("file", &name),
+                                        ("url", &shown_url(&url)),
+                                        ("error", &error),
+                                    ],
                                 ),
                             ));
                         }
@@ -205,7 +216,16 @@ impl Catalog {
                 url,
                 SCHEMA_BYTES,
                 &allow,
-                |url, max| self.remote_down.fetch(url, max, &allow),
+                |url, max| {
+                    // A request to an origin that already failed is skipped, not sent.
+                    if !self.remote_down.skips(url) {
+                        if self.remote_downloads == MAX_REMOTE_DOWNLOADS {
+                            return Err(Failed::other(&remote_limit()));
+                        }
+                        self.remote_downloads += 1;
+                    }
+                    self.remote_down.fetch(url, max, &allow)
+                },
                 |text| compile_remote(url, text, admit),
                 &mut self.notes,
             )
@@ -281,7 +301,10 @@ impl Catalog {
                 SCHEMA_BYTES,
                 &allowed,
                 fetch,
-                |text| Schema::load_text(Path::new(url), text, &Settings::default(), false, admit),
+                |text| {
+                    let shown = shown_url(url);
+                    Schema::load_text(Path::new(&shown), text, &Settings::default(), false, admit)
+                },
                 &mut self.notes,
             )
         });
@@ -360,20 +383,35 @@ pub(crate) fn remote_prefix(text: &str) -> Option<RemotePrefix> {
 /// `uri` as `host/path?query` if it is HTTPS with a plain path, else `None`. A dot segment, also
 /// percent-encoded, could climb out of a prefix once the server resolves it, so it never matches.
 fn remote_key(uri: &ureq::http::Uri) -> Option<String> {
-    let authority = uri.authority()?.as_str();
+    let authority = uri.authority()?;
     let path = uri.path();
-    // Fold dot escapes for the segment check only. Prefix matching uses the original path.
-    let segments = path.to_ascii_lowercase().replace("%2e", ".");
-    let plain = !authority.contains('@')
+    // Fold dot and `;` escapes for the segment check only. Prefix matching uses the original
+    // path. Some servers drop a `;` path parameter (`..;`) or decode twice (`%252e`).
+    let segments = path
+        .to_ascii_lowercase()
+        .replace("%2e", ".")
+        .replace("%3b", ";");
+    let plain = !authority.as_str().contains('@')
         && !segments.contains('\\')
-        && !segments.contains("%2f")
-        && !segments.contains("%5c")
-        && segments.split('/').all(|part| part != "." && part != "..");
+        && !["%2f", "%5c", "%25", "%00"]
+            .iter()
+            .any(|escape| segments.contains(escape))
+        && segments
+            .split('/')
+            .all(|part| !matches!(part.split(';').next(), Some("." | "..")));
     (uri.scheme_str() == Some("https") && plain).then(|| {
         let query = uri
             .query()
             .map_or(String::new(), |query| format!("?{query}"));
-        format!("{}{path}{query}", authority.to_ascii_lowercase())
+        // 443 is the HTTPS default, so `example.com:443` and `example.com` are one origin.
+        let port = authority
+            .port_u16()
+            .filter(|&port| port != 443)
+            .map_or(String::new(), |port| format!(":{port}"));
+        format!(
+            "{}{port}{path}{query}",
+            authority.host().to_ascii_lowercase()
+        )
     })
 }
 
@@ -395,7 +433,7 @@ pub(crate) fn remote_allowed(prefixes: &[RemotePrefix], url: &str) -> Result<(),
     }) {
         Ok(())
     } else {
-        Err(messages::fill("remote.origin", &[("url", &url)]))
+        Err(messages::fill("remote.origin", &[("url", &shown_url(url))]))
     }
 }
 
@@ -431,7 +469,30 @@ fn compile_remote(
     body: &str,
     admit: impl FnOnce(usize) -> Result<(), String>,
 ) -> Result<Schema, String> {
-    Schema::load_text(Path::new(url), body, &Settings::default(), true, admit)
+    let shown = shown_url(url);
+    Schema::load_text(Path::new(&shown), body, &Settings::default(), true, admit)
+}
+
+/// `url` as messages and reports show it: without user info, query or fragment, which can hold
+/// a token.
+pub(crate) fn shown_url(url: &str) -> String {
+    // User info first: in a URL that does not parse, it can hold a `?` or `#` of its own.
+    let start = url
+        .find("//")
+        .filter(|&at| at == 0 || url[..at].ends_with(':'))
+        .map_or(0, |at| at + 2);
+    let end = url[start..].find('/').map_or(url.len(), |at| start + at);
+    let host = url[start..end]
+        .rfind('@')
+        .filter(|_| start > 0)
+        .map_or(start, |at| start + at + 1);
+    let rest = &url[host..];
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    format!("{}{rest}", &url[..start])
+}
+
+pub(crate) fn remote_limit() -> String {
+    messages::fill("remote.limit", &[("max", &MAX_REMOTE_DOWNLOADS)])
 }
 
 fn entries(text: &str) -> Result<Entries, String> {
@@ -502,7 +563,10 @@ fn allowed(url: &str) -> Result<(), String> {
     if allowed {
         Ok(())
     } else {
-        Err(messages::fill("catalog.origin", &[("url", &url)]))
+        Err(messages::fill(
+            "catalog.origin",
+            &[("url", &shown_url(url))],
+        ))
     }
 }
 
@@ -532,16 +596,29 @@ fn fetch(
 #[derive(Default)]
 struct FailedOrigins(HashMap<(String, u16), String>);
 
+fn origin(uri: &ureq::http::Uri) -> Option<(String, u16)> {
+    Some((
+        uri.host()?.to_ascii_lowercase(),
+        uri.port_u16().unwrap_or(443),
+    ))
+}
+
 impl FailedOrigins {
+    /// Whether a request for `url` would be skipped, as its origin already failed.
+    fn skips(&self, url: &str) -> bool {
+        url.parse()
+            .ok()
+            .and_then(|uri| origin(&uri))
+            .is_some_and(|origin| self.0.contains_key(&origin))
+    }
+
     fn request<T>(
         &mut self,
         uri: &ureq::http::Uri,
         send: impl FnOnce() -> Result<T, Failed>,
     ) -> Result<T, Failed> {
-        let host = uri
-            .host()
-            .ok_or_else(|| Failed::other(messages::text("catalog.redirect")))?;
-        let origin = (host.to_ascii_lowercase(), uri.port_u16().unwrap_or(443));
+        let origin =
+            origin(uri).ok_or_else(|| Failed::other(messages::text("catalog.redirect")))?;
         if let Some(message) = self.0.get(&origin) {
             return Err(Failed::skipped(message));
         }
@@ -600,8 +677,15 @@ fn request(uri: &ureq::http::Uri, max: u64, remaining: Duration) -> Result<Body,
                 uri.authority()
                     .map_or("", ureq::http::uri::Authority::as_str)
             )
-        } else {
+        } else if location.starts_with("//")
+            || location
+                .parse::<ureq::http::Uri>()
+                .is_ok_and(|uri| uri.scheme().is_some())
+        {
             location.to_owned()
+        } else {
+            // A path-relative reference would name the server's string as if it were a URL.
+            return Err(Failed::other(messages::text("catalog.redirect")));
         };
         return Ok(Body::Redirect(url));
     }
@@ -671,7 +755,45 @@ fn save(cache: &Path, url: &str, body: &str) -> Result<(), String> {
         std::fs::rename(&temp, &path)
     })();
     let _ = std::fs::remove_file(&temp);
-    result.map_err(|error: std::io::Error| error.to_string())
+    result.map_err(|error: std::io::Error| error.to_string())?;
+    prune(cache, SystemTime::now());
+    Ok(())
+}
+
+/// Delete cache entries not written for [`PRUNE_AGE`], so URLs a run no longer needs, such as
+/// query variants, do not pile up. Errors only leave an entry behind.
+fn prune(cache: &Path, now: SystemTime) {
+    let Ok(dir) = std::fs::read_dir(cache) else {
+        return;
+    };
+    let old = now - Duration::from_secs(PRUNE_AGE);
+    let abandoned = now - Duration::from_secs(60 * 60);
+    for entry in dir.flatten() {
+        let name = entry.file_name();
+        let name = name.to_str().unwrap_or_default();
+        let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        let cutoff = if name
+            .strip_suffix(".json")
+            .is_some_and(|hash| hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            old
+        } else if name
+            .strip_prefix('.')
+            .and_then(|temp| temp.split_once('-'))
+            .is_some_and(|(pid, n)| digits(pid) && digits(n))
+        {
+            // A temporary file a crashed write left behind. A write takes seconds, not an hour.
+            abandoned
+        } else {
+            continue;
+        };
+        // `DirEntry::metadata` does not follow a symbolic link.
+        if entry.metadata().is_ok_and(|metadata| {
+            metadata.is_file() && metadata.modified().is_ok_and(|time| time < cutoff)
+        }) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 fn fresh(time: u64, now: u64) -> bool {
@@ -688,6 +810,7 @@ fn resource<T>(
     notes: &mut Vec<Note>,
 ) -> Result<T, String> {
     allowed(url)?;
+    let shown = shown_url(url);
     let old = cached(cache, url, max).ok().flatten();
     if let Some((body, time)) = &old
         && fresh(*time, now())
@@ -697,7 +820,7 @@ fn resource<T>(
         return parse(body).map_err(|error| {
             messages::fill(
                 "catalog.cache-unusable",
-                &[("url", &url), ("error", &error)],
+                &[("url", &shown), ("error", &error)],
             )
         });
     }
@@ -715,22 +838,27 @@ fn resource<T>(
             if let Err(error) = save(cache, url, &body) {
                 notes.push((
                     "warning",
-                    messages::fill("catalog.cache-write", &[("url", &url), ("error", &error)]),
+                    messages::fill("catalog.cache-write", &[("url", &shown), ("error", &error)]),
                 ));
             }
             Ok(parsed)
         }
         Err(error) => {
             if let Some(parsed) = old.and_then(|(body, _)| parse(&body).ok()) {
+                // A copy in use as a fallback is not pruned: only a write moves its time.
+                let _ = std::fs::File::options()
+                    .write(true)
+                    .open(cache_path(cache, url))
+                    .and_then(|file| file.set_modified(SystemTime::now()));
                 notes.push((
                     "warning",
-                    messages::fill("catalog.stale", &[("url", &url), ("error", &error)]),
+                    messages::fill("catalog.stale", &[("url", &shown), ("error", &error)]),
                 ));
                 return Ok(parsed);
             }
             Err(messages::fill(
                 "catalog.fetch",
-                &[("url", &url), ("error", &error)],
+                &[("url", &shown), ("error", &error)],
             ))
         }
     }
@@ -1461,6 +1589,8 @@ mod tests {
             ("https://example.com/#top", None),
             ("https://example.com/a/../", None),
             ("https://example.com/a/%2E%2E/", None),
+            ("https://example.com:443/s/", Some("example.com/s/")),
+            ("https://example.com/a%25/", None),
             ("example.com/", None),
             ("", None),
         ] {
@@ -1514,6 +1644,13 @@ mod tests {
             ("https://example.com.evil.test/schemas/a.json", false),
             ("https://example.com@evil.test/schemas/a.json", false),
             ("https://example.com:444/schemas/a.json", false),
+            ("https://example.com:443/schemas/a.json", true),
+            ("https://example.com/schemas/a;v=1.json", true),
+            ("https://example.com/schemas/..;/private.json", false),
+            ("https://example.com/schemas/.;x/a.json", false),
+            ("https://example.com/schemas/%2e%2e%3b/private.json", false),
+            ("https://example.com/schemas/%252e%252e/private.json", false),
+            ("https://example.com/schemas/a%00.json", false),
             ("http://example.com/schemas/a.json", false),
             ("schemas/a.json", false),
         ] {
@@ -1700,5 +1837,218 @@ mod tests {
             error.contains("not under a remote-schemas prefix"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn shown_urls_drop_user_info_query_and_fragment() {
+        for (url, shown) in [
+            (
+                "https://example.com/s.json?token=X#f",
+                "https://example.com/s.json",
+            ),
+            (
+                "https://user:pw@example.com/s.json",
+                "https://example.com/s.json",
+            ),
+            (
+                "https://example.com/a@b.json",
+                "https://example.com/a@b.json",
+            ),
+            ("//user@example.com/s.json", "//example.com/s.json"),
+            ("x.json?token=X", "x.json"),
+            ("a//user@b", "a//user@b"),
+            ("https://user:pa#ss@example.com/x", "https://example.com/x"),
+            (
+                "https://user:pa?ss@example.com/x?q",
+                "https://example.com/x",
+            ),
+            ("x@y.json?token=X", "x@y.json"),
+        ] {
+            assert_eq!(shown_url(url), shown, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_run_downloads_at_most_a_fixed_number_of_remote_schemas() {
+        use ureq::unversioned::transport::set_handler;
+        let cache = folder();
+        let mut catalog = Catalog {
+            remote_cache: OnceCell::from(Ok(cache.clone())),
+            remote: vec![remote_prefix("https://capped.example.com/").expect("prefix")],
+            ..Catalog::default()
+        };
+        let url = |i: usize| format!("https://capped.example.com/s.json?{i}");
+        for i in 0..=MAX_REMOTE_DOWNLOADS {
+            set_handler(url(i).leak(), 200, &[("content-length", "2")], b"{}");
+        }
+        let schemas = Schemas::default();
+        for i in 0..MAX_REMOTE_DOWNLOADS {
+            assert!(catalog.remote_schema(&url(i), &schemas).is_ok(), "{i}");
+        }
+        let error = catalog
+            .remote_schema(&url(MAX_REMOTE_DOWNLOADS), &schemas)
+            .err()
+            .expect("past the cap");
+        assert!(error.contains("at most 32"), "{error}");
+        assert_eq!(
+            std::fs::read_dir(&cache).expect("cache").count(),
+            MAX_REMOTE_DOWNLOADS
+        );
+        // A fresh cached copy needs no download, so it still loads past the cap.
+        assert!(catalog.remote_schema(&url(0), &Schemas::default()).is_ok());
+        let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
+    fn a_cache_write_deletes_entries_older_than_four_weeks() {
+        let cache = folder();
+        save(&cache, "https://example.com/old.json", "{}").expect("old entry");
+        save(&cache, "https://example.com/kept.json", "{}").expect("kept entry");
+        let age = |days: u64| SystemTime::now() - Duration::from_secs(days * 86_400);
+        for (url, days) in [("old", 29), ("kept", 27)] {
+            std::fs::File::options()
+                .write(true)
+                .open(cache_path(
+                    &cache,
+                    &format!("https://example.com/{url}.json"),
+                ))
+                .and_then(|file| file.set_modified(age(days)))
+                .expect("backdate entry");
+        }
+        std::fs::write(cache.join("other.txt"), "").expect("foreign file");
+        for (temp, minutes) in [(".1-0", 61), (".1-1", 59)] {
+            std::fs::File::create(cache.join(temp))
+                .and_then(|file| {
+                    file.set_modified(SystemTime::now() - Duration::from_secs(minutes * 60))
+                })
+                .expect("left-over temporary file");
+        }
+        save(&cache, CATALOG, "{}").expect("new entry");
+        let gone = |url: &str| !cache_path(&cache, url).exists();
+        assert!(gone("https://example.com/old.json"));
+        assert!(!gone("https://example.com/kept.json"));
+        assert!(!gone(CATALOG));
+        assert!(cache.join("other.txt").exists());
+        assert!(!cache.join(".1-0").exists(), "an hour-old temporary file");
+        assert!(cache.join(".1-1").exists(), "a write that may still run");
+        let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
+    fn requests_skipped_after_an_origin_fails_do_not_count_against_the_cap() {
+        let cache = folder();
+        let mut catalog = Catalog {
+            remote_cache: OnceCell::from(Ok(cache.clone())),
+            remote: vec![remote_prefix("https://down.example.com/").expect("prefix")],
+            ..Catalog::default()
+        };
+        let down = "https://down.example.com/s.json".parse().expect("URI");
+        let _ = catalog
+            .remote_down
+            .request(&down, || Err::<(), _>(Failed::network("timeout")));
+        let schemas = Schemas::default();
+        for i in 0..=MAX_REMOTE_DOWNLOADS {
+            let url = format!("https://down.example.com/{i}.json");
+            let error = catalog
+                .remote_schema(&url, &schemas)
+                .err()
+                .expect("skipped");
+            assert!(error.contains("not tried"), "{error}");
+        }
+        assert_eq!(catalog.remote_downloads, 0);
+        let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
+    fn pruning_deletes_only_its_own_files_past_their_age() {
+        let cache = folder();
+        let now = SystemTime::now();
+        let hash = "0123456789abcdef0123456789abcdef";
+        let other = "fedcba9876543210fedcba9876543210";
+        let entry = PRUNE_AGE;
+        let temp = 60 * 60;
+        for (name, age, deleted) in [
+            (format!("{hash}.json"), entry + 1, true),
+            (format!("{other}.json"), entry, false),
+            (format!("{hash}.txt"), entry + 1, false),
+            (format!("{}.json", &hash[1..]), entry + 1, false),
+            (format!("{}.json", "z".repeat(32)), entry + 1, false),
+            (".1-2".to_owned(), temp + 1, true),
+            (".3-4".to_owned(), temp, false),
+            (".x-1".to_owned(), temp + 1, false),
+            (".1-x".to_owned(), temp + 1, false),
+            (".-1".to_owned(), temp + 1, false),
+        ] {
+            std::fs::File::create(cache.join(&name))
+                .and_then(|file| file.set_modified(now - Duration::from_secs(age)))
+                .expect("fixture file");
+            prune(&cache, now);
+            assert_eq!(!cache.join(&name).exists(), deleted, "{name}");
+        }
+        let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
+    fn a_stale_copy_in_use_is_not_pruned() {
+        let cache = folder();
+        let url = "https://www.schemastore.org/stale.json";
+        save(&cache, url, "{}").expect("stale entry");
+        expire(&cache, url);
+        let month = SystemTime::now() - Duration::from_secs(29 * 86_400);
+        std::fs::File::options()
+            .write(true)
+            .open(cache_path(&cache, url))
+            .and_then(|file| file.set_modified(month))
+            .expect("backdate entry");
+        resource(&cache, url, SCHEMA_BYTES, &offline, |_| Ok(())).expect("stale fallback");
+        save(&cache, CATALOG, "{}").expect("another entry");
+        assert!(cache_path(&cache, url).exists());
+        let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
+    fn a_relative_redirect_is_refused_as_a_redirect() {
+        use ureq::unversioned::transport::set_handler;
+        let prefixes = [remote_prefix("https://example.com/schemas/").expect("prefix")];
+        let allow = |url: &str| remote_allowed(&prefixes, url);
+        let url = "https://example.com/schemas/relative.json";
+        set_handler(
+            url,
+            302,
+            &[("location", "new.json?token=X"), ("content-length", "0")],
+            b"",
+        );
+        let error = fetch(url, SCHEMA_BYTES, &allow).expect_err("relative redirect");
+        assert!(!error.network);
+        assert_eq!(error.message, messages::text("catalog.redirect"));
+    }
+
+    #[test]
+    fn errors_show_a_redirect_without_its_query() {
+        use ureq::unversioned::transport::set_handler;
+        let prefixes = [remote_prefix("https://example.com/schemas/").expect("prefix")];
+        let allow = |url: &str| remote_allowed(&prefixes, url);
+        let url = "https://example.com/schemas/leaves.json";
+        set_handler(
+            url,
+            302,
+            &[
+                ("location", "https://evil.test/a.json?token=X"),
+                ("content-length", "0"),
+            ],
+            b"",
+        );
+        let error = fetch(url, SCHEMA_BYTES, &allow).expect_err("outside");
+        assert!(
+            error.message.contains("https://evil.test/a.json "),
+            "{}",
+            error.message
+        );
+        assert!(!error.message.contains("token"), "{}", error.message);
+        let secret = "https://example.com/schemas/s.json?token=X";
+        let error = compile_remote(secret, "{\"type\": 12}", |_| Ok(()))
+            .err()
+            .expect("unusable schema");
+        assert!(!error.contains("token"), "{error}");
     }
 }

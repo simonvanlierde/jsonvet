@@ -95,8 +95,8 @@ the changes instead of the names. Standard input goes to standard output. A file
 needs ./fmt. Settings: docs/format.md in the repository.
 
 jsonvet lsp runs a language server on standard input and output, for editors: problems as you
-type, the safe fixes, and formatting. It takes settings as a check does. docs/editors.md in the
-repository shows how to set up an editor.
+type, the safe fixes, formatting, and schema completion and hover. It takes settings as a check
+does. docs/editors.md in the repository shows how to set up an editor.
 
 Exit status: 0 when no file has an error, 1 when one does, 2 for a usage error, such as a
 schema that cannot be read or used, or when the output cannot be written, as to a full disk.

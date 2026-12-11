@@ -166,12 +166,29 @@ const tests = {
     assert.notEqual(await page.textContent("#name"), "hosts.json");
   },
 
+  async "the address bar holds the text only once Copy share link is pressed"(page) {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.fill("#input", '{"token": "secret"}');
+    // The old page wrote the link 500 ms after the last key.
+    await page.waitForTimeout(1000);
+    assert.equal(await page.evaluate(() => location.hash), "");
+    await page.click("#share");
+    await page.waitForFunction(() => location.hash.length > 1);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await page.evaluate(() => location.href));
+    // The next edit makes the link stale, so it leaves the address bar.
+    await page.locator("#input").press("End");
+    await page.keyboard.type(" ");
+    assert.equal(await page.evaluate(() => location.hash), "");
+  },
+
   async "typing while a shared link opens keeps the typed text"(page) {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.fill("#input", '{"shared": true}');
+    await page.click("#share");
     await page.waitForFunction(() => location.hash.length > 1);
     const link = await page.evaluate(() => location.hash);
     await page.fill("#input", '{"mine": true}');
-    await page.waitForFunction((link) => location.hash.length > 1 && location.hash !== link, link);
+    await page.waitForFunction(() => location.hash === "");
     await typeDuring(page, link);
     // The link decodes in well under a second; without the guard it would replace the text by then.
     await page.waitForTimeout(1000);
@@ -238,6 +255,22 @@ const tests = {
     await page.waitForFunction(() => document.getElementById("status").textContent.includes("rules found"));
     assert.equal(await page.textContent("#status"), "Parses as JSON5, but rules found 1 error.");
     await page.close();
+  },
+
+  async "an empty text gets no marks and asks for a text"(page) {
+    await page.fill("#input", "");
+    await page.waitForFunction(() => document.getElementById("status").textContent === "Paste or drop a file to check it.");
+    assert.equal(await page.locator("#layer mark, #paths path, #problems li").count(), 0);
+    assert.ok(await page.locator("#syntax-note").isHidden());
+    // No stage judges it either: every one says "empty", with no error mark or count.
+    await page.waitForFunction(() => [...document.querySelectorAll(".stages .v")].every((v) => v.textContent === "empty"));
+    assert.equal(await page.locator(".stages .shape").count(), 0);
+  },
+
+  async "a problem naming a punctuation mark says its name"(page) {
+    await page.fill("#input", '{"a": 1 "b": 2}');
+    await page.getByRole("button", { name: "missing comma, 1:8, error" }).waitFor();
+    assert.equal(await page.locator(".note .msg code.glyph").textContent(), ",");
   },
 
   async "a docs page loads and runs its theme and search scripts under its CSP"() {

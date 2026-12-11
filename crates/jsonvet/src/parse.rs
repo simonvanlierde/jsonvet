@@ -2218,6 +2218,17 @@ mod tests {
     }
 
     #[test]
+    fn string_lookahead_offset_counts_from_where_the_search_starts() {
+        let config = crate::Config::new(crate::Dialect::IJson);
+        // The search starts at byte 127 and finds the noncharacter 202 bytes further on.
+        let text = format!("\"{}{}\u{fdd0}\"", "é".repeat(64), "a".repeat(200));
+        let walked = walk_scan::<false>(&text, 0..text.len(), &config, None, None, false);
+        assert_eq!(walked.lookahead_from, 329);
+        assert_eq!(walked.problems.len(), 1);
+        assert_eq!(walked.problems[0].offset(), 329);
+    }
+
+    #[test]
     fn dense_prefix_does_not_send_lookahead_past_an_early_syntax_error() {
         let config = crate::Config::new(crate::Dialect::IJson);
         let dense = "漢".repeat(64);

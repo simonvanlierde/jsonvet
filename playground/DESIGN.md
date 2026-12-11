@@ -235,7 +235,8 @@ token is a quoted string, a run of word characters, or one character (`tokenEnd`
 
 #### Margin notes
 
-Each correction is a list item: a button with the CLI's message in italic red (JSONPaths in mono)
+Each correction is a list item: a button with the CLI's message in italic red (JSONPaths in mono,
+a one-character code span such as `,` on the tint so it does not read as the sentence's comma)
 whose accessible name starts with the message and includes its position, severity and related place,
 and a mono meta line
 with the position, "warning" when it is one, the rule id linked to its section in docs/usage.md,
@@ -252,7 +253,10 @@ gutter.
 The verdict distinguishes syntax errors from text that parses but breaks a rule, and links to
 project settings below. On narrow screens the first problem appears beside the verdict as a
 button that moves the caret to the problem. A hidden live region repeats the verdict a second
-after the last change. Italic asides explain why the check reports only syntax after the first
+after the last change. An empty text gets no marks or notes, and the verdict "Paste or drop a file
+to check it." in ink; each stage says "empty" in ink, with no mark or count. Before the checker loads, hidden placeholder
+text holds the room of the stage verdicts, hint, first problem, scope line and timing, so the page
+does not move when they arrive. Italic asides explain why the check reports only syntax after the first
 syntax error, a byte order mark that the dialect does not flag, and why the marks
 are off for a big text. The paste-and-F8 line sits above the proof, and a line under the heading
 says the page is the successor of check-json5, with a link that opens the hook.
