@@ -6,7 +6,7 @@ test("the generated file is about 2.7 MB of JSON, the same every time", () => {
   const text = hosts();
   assert.ok(text.length > 2.6e6 && text.length < 2.8e6, `${text.length} characters`);
   assert.equal(text, hosts());
-  assert.match(text, /^[\x0a\x20-\x7e]*$/); // ASCII, so characters are bytes
+  assert.match(text, /^[\n\x20-\x7e]*$/); // ASCII, so characters are bytes
   assert.doesNotThrow(() => JSON.parse(text));
 });
 

@@ -24,7 +24,7 @@ export function snippets({ version, dialect, file, text }) {
   const pattern = ext && byExtension.has(ext) ? `*.${ext}` : file === ".babelrc" ? ".babelrc" : "";
   const glob = override && pattern ? `${dialect}:${pattern}` : "";
   const path = file === "-" ? "./-" : file;
-  const quoted = "'" + path.replaceAll("'", "'\\''") + "'";
+  const quoted = `'${path.replaceAll("'", "'\\''")}'`;
   const run = (...words) =>
     ["uvx jsonvet", ...words, override && `--dialect ${dialect}`, "--", quoted].filter(Boolean).join(" ");
   return {

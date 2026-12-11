@@ -141,12 +141,12 @@ function el(tag, cls, text) {
 // Appends `text` to `node`, with each `code` span and the JSONPath `path` in mono. A code span of
 // one character gets a ground, so a lone `,` reads as code and not as the sentence's punctuation.
 function rich(node, text, path) {
-  text.split(/(`[^`]*`)/).forEach((part, i) => {
-    if (i % 2) return node.append(el("code", [...part].length === 3 ? "glyph" : "", part.slice(1, -1)));
+  for (const [i, part] of text.split(/(`[^`]*`)/).entries()) {
     const at = path ? part.indexOf(path) : -1;
-    if (at < 0) return node.append(part);
-    node.append(part.slice(0, at), el("code", "", path), part.slice(at + path.length));
-  });
+    if (i % 2) node.append(el("code", [...part].length === 3 ? "glyph" : "", part.slice(1, -1)));
+    else if (at < 0) node.append(part);
+    else node.append(part.slice(0, at), el("code", "", path), part.slice(at + path.length));
+  }
   return node;
 }
 
@@ -266,7 +266,9 @@ function setGutter(count, numbers) {
   for (let i = gutter.children.length; i < count; i++) gutter.append(el("div", "", String(i + 1)));
   for (const [i, div] of [...gutter.children].entries()) {
     const n = numbers.get(i + 1);
-    if (div.dataset.n !== n) n === undefined ? delete div.dataset.n : (div.dataset.n = n);
+    if (div.dataset.n === n) continue;
+    if (n === undefined) delete div.dataset.n;
+    else div.dataset.n = n;
   }
 }
 
@@ -329,7 +331,7 @@ function schedule() {
 }
 
 // A problem's note: a button that moves the caret to it, and its position and rule id.
-function note(p, n, problems) {
+function note(p, n) {
   const item = el("li", `note ${p.severity}`);
   const button = el("button");
   button.type = "button";
@@ -457,7 +459,7 @@ function run() {
     setLayer(texts, cols);
     setGutter(texts.length, numbers);
   }
-  const items = shown.map((p, i) => note(p, i + 1, current));
+  const items = shown.map((p, i) => note(p, i + 1));
   if (current.length > MAX_ITEMS) items.push(el("li", "more", `and ${current.length - MAX_ITEMS} more`));
   list.replaceChildren(...items);
   // One note for each related place, however many problems name it.
@@ -492,7 +494,8 @@ function verdict(problems, empty) {
   } else {
     setStatus(`\u2713 Valid ${name}.`);
   }
-  const first = (verdictTarget = syntax ?? problems.find((p) => p.severity === "error") ?? problems[0]);
+  verdictTarget = syntax ?? problems.find((p) => p.severity === "error") ?? problems[0];
+  const first = verdictTarget;
   verdictProblem.hidden = !first;
   if (first) {
     const related = first.related[0];
@@ -531,7 +534,9 @@ function others(text, long) {
     return;
   }
   // `run` marked the current dialect from the check it just made.
-  const all = () => rest.forEach((d) => mark(d, JSON.parse(check(text, d)), !text.trim()));
+  const all = () => {
+    for (const d of rest) mark(d, JSON.parse(check(text, d)), !text.trim());
+  };
   if (firstCheck) all();
   else othersTimer = setTimeout(all, 300);
   firstCheck = false;
@@ -566,7 +571,7 @@ function layout() {
       inMargin = false;
       proof.classList.add("listed");
     } else {
-      notes.forEach((n, i) => (n.style.top = `${tops[i]}px`));
+      for (const [i, n] of notes.entries()) n.style.top = `${tops[i]}px`;
     }
   }
   if (!inMargin) {

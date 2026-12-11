@@ -5,7 +5,7 @@
   "scripts": {
     "build": "astro build",
     "dev": "astro dev",
-    "check": "biome check",
+    "check": "biome check . ../../playground",
     "test": "node --test"
   },
   "dependencies": {

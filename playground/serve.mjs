@@ -46,6 +46,10 @@ export async function serve(port = 0) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { base, close } = await serve(Number(process.argv[2] ?? 8000));
   console.log(base);
-  process.on("SIGINT", () => (close(), process.exit(0)));
-  process.on("SIGTERM", () => (close(), process.exit(0)));
+  const stop = () => {
+    close();
+    process.exit(0);
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
 }
