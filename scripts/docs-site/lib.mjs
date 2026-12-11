@@ -142,19 +142,20 @@ export function rewrite(href, src, pages, subs) {
 }
 
 /** A doc's title (its h1) and its summary (its first sentence that says something), for the
- * page's title and description. Skip review dates, decision records' status lines, and paragraphs
- * that only introduce lists. */
+ * page's title and description. Skip review dates, decision records' status and "Supersedes"
+ * lines, and paragraphs that only introduce lists. A record's first sentence is its context, the
+ * problem it solves, so its summary leads with its title, which states the decision. */
 export function describe(src) {
   const tokens = new Marked().lexer(readFileSync(resolve(ROOT, src), "utf8"));
   const h1 = tokens.find((t) => t.type === "heading" && t.depth === 1);
   const text = (t) => toText(t.tokens).replace(/\s+/g, " ").trim();
   const first = tokens.find(
-    (t) => t.type === "paragraph" && !/^(?:Status|Last reviewed):/.test(t.text) && !text(t).endsWith(":"),
+    (t) => t.type === "paragraph" && !/^(?:Status:|Last reviewed:|Supersedes )/.test(t.text) && !text(t).endsWith(":"),
   );
-  return {
-    title: toText(h1.tokens),
-    summary: first ? text(first).split(/(?<=[.!?])\s+(?=[A-Z])/)[0] : "",
-  };
+  const title = toText(h1.tokens);
+  const sentence = first ? text(first).split(/(?<=[.!?])\s+(?=[A-Z])/)[0] : "";
+  const decision = /^docs\/decisions\/\d/.test(src) ? `${title.replace(/^\d+\.\s*/, "")}. ` : "";
+  return { title, summary: `${decision}${sentence}`.trim() };
 }
 
 /** A fragment of the header or footer that the playground's page and the docs pages share. */

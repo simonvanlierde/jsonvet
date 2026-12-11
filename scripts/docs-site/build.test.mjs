@@ -13,7 +13,12 @@ import { shown } from "./matrix.mjs";
 const site = mkdtempSync(resolve(import.meta.dirname, "node_modules/.site-"));
 after(() => rmSync(site, { recursive: true, force: true }));
 try {
-  execFileSync("astro", ["build"], { env: { ...process.env, DOCS_OUT: site }, encoding: "utf8", stdio: "pipe" });
+  // --force: the content cache keeps the descriptions lib.mjs made before a change to it.
+  execFileSync("astro", ["build", "--force"], {
+    env: { ...process.env, DOCS_OUT: site },
+    encoding: "utf8",
+    stdio: "pipe",
+  });
 } catch (e) {
   rmSync(site, { recursive: true, force: true });
   throw new Error(`astro build failed:\n${e.stdout}${e.stderr}`);
@@ -223,6 +228,26 @@ test("page descriptions omit status lines, review dates, and list introductions"
   for (const path of Object.keys(html).filter((p) => p !== "404.html")) {
     assert.doesNotMatch(descriptionOf(path), /^(?:Status|Last reviewed):/, path);
     assert.doesNotMatch(descriptionOf(path), /:$/, path);
+  }
+});
+
+test("a decision record's description states what it decided, not what it supersedes", () => {
+  const records = Object.keys(html).filter((p) => /^docs\/decisions\/\d/.test(p));
+  assert.ok(records.length >= 23);
+  for (const path of records) {
+    // Text as written: the h1 and the attribute escape quotes differently.
+    const plain = (s) => s.replace(/<[^>]+>/g, "").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(n));
+    const h1 = plain(html[path].match(/<h1[^>]*>([\s\S]*?)<\/h1>/)[1]).replace(/^\d+\.\s*/, "");
+    const description = plain(descriptionOf(path));
+    assert.ok(description.startsWith(`${h1}. `), `${path}: ${description}`);
+    assert.doesNotMatch(description, /\. Supersedes /, path);
+  }
+});
+
+test("no page title repeats the site's", () => {
+  for (const [path, text] of Object.entries(html)) {
+    const [page, site] = text.match(/<title>([^<]*)<\/title>/)[1].split(" | ");
+    assert.notEqual(page, site, path);
   }
 });
 
