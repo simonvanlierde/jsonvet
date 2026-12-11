@@ -349,12 +349,17 @@ fn keeps_hidden<'a>(
 ) -> Result<(), FormatError<'a>> {
     let dialect = config.dialect();
     let (_, _, after) = check_ending(out, config);
-    if suppressed(text, dialect, hidden, false) == suppressed(out, dialect, &after, false) {
-        return Ok(());
-    }
+    let same = suppressed(text, dialect, hidden, false) == suppressed(out, dialect, &after, false);
     if !options.sort_keys {
-        return Err(FormatError::SuppressionTargets);
+        return if same {
+            Ok(())
+        } else {
+            Err(FormatError::SuppressionTargets)
+        };
     }
+    // With sorting, equal ordinals prove nothing: the layout can show one hidden problem while
+    // the sort brings another to the same ordinal behind an unused suppression. Always check the
+    // two steps apart.
     // Sorting moved a member that holds a suppression and what it hides, so their ordinals
     // changed. The layout alone must keep them, which the run without sorting checks, and the
     // sort must keep each one's distance to what it hides.

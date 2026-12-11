@@ -216,6 +216,8 @@ becomes
   problem, and sorting it could move one away from the other. A suppression and its problem in
   the same member move together, so the objects around that member still sort. The rest of the
   file is formatted and sorted as usual, and `jsonvet fmt` names each object it left in order.
+  The file is still left unchanged when sorting would move a suppression that hides nothing in
+  front of a problem, such as one at the end of a member's line, which covers the next line.
 
 It is off by default.
 

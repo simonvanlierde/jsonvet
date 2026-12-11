@@ -1232,6 +1232,19 @@ fn sorting_does_not_move_a_suppression_to_another_problem() {
 }
 
 #[test]
+fn sorting_never_swaps_which_problem_a_suppression_hides() {
+    // The layout splits `"y": 1e999, // note`, which shows 1e999 again, and the sort moves the
+    // unused suppression after `"b": 1,` onto the 2e999 line: the same counts, other problems.
+    let config = Config::new(Dialect::Jsonc).rule(Rule::InvalidNumber, jsonvet::Severity::Warning);
+    let text = "{\n  \"b\": {\n    // jsonvet-ignore invalid-number\n    \"k\": {\"y\": 1e999, // note\n      \"z\": 1}\n  },\n  \"a\": {\n    \"b\": 1, // jsonvet-ignore invalid-number\n    \"c\": 1,\n    \"bb\": 2e999\n  }\n}\n";
+    match format(text, &config, &sorted()) {
+        Err(jsonvet::FormatError::SuppressionTargets) => {}
+        Ok(out) => assert_eq!(shown(text, &config), shown(&out, &config), "{out}"),
+        Err(other) => panic!("{other}"),
+    }
+}
+
+#[test]
 fn sorting_another_object_keeps_a_suppression_unchanged() {
     let config = Config::new(Dialect::Json5).rule(Rule::InvalidNumber, jsonvet::Severity::Warning);
     let text = "[\n// jsonvet-ignore invalid-number\n1e999,\n{b: 2e999, a: 2}\n]";
