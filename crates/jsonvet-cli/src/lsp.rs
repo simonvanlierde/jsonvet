@@ -1818,13 +1818,18 @@ mod tests {
                 .len()
         };
         assert_eq!(errors(), 1);
-        // The same length and modification time, as `cp -p` leaves them.
-        std::fs::write(&schema, r#"{"type":"object"}"#).expect("schema");
+        // The same length and modification time, as `rsync -t` leaves them: written beside the
+        // schema and renamed over it, so the inode differs even when the change time does not,
+        // as it may not within one clock tick of the first write.
+        let copy = dir.join("s.json.tmp");
+        std::fs::write(&copy, r#"{"type":"object"}"#).expect("schema");
         let file = std::fs::File::options()
             .write(true)
-            .open(&schema)
+            .open(&copy)
             .expect("open");
         file.set_modified(modified).expect("time set");
+        drop(file);
+        std::fs::rename(&copy, &schema).expect("renamed");
         assert_eq!(errors(), 0);
         let _ = std::fs::remove_dir_all(dir);
     }
