@@ -126,7 +126,10 @@ mobile-starlight-toc .dropdown a { font: 13px/1.6 var(--mono); }
 .page > header { padding: 0; border-bottom: 0; }
 .bar { height: 100%; }
 .docs-search { position: relative; }
-.docs-search button[data-open-modal] { width: 2rem; height: 2rem; padding: 0; justify-content: center; font-size: 13px; }
+.docs-search button[data-open-modal] { position: relative; width: 2rem; height: 2rem; padding: 0; justify-content: center; font-size: 13px; }
+/* The search and menu boxes stay 2rem; a centred layer gives them the bar's 44 px tap, as the links
+   and theme button have. The menu button is already positioned (fixed). */
+:is(.docs-search button[data-open-modal], .sl-menu-button)::before { content: ""; position: absolute; top: 50%; left: 50%; width: 100%; height: 100%; min-width: 44px; min-height: 44px; transform: translate(-50%, -50%); }
 .docs-search button[data-open-modal] svg { width: 15px; height: 15px; }
 /* The shortcut, in faint mono inside the button's right end, not on a key cap. */
 .docs-search > kbd { display: none; position: absolute; inset-inline-end: .75rem; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--faint); font: 13px/1.4 var(--mono); }

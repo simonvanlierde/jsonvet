@@ -325,6 +325,35 @@ const tests = {
     }
   },
 
+  async "every control in a docs page's bar takes a 44 px tap"() {
+    for (const width of [320, 400, 1280]) {
+      const page = await open(width, "docs/usage.html");
+      const small = await page.evaluate(() =>
+        [...document.querySelectorAll(".bar a, .bar button, .sl-menu-button")]
+          .filter((el) => el.getClientRects().length)
+          .filter((el) => {
+            const r = el.getBoundingClientRect();
+            const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+            // A tap 21 px above or below the centre lands on the control; for a button, also beside it.
+            const probes = [
+              [x, y - 21],
+              [x, y + 21],
+              ...(el.matches("button")
+                ? [
+                    [x - 21, y],
+                    [x + 21, y],
+                  ]
+                : []),
+            ];
+            return probes.some(([px, py]) => !el.contains(document.elementFromPoint(px, py)));
+          })
+          .map((el) => el.textContent.trim() || el.getAttribute("aria-label") || el.className),
+      );
+      await page.close();
+      assert.deepEqual(small, [], `${width} px`);
+    }
+  },
+
   async "the header bar fits on every page at 320 px"() {
     for (const path of ["", "docs/", "docs/usage.html"]) {
       const page = await open(320, path);
