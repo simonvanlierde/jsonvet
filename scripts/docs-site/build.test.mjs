@@ -269,7 +269,12 @@ test("a decision record's description states what it decided, not what it supers
   assert.ok(records.length >= 23);
   for (const path of records) {
     // Text as written: the h1 and the attribute escape quotes differently.
-    const plain = (s) => s.replace(/<[^>]+>/g, "").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(n));
+    // Any `<` left after the tags go would be a stray one; dropping it keeps the result tag-free.
+    const plain = (s) =>
+      s
+        .replace(/<[^>]+>/g, "")
+        .replace(/[<>]/g, "")
+        .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(n));
     const h1 = plain(html[path].match(/<h1[^>]*>([\s\S]*?)<\/h1>/)[1]).replace(/^\d+\.\s*/, "");
     const description = plain(descriptionOf(path));
     assert.ok(description.startsWith(`${h1}. `), `${path}: ${description}`);
