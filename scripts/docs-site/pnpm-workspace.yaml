@@ -1,2 +1,7 @@
 # A week's wait on a new release, as for the preview job's wrangler in pages.yml (minutes).
 minimumReleaseAge: 10080
+
+# svgo 4.1.0 still asks for css-what ^7, which has advisories fixed only in 8.1.0. The docs build
+# only optimises the site's own SVGs; drop this once svgo moves to 8.
+overrides:
+  css-what: 8.1.0
