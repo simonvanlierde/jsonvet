@@ -7,7 +7,9 @@
 .matrix { font-size: 1rem; line-height: 1.55; margin-top: 1.5rem; }
 .matrix a { color: inherit; text-decoration: underline; text-decoration-color: var(--rule-strong); text-underline-offset: .22em; text-decoration-thickness: 1px; }
 .matrix a:hover { text-decoration-color: currentColor; }
-.matrix :is(h2, h3) { font-weight: 600; }
+.matrix :is(h2, h3) { font-weight: 600; line-height: 1.25; }
+.matrix h2 { font-size: var(--sl-text-h2); }
+.matrix h3 { font-size: var(--sl-text-h3); }
 .matrix code { padding: 0 .2em; background: var(--tint); font-size: .875em; }
 .matrix pre { width: fit-content; min-width: min(46rem, 100%); max-width: 100%; margin: 12px 0; padding: 10px 12px; overflow-x: auto; font: 13.5px/1.55 var(--mono); background: var(--tint); scrollbar-color: var(--rule-strong) transparent; }
 .matrix pre code { padding: 0; background: none; font-size: inherit; }

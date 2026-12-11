@@ -301,6 +301,44 @@ const tests = {
     await page.close();
   },
 
+  async "the docs' own controls are square and flat, as DESIGN.md has them"() {
+    for (const width of [400, 1440]) {
+      const page = await open(width, "docs/usage.html");
+      const controls = [
+        "button[data-open-modal]",
+        ".pagination-links a",
+        ...(width < 800 ? [".sl-menu-button", "mobile-starlight-toc .toggle"] : []),
+      ];
+      for (const selector of controls) {
+        const { radius, shadow, background } = await page
+          .locator(selector)
+          .first()
+          .evaluate((el) => {
+            const s = getComputedStyle(el);
+            return { radius: s.borderRadius, shadow: s.boxShadow, background: s.backgroundColor };
+          });
+        assert.equal(radius, "0px", `${width} ${selector}: border-radius`);
+        assert.equal(shadow, "none", `${width} ${selector}: box-shadow`);
+        assert.equal(background, "rgba(0, 0, 0, 0)", `${width} ${selector}: no fill`);
+      }
+      await page.close();
+    }
+  },
+
+  async "the header bar fits on every page at 320 px"() {
+    for (const path of ["", "docs/", "docs/usage.html"]) {
+      const page = await open(320, path);
+      const right = await page.evaluate(() => {
+        const edge = document.documentElement.clientWidth;
+        return [...document.querySelectorAll(".bar a, .bar button, .sl-menu-button")]
+          .filter((el) => el.getClientRects().length && el.getBoundingClientRect().right > edge + 0.5)
+          .map((el) => el.textContent.trim() || el.className);
+      });
+      await page.close();
+      assert.deepEqual(right, [], path || "playground");
+    }
+  },
+
   async "nothing overflows sideways at 320 px"() {
     const page = await open(320);
     const wide = await page.evaluate(() => {

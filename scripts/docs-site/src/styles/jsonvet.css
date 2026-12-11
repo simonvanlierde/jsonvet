@@ -55,7 +55,12 @@
 ::selection { background: var(--select); color: var(--ink); }
 body { background: var(--paper); }
 
-/* Headings as the playground sets them: a light h1, a ruled h2. */
+/* Headings on the playground's scale (DESIGN.md "Typography"): a regular 1.75rem h1, a ruled
+   1.25rem h2. Starlight raises its sizes from 50em; these hold at every width. */
+:root {
+  --sl-text-h1: 1.75rem; --sl-text-h2: 1.25rem; --sl-text-h3: 1.0625rem; --sl-text-h4: 1rem; --sl-text-h5: 1rem;
+  --sl-line-height-headings: 1.25;
+}
 .sl-markdown-content h1, h1#_top { font-weight: 400; }
 .sl-markdown-content :is(h2, h3, h4) { font-weight: 600; }
 .sl-markdown-content h4 { font-style: italic; font-weight: 400; }
@@ -75,9 +80,44 @@ body { background: var(--paper); }
 @media (min-width: 50rem) { .sl-markdown-content td > a:only-child, .sl-markdown-content td > code { white-space: nowrap; } }
 .contents li { margin-top: .5rem; }
 
-/* The sidebar: small mono, the page in view with the selected stage's ink bar. */
+/* The sidebar: small mono, the page in view with the selected stage's ink bar, under the four
+   group names in the faint slug style. */
 .sidebar-content a { font: 13px/1.6 var(--mono); border-radius: 0; }
 .sidebar-content a[aria-current="page"] { background: none; color: var(--ink); box-shadow: inset 2px 0 var(--ink); }
+.sidebar-content .group-label .large { font: 13px/1.6 var(--mono); color: var(--faint); }
+.sidebar-content summary .caret { width: 1rem; height: 1rem; color: var(--dim); }
+
+/* The right column's contents in the same slug style. */
+.right-sidebar-panel h2 { font: 13px/1.6 var(--mono); color: var(--faint); }
+.right-sidebar-panel a { font: 13px/1.6 var(--mono); }
+.right-sidebar-panel a[aria-current="true"] { color: var(--ink); }
+
+/* Starlight's own controls set as the playground's Fix and Format buttons: square, a 1px ink
+   border, no fill, the tint on hover and while open. No shadow anywhere (DESIGN.md "Elevation"). */
+:root { --sl-shadow-sm: none; --sl-shadow-md: none; --sl-shadow-lg: none; }
+.docs-search button[data-open-modal], .sl-menu-button, mobile-starlight-toc .toggle {
+  border: 1px solid var(--ink); border-radius: 0; background: none; color: var(--ink); box-shadow: none;
+  font: 600 13px/1.4 var(--mono);
+}
+.docs-search button[data-open-modal]:hover, .sl-menu-button:hover, .sl-menu-button:has(~ :popover-open),
+mobile-starlight-toc .toggle:hover, mobile-starlight-toc details[open] .toggle { background: var(--tint); color: var(--ink); border-color: var(--ink); }
+:root[data-theme] .sl-menu-button { background: none; color: var(--ink); }
+:root[data-theme] .sl-menu-button:is(:hover, :has(~ :popover-open)) { background: var(--tint); }
+mobile-starlight-toc summary { font: 13px/1.6 var(--mono); color: var(--faint); }
+mobile-starlight-toc .display-current { color: var(--ink); }
+mobile-starlight-toc .dropdown { border-color: var(--rule); }
+mobile-starlight-toc .dropdown a { font: 13px/1.6 var(--mono); }
+
+/* The search dialog: square, between hairlines, no blur behind it. */
+.docs-search dialog { border-radius: 0; border-color: var(--rule-strong); }
+.docs-search dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+#starlight__search { --pagefind-ui-border-radius: 0; --sl-search-corners: 0; --pagefind-ui-border: var(--rule-strong); }
+
+/* Previous and next: a hairline-topped row, a mono label over the page's name in the serif. */
+.pagination-links a { padding: .75rem 0 0; border: 0; border-top: 1px solid var(--rule); border-radius: 0; box-shadow: none; font: 13px/1.6 var(--mono); color: var(--faint); }
+.pagination-links a:hover { border-top-color: var(--ink); color: var(--ink); }
+.pagination-links a svg { display: none; }
+.pagination-links .link-title { display: inline-block; margin-top: 2px; font: 1.125rem/1.35 var(--serif); color: var(--ink); }
 
 /* The header is the shared .bar (chrome.css) in place of Starlight's padded, ruled one. */
 :root { --sl-nav-height: 3.5rem; --sl-nav-pad-x: clamp(16px, 4vw, 48px); }
@@ -86,11 +126,14 @@ body { background: var(--paper); }
 .page > header { padding: 0; border-bottom: 0; }
 .bar { height: 100%; }
 .docs-search { position: relative; }
-.docs-search button[data-open-modal] { min-width: 44px; min-height: 44px; justify-content: center; }
-.docs-search > kbd { display: none; position: absolute; inset-inline-end: .5rem; top: 50%; transform: translateY(-50%); pointer-events: none; padding-inline: .35rem; background: var(--tint); font: .75rem/1.5 var(--mono); }
+.docs-search button[data-open-modal] { width: 2rem; height: 2rem; padding: 0; justify-content: center; font-size: 13px; }
+.docs-search button[data-open-modal] svg { width: 15px; height: 15px; }
+/* The shortcut, in faint mono inside the button's right end, not on a key cap. */
+.docs-search > kbd { display: none; position: absolute; inset-inline-end: .75rem; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--faint); font: 13px/1.4 var(--mono); }
 @media (min-width: 50rem) {
-  .docs-search button[data-open-modal] { padding-inline-end: 4.25rem; }
-  .docs-search > kbd { display: flex; gap: .25em; }
+  .docs-search button[data-open-modal] { width: auto; min-width: 12rem; padding-inline: .75rem 5rem; justify-content: flex-start; }
+  .docs-search button[data-open-modal] > :last-child { margin-inline-start: 0; }
+  .docs-search > kbd { display: flex; gap: .4em; }
 }
 .direct-result { margin-block: .75rem; padding: .5rem 0; border-bottom: 1px solid var(--rule); }
 .direct-result:empty { margin: 0; padding: 0; border: 0; }
@@ -100,6 +143,10 @@ body { background: var(--paper); }
   .bar { padding-inline-end: calc(var(--sl-nav-pad-x) + var(--sl-menu-button-size) + .5rem); }
   .bar .theme { margin-inline-end: 0; }
 }
+/* With the search and menu buttons the docs' bar has less room than the playground's: on a narrow
+   phone GitHub goes first (the footer's "source" has it), then install (the menu's Start has it). */
+@media (max-width: 25rem) { .bar nav a[href^="https://github.com/simonvanlierde/jsonvet"]:last-child { display: none; } }
+@media (max-width: 22.5rem) { .bar nav a:not(:first-child) { display: none; } }
 .colophon { margin-top: 1.5rem; padding-top: 0; border-top: 0; }
 
 /* Code without Expressive Code: the tint, scrolling on its own, in the mono. A wide table scrolls in
