@@ -16,7 +16,7 @@ use memchr::memmem;
 use super::limits::{PATTERN_BYTES, RUN_PATTERNS};
 use super::{Diagnostic, Schema};
 use crate::settings::{self, Settings};
-use crate::{Checked, check, messages, output};
+use crate::{Checked, check, lock, messages, output};
 
 /// Whether the file of `job`, shown as `name`, with `text`, is checked against a schema: the one
 /// given, or one its own `$schema` may name.
@@ -108,6 +108,69 @@ pub(crate) struct Schemas {
     require_files: bool,
     /// Editor requests need the schema even when the document is not ready to validate.
     editor: bool,
+    /// Local schemas compiled by earlier checks, which a language server keeps.
+    kept: Option<Arc<KeptSchemas>>,
+}
+
+/// Compiled local schemas a language server keeps from one check to the next, so a keystroke
+/// does not read and compile the document's schema again. Each is kept with the file's length
+/// and modification time when it was read, and read again once either differs. The settings
+/// that compiled it are not part of the key: the server empties this when a watched file or a
+/// workspace folder changes, and until then it holds every schema read.
+#[derive(Default)]
+pub(crate) struct KeptSchemas(Mutex<HashMap<(PathBuf, bool), KeptSchema>>);
+
+struct KeptSchema {
+    stamp: (u64, std::time::SystemTime),
+    /// Its regexes, as [`RUN_PATTERNS`] counts them, so each check counts them again.
+    patterns: usize,
+    schema: Arc<Schema>,
+}
+
+impl KeptSchemas {
+    pub(crate) fn clear(&self) {
+        lock(&self.0).clear();
+    }
+
+    /// The schema at the `canonical` path, kept if the file is unchanged, else from `load`.
+    fn get(
+        &self,
+        canonical: &Path,
+        quiet: bool,
+        admit: &dyn Fn(usize) -> Result<(), String>,
+        load: impl FnOnce(&dyn Fn(usize) -> Result<(), String>) -> Result<Schema, String>,
+    ) -> Loaded {
+        // Taken before the read: a file written in between reads again next time.
+        let stamp = std::fs::metadata(canonical)
+            .and_then(|meta| Ok((meta.len(), meta.modified()?)))
+            .ok();
+        let key = (canonical.to_owned(), quiet);
+        let mut kept = lock(&self.0);
+        if let Some(found) = kept.get(&key).filter(|found| Some(found.stamp) == stamp) {
+            admit(found.patterns)?;
+            return Ok(Arc::clone(&found.schema));
+        }
+        #[cfg(test)]
+        KEPT_MISSES.set(KEPT_MISSES.get() + 1);
+        let patterns = Cell::new(0);
+        let schema = Arc::new(load(&|count| {
+            patterns.set(count);
+            admit(count)
+        })?);
+        if let Some(stamp) = stamp {
+            let patterns = patterns.get();
+            let schema = Arc::clone(&schema);
+            kept.insert(
+                key,
+                KeptSchema {
+                    stamp,
+                    patterns,
+                    schema,
+                },
+            );
+        }
+        Ok(schema)
+    }
 }
 
 /// The schema a file's own `$schema` names: none if it is not there, or why it cannot be used.
@@ -157,6 +220,12 @@ pub(crate) enum DownloadSource {
     Remote,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many schemas [`KeptSchemas`] had to read.
+    pub(crate) static KEPT_MISSES: Cell<usize> = const { Cell::new(0) };
+}
+
 impl Schemas {
     /// No schema read yet; with `require_files`, a missing `$schema` file is an error.
     pub(crate) fn requiring_files(require_files: bool) -> Self {
@@ -166,9 +235,11 @@ impl Schemas {
         }
     }
 
-    pub(crate) fn for_editor() -> Self {
+    /// For a language server, which keeps compiled schemas in `kept` between checks.
+    pub(crate) fn for_editor(kept: &Arc<KeptSchemas>) -> Self {
         Self {
             editor: true,
+            kept: Some(Arc::clone(kept)),
             ..Self::default()
         }
     }
@@ -187,7 +258,11 @@ impl Schemas {
         let canonical = std::fs::canonicalize(path)
             .or_else(|_| std::path::absolute(path))
             .unwrap_or_else(|_| path.to_owned());
-        self.get_named(SchemaKey::Local(canonical), path, quiet, load)
+        let key = SchemaKey::Local(canonical.clone());
+        self.get_named(key, path, quiet, |admit| match &self.kept {
+            Some(kept) => kept.get(&canonical, quiet, admit, load),
+            None => load(admit).map(Arc::new),
+        })
     }
 
     pub(crate) fn get_download(
@@ -200,7 +275,7 @@ impl Schemas {
             SchemaKey::Download(source, url.to_owned()),
             Path::new(url),
             false,
-            load,
+            |admit| load(admit).map(Arc::new),
         )
     }
 
@@ -209,7 +284,7 @@ impl Schemas {
         key: SchemaKey,
         path: &Path,
         quiet: bool,
-        load: impl FnOnce(&dyn Fn(usize) -> Result<(), String>) -> Result<Schema, String>,
+        load: impl FnOnce(&dyn Fn(usize) -> Result<(), String>) -> Loaded,
     ) -> Loaded {
         // A poisoned lock still holds every schema read.
         let mut loaded = self
@@ -240,7 +315,7 @@ impl Schemas {
                     counted.set(count);
                     Ok(())
                 };
-                load(&admit).map(Arc::new)
+                load(&admit)
             })
             .clone()
     }
@@ -641,7 +716,8 @@ mod tests {
                 1,
             )
         };
-        let ((report, findings), selected) = check(&Schemas::for_editor());
+        let ((report, findings), selected) =
+            check(&Schemas::for_editor(&std::sync::Arc::default()));
         let Some(super::SelectedSchema::Deferred(file)) = selected else {
             panic!("diagnostics must retain the schema source");
         };

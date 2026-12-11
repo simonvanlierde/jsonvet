@@ -52,6 +52,11 @@ breaking public contract.
   everything is resolved on demand. Code actions on the same text reuse the first one's scan, so
   a second request on a large file costs about a quarter less, or almost nothing when the editor
   resolves fixing everything on demand.
+- The language server keeps compiled local schemas until their file, a settings file or a
+  workspace folder changes, so an edit no longer reads and compiles the document's `$schema`
+  again. With an 84 KB SchemaStore schema, each edit costs 0.6 million instructions instead of
+  23 million. The first code action on new text reuses the config and problems the diagnostics
+  found, and resolving "fix all" reuses that text's fixes.
 - I-JSON strings with text past ASCII check faster: the check looks ahead for a raw
   noncharacter instead of stopping at every such byte. CJK text is 55% faster, strings.json 8 to
   9% and twitter.json 11%; other dialects are unchanged.
