@@ -3,7 +3,7 @@
 Follow a check from the CLI, editor or playground through the parser to its diagnostics.
 See the [design](design.md) and [decisions](decisions/README.md) for why each part works this way.
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-10
 
 ## How a check runs
 
@@ -39,7 +39,8 @@ flowchart LR
    produce diagnostics with byte offsets. A separate pass looks only for further syntax errors.
 3. If a schema applies, the validator folds the same events into the values jsonschema checks
    (`crates/jsonvet-cli/src/schema/`) and places each schema error at its key or value.
-   The CLI includes these errors in its report. The language server checks local schemas for
+   The CLI includes these errors in its report. The language server checks local schemas, and
+   `$schema` URLs your own config allows ([remote schemas](usage.md#remote-schemas)), for
    diagnostics and uses them for completion and hover. The browser build does not check schemas.
 4. The CLI turns byte offsets into lines and columns and writes its report as text, JSON, JSON Lines,
    SARIF or GitLab Code Quality. `--fix` and `jsonvet fmt` write the result through `write.rs`, which

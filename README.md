@@ -240,7 +240,8 @@ schemas = [{ files = "config/server.json5", schema = "schemas/server.schema.json
 { $schema: "../schemas/server.schema.json", port: 8080 }
 ```
 
-Such a schema must stay inside the project. A `$schema` URL is skipped, and every `$ref` must
+Such a schema must stay inside the project. A `$schema` URL is downloaded only when your own
+config file lists it under [`remote-schemas`](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#remote-schemas); otherwise it is skipped. Every `$ref` must
 point inside the schema file. `--schema-catalog` enables SchemaStore lookup by file name when
 no local schema applies, with downloads cached for seven days. Schema errors are always errors. The rules for
 schema paths and the limits are in the

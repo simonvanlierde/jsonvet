@@ -11,9 +11,16 @@ breaking public contract.
 
 ### Upgrade notes
 
-- **Breaking, diagnostic counts.** jsonvet can now report up to 100 syntax errors per file instead
-  of one. Text and machine reports can contain more diagnostics, but the first syntax diagnostic,
-  verdict, and exit status stay the same ([syntax](docs/usage.md#syntax)).
+- **Changed diagnostic counts.** jsonvet can now report up to 100 syntax errors per file instead
+  of one, so text and machine reports can hold more diagnostics ([syntax](docs/usage.md#syntax)).
+  The number of diagnostics after the first syntax error is outside the semver contract. The first
+  diagnostic, the verdict, the exit code and the JSON `schema_version` stay the same.
+- In the Rust library, `check` returns up to 100 `Rule::Syntax` problems. To stop at the first,
+  as 4.1 did, set `Config::new(dialect).max_syntax_errors(1)`, which is now public.
+- `--list-rules` and `--explain` with a `--format` other than `text` now exit 2. They read the
+  flags after them, so a bad value or an unknown flag, such as `--list-rules -q`, exits 2 too.
+  Before, they printed text and exited 0. A repeated `--explain` uses the last one. With both
+  flags, the rules are listed, unless `--explain` names an unknown rule.
 
 ### Added
 
@@ -34,16 +41,13 @@ breaking public contract.
   entry. Keys at every depth sort by code point. A comment above a key or at the end of its line
   moves with it, and the comments before the first key and after the last stay where they are.
   `--fix` and range formatting do not sort ([sort-keys](docs/format.md#sort-keys)).
+- [Editors](docs/editors.md#zed) shows how to set up Zed.
 
 ### Changed
 
-- `--list-rules` and `--explain` with a `--format` other than `text` now exit 2. They read the
-  flags after them, so a bad value or an unknown flag, such as `--list-rules -q`, exits 2 too.
-  A repeated `--explain` uses the last one. With both flags, the rules are listed, unless
-  `--explain` names an unknown rule.
-- The `unused-suppression` explanation in `--list-rules`, `--explain` and SARIF now lists the
-  names it reports in a shorter order: a name that hides nothing, is no rule or repeats a rule,
-  then a rule that is always an error or a rule about the whole file.
+- The playground shows every syntax error it finds, not only the first, with a note that after
+  the first it looks only for more syntax errors. On large texts it redraws only the rows that
+  changed, so a keystroke in a 5,000-line text touches a few nodes instead of about 20,000.
 - A folder walk drops the files jsonvet does not check by their name, before it looks up ignore
   rules and settings for them: on a folder of 2,000 other files and 20 JSON files, a run takes a
   fifth of the instructions. `--schema-catalog` matches a file against the SchemaStore patterns
@@ -80,6 +84,12 @@ breaking public contract.
   deeper than the pattern. `{a,b}` alternates, and `**` inside a name, as in `bucket/**.json`,
   means `*`. Patterns without `/` still match the file name at any depth, and the first matching
   entry still wins ([SchemaStore catalog](docs/usage.md#schemastore-catalog)).
+
+### Security
+
+- Before the release is drafted, every file on it must verify against its build provenance from
+  `release.yml` for the release tag: archives, wheels, VS Code packages, the SBOM and
+  `SHA256SUMS`. Before, only the archives and wheels were checked, and not against the tag.
 
 ## [4.1.1] - 2026-12-01
 

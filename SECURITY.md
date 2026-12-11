@@ -12,7 +12,15 @@ That holds for every file jsonvet reads: the files it checks, config and ignore 
 schemas. A way to make jsonvet read or show a file outside the project, through a schema path the
 project picks, is a security bug too
 ([0012](docs/decisions/0012-schema-paths-stay-in-the-project.md)).
+
 [docs/assurance-case.md](docs/assurance-case.md) argues how jsonvet meets these requirements.
+
+jsonvet downloads nothing by default. Only the `--schema-catalog` option and `remote-schemas` in
+your own config file, or in one you name with `--config`, make it contact a host. A project's
+config file cannot turn either on
+([0023](docs/decisions/0023-remote-schemas-from-your-own-config.md)). So a way to make jsonvet
+contact a host you did not allow, or download a `$schema` URL outside your `remote-schemas`
+prefixes, redirects included, is a security bug too. Report it as below.
 
 ## Known limits
 
