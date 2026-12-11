@@ -58,7 +58,7 @@ Other workflows:
 - On every pull request: `semver.yml` (`cargo semver-checks`).
 - On a pull request that touches certain paths:
   - `fuzz.yml` when the library, the CLI or the fuzz targets change: one job builds every target
-    once and runs each for 30 seconds.
+    once and runs each for 2 minutes, four at a time.
   - `coverage.yml` (Codecov) when the crates, their tests or the Cargo files change.
   - `wheels-check.yml` builds the release wheels without an upload when `Cargo.lock`, a
     `Cargo.toml`, `.cargo/config.toml`, the maturin config or the wheel matrix in `wheels.yml`
