@@ -197,8 +197,21 @@ impl Config {
         self
     }
 
-    /// Set the syntax-error cap for recovery tests, between 1 and 100 inclusive.
-    #[doc(hidden)]
+    /// Set how many syntax errors [`check`](crate::check) reports per text, between 1 and 100
+    /// (the default); other values are clamped. With 1, checking stops at the first syntax error,
+    /// as jsonvet 4.1 did.
+    ///
+    /// ```
+    /// use jsonvet::{check, Config, Dialect, Rule};
+    ///
+    /// let text = r#"{"a": 1 "b": 2, "c": 3 "d": 4}"#;
+    /// let syntax = |config: &Config| {
+    ///     let report = check(text, config);
+    ///     report.problems().iter().filter(|p| p.rule() == Rule::Syntax).count()
+    /// };
+    /// assert_eq!(syntax(&Config::new(Dialect::Json)), 2);
+    /// assert_eq!(syntax(&Config::new(Dialect::Json).max_syntax_errors(1)), 1);
+    /// ```
     #[must_use]
     pub fn max_syntax_errors(mut self, max: u8) -> Self {
         self.max_syntax_errors = max.clamp(1, Self::MAX_SYNTAX_ERRORS);

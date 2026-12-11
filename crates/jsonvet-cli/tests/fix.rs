@@ -216,21 +216,47 @@ fn json_output_of_standard_input_stays_a_document() {
     }
 }
 
+/// A file the user may not write is refused: one no one may write (0444), and one only its
+/// group and others may write (0464), which the rename would otherwise replace.
 #[cfg(unix)]
 #[test]
-fn a_read_only_file_is_left_alone_and_fails_the_run() {
+fn a_file_the_user_cannot_write_is_left_alone_and_fails_the_run() {
     use std::os::unix::fs::PermissionsExt as _;
-    let dir = workdir(&[("a.json", "[1,]"), ("b.json", "[2,]")]);
-    fs::set_permissions(dir.join("a.json"), fs::Permissions::from_mode(0o444)).expect("chmod");
-    let (code, out, _) = run(&dir, &["--fix", "a.json", "b.json"]);
-    assert_eq!(code, 1);
-    assert!(
-        out.starts_with("a.json: error: the file is read-only"),
-        "{out}"
-    );
-    assert_eq!(read(&dir, "a.json"), "[1,]");
-    // The other file is still fixed.
-    assert_eq!(read(&dir, "b.json"), "[2]");
+    for mode in [0o444, 0o464] {
+        let dir = workdir(&[("a.json", "[1,]"), ("b.json", "[2,]")]);
+        let path = dir.join("a.json");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod");
+        // Root may write any file, so only 0444 stops it.
+        if mode != 0o444 && fs::OpenOptions::new().write(true).open(&path).is_ok() {
+            continue;
+        }
+        let (code, out, _) = run(&dir, &["--fix", "a.json", "b.json"]);
+        assert_eq!(code, 1, "{mode:o}");
+        assert!(
+            out.starts_with("a.json: error: the file is read-only"),
+            "{mode:o}: {out}"
+        );
+        assert_eq!(read(&dir, "a.json"), "[1,]", "{mode:o}");
+        // The other file is still fixed.
+        assert_eq!(read(&dir, "b.json"), "[2]", "{mode:o}");
+    }
+}
+
+/// A bad config anywhere stops the run before any file is fixed, whether the files are named
+/// one by one or found in a folder.
+#[test]
+fn a_bad_config_anywhere_leaves_every_file_alone() {
+    for args in [&["--fix", "b/x.json", "a/x.json"][..], &["--fix", "."]] {
+        let dir = workdir(&[
+            ("a/jsonvet.toml", "bogus-key = 1\n"),
+            ("a/x.json", "[1,]"),
+            ("b/x.json", "[2,]"),
+        ]);
+        let (code, out, err) = run(&dir, args);
+        assert_eq!((code, out.as_str()), (2, ""), "{args:?}: {err}");
+        assert!(err.contains("unknown key `bogus-key`"), "{args:?}: {err}");
+        assert_eq!(read(&dir, "b/x.json"), "[2,]", "{args:?}");
+    }
 }
 
 #[cfg(unix)]

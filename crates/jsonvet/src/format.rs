@@ -274,7 +274,7 @@ fn format_inner<'a>(
         .iter()
         .chain(&doc.leading)
         .chain(&doc.trailing)
-        .any(|&c| crate::suppress::has_target(parser.t.comment(c)))
+        .any(|&c| crate::suppress::is_suppression(parser.t.comment(c)))
         && suppressed(text, dialect, &hidden) != {
             let (_, _, hidden) = check_ending(&out, config);
             suppressed(&out, dialect, &hidden)
@@ -304,7 +304,7 @@ fn suppressed(
         let (start, end) = (token.start as usize, token.end as usize);
         match token.kind {
             Kind::Line | Kind::Block => {
-                if crate::suppress::has_target(&text[start..end]) {
+                if crate::suppress::is_suppression(&text[start..end]) {
                     suppressions.push(start);
                 }
             }
@@ -316,7 +316,7 @@ fn suppressed(
     let mut list: Vec<_> = hidden
         .iter()
         .map(|(comment, p)| {
-            // Each comment that hides a problem names a rule it can hide, so it is listed.
+            // Each comment that hides a problem is a suppression, so it is listed.
             let by = suppressions.binary_search(comment).ok();
             (token(p), p.rule().id(), by)
         })

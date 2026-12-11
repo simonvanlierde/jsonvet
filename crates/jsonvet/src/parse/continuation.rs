@@ -126,6 +126,9 @@ impl Recovery<'_> {
         if let SyntaxKind::TrailingComma { close, .. } = *kind {
             return parser.close(close, false).ok().map(|state| (state, false));
         }
+        if skip_stray(parser, token) {
+            return Some((at.state, false));
+        }
         if let Some(container) = match byte {
             b']' => Some(Container::Array),
             b'}' => Some(Container::Object),
@@ -200,6 +203,18 @@ impl Recovery<'_> {
         }?;
         Some((state, false))
     }
+}
+
+/// Skip a stray space or control character at `at`, if there is one. Trivia never stops at white
+/// space it accepts, so the grammar failed on this character. It is skipped alone: skipping the
+/// token it touches would hide that token's own error.
+fn skip_stray(parser: &mut Parser<'_, '_, false>, at: usize) -> bool {
+    let c = parser.char_at(at);
+    let stray = c.is_whitespace() || c.is_control() || c == '\u{feff}';
+    if stray {
+        parser.pos = at + c.len_utf8();
+    }
+    stray
 }
 
 fn space(c: char, json5: bool) -> bool {
@@ -284,10 +299,11 @@ fn string_end(parser: &Parser<'_, '_, false>, quote_at: usize, failure_at: usize
 fn comment_end(text: &str, at: usize, dialect: Dialect) -> Option<usize> {
     let rest = text.get(at..)?;
     if rest.starts_with("//") {
+        // In a dialect without comments, end where editor completion does: at CR or LF only.
         let dialect = if dialect.comments() {
             dialect
         } else {
-            Dialect::Json5
+            Dialect::Jsonc
         };
         Some(line_comment_end(text.as_bytes(), at + 2, dialect))
     } else if let Some(body) = rest.strip_prefix("/*") {

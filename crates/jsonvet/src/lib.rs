@@ -69,7 +69,9 @@ pub use utf16::Utf16Index;
 
 /// Check one text and return its problems in document order. The report includes up to 100 syntax
 /// errors. After the first syntax error, checking reports only more syntax errors where it can
-/// continue reliably.
+/// continue reliably. How many it finds there can change in a minor release; the problems up to
+/// and including the first syntax error do not. [`Config::max_syntax_errors`] sets the cap, and 1
+/// stops at the first syntax error.
 pub fn check<'a>(text: &'a str, config: &Config) -> Report<'a> {
     let problems = parse::check(text, config, false).0;
     Report::new(text, problems, config.dialect() == Dialect::Json5)

@@ -29,8 +29,11 @@ impl Utf16Index {
         text.get(from..to).map_or(0, |s| s.encode_utf16().count())
     }
 
-    /// The UTF-16 index of byte `offset`, a character boundary in `text`.
+    /// The UTF-16 index of byte `offset`, a character boundary in `text`. An offset past the end
+    /// counts as the end.
     pub fn at(&mut self, text: &str, offset: usize) -> usize {
+        // Past the end, no checkpoint could reach a character boundary.
+        let offset = offset.min(text.len());
         // Inside a character, the cursor would undercount every later lookup.
         debug_assert!(
             text.is_char_boundary(offset),
@@ -146,5 +149,13 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn lookups_past_the_end_count_as_the_end() {
+        let mut index = Utf16Index::default();
+        assert_eq!(index.at("é", 5_000), 1);
+        assert_eq!(index.at("é", 4_999), 1);
+        assert_eq!(index.at("é", 0), 0);
     }
 }
