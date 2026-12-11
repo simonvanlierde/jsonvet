@@ -501,7 +501,7 @@ impl Resolver {
             searched.push(dir);
             if let Some(config) = config_in(dir) {
                 // In the user's own config folder, its file is the user's, not a project's.
-                if Some(&config) != user_config_path().as_ref() {
+                if !is_user_config(&config) {
                     // The project goes on from here to where the search would have stopped.
                     let own = load(&config, Some(&project(dir, last)))?
                         .overridden_by(Settings::clone(&self.cli));
@@ -608,6 +608,15 @@ fn project(from: &Path, last: Option<&Path>) -> PathBuf {
 fn user_config() -> Option<PathBuf> {
     let path = user_config_path()?;
     path.is_file().then_some(path)
+}
+
+/// Whether `config` is the user's own config file, also when a symlink in either path leads to
+/// it: the search starts from the resolved working folder, `XDG_CONFIG_HOME` may not be resolved.
+fn is_user_config(config: &Path) -> bool {
+    user_config_path().is_some_and(|own| {
+        own == config
+            || matches!((fs::canonicalize(&own), fs::canonicalize(config)), (Ok(a), Ok(b)) if a == b)
+    })
 }
 
 /// Where the user's own config file goes, whether or not it is there.
