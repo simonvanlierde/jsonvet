@@ -68,14 +68,17 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-deny@0.22.0,just@1.45.0,prek@0.5.11
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
-          save-cache: ${{ github.event_name != 'pull_request' }}
+          cache-dependency-glob: |
+            justfile
+            .pre-commit-config.yaml
+          save-cache: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - name: List dependency licenses
         run: cargo deny --locked list --layout crate
       # The justfile's lint recipe enforces the license allow-list in deny.toml.
@@ -136,7 +139,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.148
@@ -170,7 +173,7 @@ jobs:
           toolchain: "1.88"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - run: cargo check --workspace --lib --bins --locked
 
   # The Action's attestation check (scripts/action.sh `verify_wheel`) on a real attested wheel:
@@ -217,11 +220,12 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
-          save-cache: ${{ github.event_name != 'pull_request' }}
+          cache-dependency-glob: scripts/differential.py
+          save-cache: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - run: sudo apt-get update && sudo apt-get install -y valgrind
       - run: cargo build --release --manifest-path fuzz/Cargo.toml --bin diff_json5
       - run: cargo test --release --locked -p jsonvet-cli --test scaling -- --ignored
@@ -260,7 +264,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       # Valgrind, and gungraun-runner at the gungraun version in Cargo.lock.
       - uses: gungraun/setup-gungraun@62591572561bb2f4ed2ae300b8a8bea99ea8ddaf # v1.1.3
       - name: Count the base branch
@@ -331,7 +335,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
-          save-cache: ${{ github.event_name != 'pull_request' }}
+          enable-cache: false
       - name: Install the hook and run it
         shell: bash
         env:
@@ -454,7 +458,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           maturin-version: v1.16.0
@@ -464,7 +468,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.PINNED_UV }}
-          save-cache: ${{ github.event_name != 'pull_request' }}
+          enable-cache: false
       - name: Install and run jsonvet from the source distribution
         run: uv run scripts/smoke.py dist/*.tar.gz
       # The library has no unpublished dependency, so it packages and builds in full. jsonvet-cli
