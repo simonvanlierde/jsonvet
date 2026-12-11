@@ -1425,11 +1425,16 @@ impl<'t> Lines<'t> {
 
 /// The `file:` URI of the absolute path `path`, as [`path_of`] reads it back.
 fn uri_of(path: &Path) -> String {
-    let path = path.to_string_lossy().replace('\\', "/");
+    uri_in(&path.to_string_lossy(), cfg!(windows))
+}
+
+/// The `file:` URI of the absolute path `path`, read as Windows writes it if `windows`.
+fn uri_in(path: &str, windows: bool) -> String {
+    let path = path.replace('\\', "/");
     let mut uri = "file://".to_owned();
     // `c:/x` is `/c:/x`, and the Windows share `//host/x` is `host/x`.
     let path = match path.strip_prefix("//") {
-        Some(share) if cfg!(windows) => share,
+        Some(share) if windows => share,
         _ => {
             if !path.starts_with('/') {
                 uri.push('/');
@@ -1488,7 +1493,10 @@ fn path_in(uri: &str, windows: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FIX_ALL, Lines, apply, edits, path_in, path_of, serve, uri_of, watch, within};
+    use super::{
+        Event, FIX_ALL, Lines, apply, edits, outdated, path_in, path_of, serve, uri_in, uri_of,
+        watch, within,
+    };
     use lsp_server::{Connection, Message, Notification, Request, RequestId};
     use serde_json::{Value, json};
     use std::collections::BTreeSet;
@@ -3811,12 +3819,16 @@ mod tests {
         // A byte order mark, and a missing final newline.
         let text = "\u{feff}{\"a\": 1}\n{\"a\": 2}";
         let published = client.open(&file, text)["diagnostics"].clone();
+        let mut sent = published.as_array().expect("diagnostics").clone();
+        // Neither names the problem the final newline fix fixes.
+        sent.push(json!({ "range": range((1, 0), (1, 1)), "code": "missing-final-newline" }));
+        sent.push(json!({ "range": range((1, 8), (1, 8)), "code": "syntax" }));
         let actions = client.request(
             "textDocument/codeAction",
             json!({
                 "textDocument": { "uri": file },
                 "range": range((1, 0), (1, 8)),
-                "context": { "diagnostics": published },
+                "context": { "diagnostics": sent },
             }),
         );
         let titles: Vec<_> = actions
@@ -4265,11 +4277,56 @@ mod tests {
         );
         assert!(uri.ends_with("/a%20b%23%25%3F%C3%A9~.json"), "{uri}");
         assert_eq!(path_of(&uri), Some(path));
-        if cfg!(windows) {
-            let share = Path::new("\\\\server\\share\\x.json");
-            assert_eq!(uri_of(share), "file://server/share/x.json");
-            assert_eq!(path_of(&uri_of(share)).as_deref(), Some(share));
-        }
+        let share = "\\\\server\\share\\a b.json";
+        let uri = uri_in(share, true);
+        assert_eq!(uri, "file://server/share/a%20b.json");
+        assert_eq!(path_in(&uri, true).as_deref(), Some(share));
+        let drive = "c:\\x.json";
+        assert_eq!(uri_in(drive, true), "file:///c%3A/x.json");
+        assert_eq!(path_in(&uri_in(drive, true), true).as_deref(), Some(drive));
+        // Elsewhere a leading `//` is part of an ordinary path.
+        let uri = uri_in("//server/x.json", false);
+        assert_eq!(uri, "file:////server/x.json");
+        assert_eq!(path_in(&uri, false).as_deref(), Some("//server/x.json"));
+    }
+
+    #[test]
+    fn only_a_cancel_of_the_request_or_a_change_to_its_document_outdates_it() {
+        use std::collections::VecDeque;
+        let note = |method: &str, params: Value| {
+            Event::Client(Message::Notification(Notification::new(
+                method.to_owned(),
+                params,
+            )))
+        };
+        let cancel = |id: i32| note("$/cancelRequest", json!({ "id": id }));
+        let change = |uri: &str| {
+            note(
+                "textDocument/didChange",
+                json!({ "textDocument": { "uri": uri } }),
+            )
+        };
+        let close = note("textDocument/didClose", json!({}));
+        let code = |request: &Request, queue: Vec<Event>| {
+            let response = outdated(request, &VecDeque::from(queue))?;
+            response.response_result.err().map(|error| error.code)
+        };
+        let on = |uri: &str| {
+            let params = json!({ "textDocument": { "uri": uri } });
+            Request::new(RequestId::from(7), "textDocument/hover".to_owned(), params)
+        };
+        let a = on("file:///a.json");
+        assert_eq!(code(&a, vec![cancel(7)]), Some(-32800));
+        assert_eq!(code(&a, vec![change("file:///a.json")]), Some(-32801));
+        assert_eq!(code(&a, vec![cancel(8), change("file:///b.json")]), None);
+        // A request that names no document is outdated only by its cancel.
+        let resolve = Request::new(
+            RequestId::from(7),
+            "codeAction/resolve".to_owned(),
+            json!({}),
+        );
+        assert_eq!(code(&resolve, vec![change("file:///a.json"), close]), None);
+        assert_eq!(code(&resolve, vec![cancel(7)]), Some(-32800));
     }
 
     #[test]
