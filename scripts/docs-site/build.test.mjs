@@ -5,7 +5,7 @@ import { posix, resolve } from "node:path";
 import { after, test } from "node:test";
 import { decode } from "../../playground/share.mjs";
 import { policy, scriptHashes, styleHashes } from "./csp-hash.mjs";
-import { anchorsOf, NAV, pageOf, QUICK_START, REPO, ROOT, ruleIds, SITE, sources } from "./lib.mjs";
+import { anchorsOf, GROUPS, NAV, pageOf, QUICK_START, REPO, ROOT, ruleIds, SITE, sources } from "./lib.mjs";
 import { shown } from "./matrix.mjs";
 
 // The site as deployed, built into a folder of its own (DOCS_OUT), so a test never touches ../../site.
@@ -331,6 +331,26 @@ test("the docs nav lists every page, in order", () => {
     wanted,
   );
   assert.ok(html["docs/usage.html"].includes('aria-current="page"'));
+});
+
+test("the docs home and the sidebar list the pages under the same four groups", () => {
+  const home = html["docs/index.html"].match(/<main[\s\S]*<\/main>/)[0];
+  const nav = html["docs/usage.html"].match(/<nav[^>]*aria-label="Main"[^>]*>[\s\S]*?<\/nav>/)[0];
+  for (const [text, label] of [
+    [home, "home"],
+    [nav, "sidebar"],
+  ]) {
+    const at = GROUPS.map((g) => text.search(label === "home" ? `<h2 id="${g.toLowerCase()}"` : `>${g}</span>`));
+    assert.ok(
+      at.every((i, n) => i >= 0 && (n === 0 || i > at[n - 1])),
+      `${label}: the groups, in order`,
+    );
+    for (const [src, , group] of NAV) {
+      const link = text.search(new RegExp(`href="/jsonvet/docs/${pageOf(src).replace(".", "\\.")}(?:index\\.html)?"`));
+      const n = GROUPS.indexOf(group);
+      assert.ok(link > at[n] && (n === GROUPS.length - 1 || link < at[n + 1]), `${label}: ${src} under ${group}`);
+    }
+  }
 });
 
 test("exact search matches lead to the quick start or the relevant reference section", () => {

@@ -1,6 +1,6 @@
 ---
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
-import { describe, MATRIX, NAV, pageOf, QUICK_START, SITE } from "../../../lib.mjs";
+import { describe, GROUPS, MATRIX, NAV, pageOf, QUICK_START, SITE, START } from "../../../lib.mjs";
 import { matrixPage } from "../../../matrix.mjs";
 
 // NOTE: a route named `index`, not an index page, keeps the file docs/index.html under
@@ -8,11 +8,15 @@ import { matrixPage } from "../../../matrix.mjs";
 export const getStaticPaths = () => [{ params: { index: "index" } }];
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
-const rows = NAV.map(([src, label]) => ({
-  label,
-  href: `${base}/docs/${pageOf(src)}`,
-  summary: src === MATRIX ? matrixPage().summary : describe(src).summary,
+const groups = GROUPS.map((group) => ({
+  group,
+  rows: NAV.filter((row) => row[2] === group).map(([src, label]) => ({
+    label,
+    href: `${base}/docs/${pageOf(src)}`,
+    summary: src === MATRIX ? matrixPage().summary : describe(src).summary,
+  })),
 }));
+const [playground, , migrate] = START.map(([label, href]) => ({ label, href: href.startsWith("/") ? base + href : href }));
 // The address a reader has, not the file that serves it.
 const address = `${SITE}docs/`;
 const head = [
@@ -22,10 +26,19 @@ const head = [
 ---
 
 <StarlightPage frontmatter={{ title: "Docs", description: "The jsonvet reference, design notes, conformance matrix and decision records.", tableOfContents: false, head }}>
-  <p>
-    <a href={QUICK_START}>Install jsonvet</a> as a Git hook, GitHub Action, or command-line tool.
-  </p>
+  <p>jsonvet checks and formats JSON, JSONC and JSON5 files in a Git hook, a GitHub Action, the command line or your editor.</p>
+  <h2 id="start">Start</h2>
   <ul class="contents">
-    {rows.map((r) => <li><a href={r.href}>{r.label}</a>: {r.summary}</li>)}
+    <li><a href={QUICK_START}>Install jsonvet</a>: The pre-commit or prek hook, the GitHub Action, or the command-line tool from PyPI, crates.io or a release binary.</li>
+    <li><a href={playground.href}>{playground.label}</a>: Paste a file and see what each dialect says about it, in your browser.</li>
+    <li><a href={migrate.href}>{migrate.label}</a>: The new hook id and the options that replace <code>--strict</code>.</li>
   </ul>
+  {groups.filter((g) => g.rows.length).map(({ group, rows }) => (
+    <Fragment>
+      <h2 id={group.toLowerCase()}>{group}</h2>
+      <ul class="contents">
+        {rows.map((r) => <li><a href={r.href}>{r.label}</a>: {r.summary}</li>)}
+      </ul>
+    </Fragment>
+  ))}
 </StarlightPage>
