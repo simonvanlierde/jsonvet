@@ -1,10 +1,11 @@
 /* The site's header bar and footer line, shared by the playground and the docs pages, which load
    this file and carry the markup of header.html and footer.html (a test compares them). The tokens
    (--ink, --faint, --rule-strong, --mono) come from the page's own stylesheet. */
-.bar { display: flex; align-items: center; gap: 20px; height: 3.5rem; padding-inline: clamp(16px, 4vw, 48px); border-bottom: 1px dashed var(--rule-strong); font: 13px/1.6 var(--mono); color: var(--faint); }
+.bar { display: flex; align-items: center; gap: clamp(12px, 2.5vw, 20px); height: 3.5rem; padding-inline: clamp(16px, 4vw, 48px); border-bottom: 1px dashed var(--rule-strong); font: 13px/1.6 var(--mono); color: var(--faint); }
 .bar a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: .22em; text-decoration-thickness: 1px; }
 .bar a:hover { color: var(--ink); text-decoration-color: currentColor; }
 .bar .brand { color: var(--ink); font-weight: 700; }
+.bar nav { display: flex; gap: inherit; }
 .bar-end { display: flex; align-items: center; gap: 12px; margin-inline-start: auto; }
 /* The theme toggle shows the theme in use: a sun on light paper, a moon on dark. */
 .theme { display: inline-grid; place-items: center; width: 44px; height: 44px; margin-inline-end: -12px; padding: 0; color: var(--faint); background: none; border: 0; cursor: pointer; }
