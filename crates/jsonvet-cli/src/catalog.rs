@@ -756,18 +756,18 @@ fn save(cache: &Path, url: &str, body: &str) -> Result<(), String> {
     })();
     let _ = std::fs::remove_file(&temp);
     result.map_err(|error: std::io::Error| error.to_string())?;
-    prune(cache);
+    prune(cache, SystemTime::now());
     Ok(())
 }
 
 /// Delete cache entries not written for [`PRUNE_AGE`], so URLs a run no longer needs, such as
 /// query variants, do not pile up. Errors only leave an entry behind.
-fn prune(cache: &Path) {
+fn prune(cache: &Path, now: SystemTime) {
     let Ok(dir) = std::fs::read_dir(cache) else {
         return;
     };
-    let old = SystemTime::now() - Duration::from_secs(PRUNE_AGE);
-    let abandoned = SystemTime::now() - Duration::from_secs(60 * 60);
+    let old = now - Duration::from_secs(PRUNE_AGE);
+    let abandoned = now - Duration::from_secs(60 * 60);
     for entry in dir.flatten() {
         let name = entry.file_name();
         let name = name.to_str().unwrap_or_default();
@@ -1956,6 +1956,35 @@ mod tests {
             assert!(error.contains("not tried"), "{error}");
         }
         assert_eq!(catalog.remote_downloads, 0);
+        let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
+    fn pruning_deletes_only_its_own_files_past_their_age() {
+        let cache = folder();
+        let now = SystemTime::now();
+        let hash = "0123456789abcdef0123456789abcdef";
+        let other = "fedcba9876543210fedcba9876543210";
+        let entry = PRUNE_AGE;
+        let temp = 60 * 60;
+        for (name, age, deleted) in [
+            (format!("{hash}.json"), entry + 1, true),
+            (format!("{other}.json"), entry, false),
+            (format!("{hash}.txt"), entry + 1, false),
+            (format!("{}.json", &hash[1..]), entry + 1, false),
+            (format!("{}.json", "z".repeat(32)), entry + 1, false),
+            (".1-2".to_owned(), temp + 1, true),
+            (".3-4".to_owned(), temp, false),
+            (".x-1".to_owned(), temp + 1, false),
+            (".1-x".to_owned(), temp + 1, false),
+            (".-1".to_owned(), temp + 1, false),
+        ] {
+            std::fs::File::create(cache.join(&name))
+                .and_then(|file| file.set_modified(now - Duration::from_secs(age)))
+                .expect("fixture file");
+            prune(&cache, now);
+            assert_eq!(!cache.join(&name).exists(), deleted, "{name}");
+        }
         let _ = std::fs::remove_dir_all(cache);
     }
 
