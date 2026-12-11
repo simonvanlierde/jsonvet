@@ -137,3 +137,42 @@ pub(crate) fn record(text: &mut String, i: usize) {
     write!(text, "{{\"x\": {i}, \"y\": [{i}, \"s\"], \"t\": \"text\"}}")
         .expect("write to a string");
 }
+
+/// Every file under `dir` but `.git`, with its bytes, so a test can see that a run wrote nothing.
+pub(crate) fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(at) = dirs.pop() {
+        for entry in fs::read_dir(&at).expect("read dir") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                if path.file_name() != Some(".git".as_ref()) {
+                    dirs.push(path);
+                }
+            } else {
+                let bytes = fs::read(&path).expect("read file");
+                files.insert(path.strip_prefix(dir).expect("inside").to_path_buf(), bytes);
+            }
+        }
+    }
+    files
+}
+
+/// Apply the unified `diff` in `dir` with `patch -p0`, as a reader of `--diff` would.
+#[cfg(unix)]
+pub(crate) fn patch(dir: &Path, diff: &str) {
+    use std::io::Write as _;
+    let mut child = Command::new("patch")
+        .args(["-p0", "-s"])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("run patch");
+    child
+        .stdin
+        .take()
+        .expect("a stdin pipe")
+        .write_all(diff.as_bytes())
+        .expect("write the diff");
+    assert!(child.wait().expect("wait for patch").success(), "{diff}");
+}

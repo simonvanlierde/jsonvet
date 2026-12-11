@@ -1,4 +1,5 @@
-//! `jsonvet fmt`: format files in place, or with `--check` list the ones that would change.
+//! `jsonvet fmt`: format files in place, or with `--check` list the ones that would change, or
+//! with `--diff` show how.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -71,12 +72,14 @@ struct Done {
 
 /// Format each of `files` on all the cores, naming standard input `stdin_name`.
 /// Standard input goes to `out`, and with `check_only` nothing is written but the names of the
-/// files that would change. Problems go to standard error. Everything is printed in the order
-/// of `files`. Exit status 1 for a file that cannot be read or has a syntax error, and with
-/// `check_only` for a file that would change.
+/// files that would change, or with `diff` too, a unified diff of each change and a count on
+/// standard error. Problems go to standard error. Everything is printed in the order of `files`.
+/// Exit status 1 for a file that cannot be read or has a syntax error, and with `check_only` for
+/// a file that would change.
 pub(crate) fn run(
     files: &[OsString],
     check_only: bool,
+    diff: bool,
     stdin_name: Option<OsString>,
     resolver: &Mutex<Resolver>,
     mut out: impl Write,
@@ -94,14 +97,14 @@ pub(crate) fn run(
         files,
         threads,
         || false,
-        |file| one(file, &stdin_name, check_only, resolver, &styles),
+        |file| one(file, &stdin_name, check_only, diff, resolver, &styles),
     );
-    let (mut failed, mut changed) = (false, false);
+    let (mut failed, mut changed) = (false, 0);
     let mut written = Ok(());
     for done in done {
         let done = done?;
         failed |= done.failed;
-        changed |= done.changed;
+        changed += usize::from(done.changed);
         if written.is_ok() {
             written = emit(&done, &mut out);
         }
@@ -109,10 +112,18 @@ pub(crate) fn run(
     if written.is_ok() {
         written = out.flush();
     }
+    if diff && changed > 0 {
+        let files = messages::count("summary.files", changed);
+        let _ = writeln!(
+            io::stderr(),
+            "{}",
+            messages::fill("summary.would-format", &[("files", &files)])
+        );
+    }
     // A reader that has gone, as with `| head`, wants no more output: the verdict so far stands.
     match written {
         Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(write_error(e)),
-        _ => Ok(u8::from(failed || (check_only && changed))),
+        _ => Ok(u8::from(failed || (check_only && changed > 0))),
     }
 }
 
@@ -149,6 +160,7 @@ fn one(
     file: &OsString,
     stdin_name: &OsString,
     check_only: bool,
+    diff: bool,
     resolver: &Mutex<Resolver>,
     styles: &editorconfig::Cache,
 ) -> Result<Done, String> {
@@ -199,8 +211,12 @@ fn one(
     if stdin && !check_only {
         done.out = formatted;
     } else if formatted != text {
-        drop(text);
         done.changed = true;
+        if diff {
+            (done.out, done.problems) = crate::diff::unified(&name, &text, &formatted);
+            return Ok(done);
+        }
+        drop(text);
         if check_only {
             done.out = format!("{name}\n");
         } else if let Err(message) = write_atomically(path, &formatted) {

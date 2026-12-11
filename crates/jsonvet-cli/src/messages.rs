@@ -199,6 +199,10 @@ const ENGLISH: &[(&str, &str)] = &[
     ),
     ("error.unsafe-fixes", "--unsafe-fixes needs --fix"),
     (
+        "error.diff-options",
+        "--diff prints text only, so --format and --max-warnings cannot be combined with it",
+    ),
+    (
         "error.lsp-option",
         "`jsonvet lsp` takes only `--stdio`, `--help` and `--version`, not `{option}`",
     ),
@@ -328,6 +332,16 @@ const ENGLISH: &[(&str, &str)] = &[
     ("summary.problems.one", "{count} problem"),
     ("summary.problems.other", "{count} problems"),
     ("summary.fixed", "fixed {problems} in {files}"),
+    ("summary.would-fix", "would fix {problems} in {files}"),
+    ("summary.would-format", "would reformat {files}"),
+    (
+        "diff.byte-order-mark",
+        "{file}: the diff removes a byte order mark, which it cannot show",
+    ),
+    (
+        "diff.line-endings",
+        "{file}: the diff changes line endings, which it cannot show",
+    ),
     (
         "fmt.input-too-large",
         "not formatted: the file is over 512 MiB",
@@ -817,6 +831,7 @@ mod tests {
         let sources = [
             include_str!("args.rs"),
             include_str!("catalog.rs"),
+            include_str!("diff.rs"),
             include_str!("lib.rs"),
             include_str!("inspect.rs"),
             include_str!("lsp.rs"),
@@ -833,6 +848,7 @@ mod tests {
             "catalog.",
             "config.",
             "defaults.",
+            "diff.",
             "error.",
             "explain",
             "fmt.",
