@@ -80,6 +80,10 @@ breaking public contract.
   deeper than the pattern. `{a,b}` alternates, and `**` inside a name, as in `bucket/**.json`,
   means `*`. Patterns without `/` still match the file name at any depth, and the first matching
   entry still wins ([SchemaStore catalog](docs/usage.md#schemastore-catalog)).
+- Remote schemas: notes, reports and logs show a schema URL without its query, fragment or user
+  name. A run downloads at most 32, the cache drops entries not downloaded for four weeks, `:443`
+  matches a prefix without a port, `..;`, `%25` and `%00` never match, and a path-relative
+  redirect is refused as such ([Remote schemas](docs/usage.md#remote-schemas)).
 
 ## [4.1.1] - 2026-12-01
 

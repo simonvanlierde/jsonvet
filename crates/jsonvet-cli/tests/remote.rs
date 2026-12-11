@@ -217,6 +217,30 @@ fn an_unusable_remote_schema_is_a_note() {
 }
 
 #[test]
+fn notes_and_reports_show_a_schema_url_without_its_query() {
+    let path = setup(Some(OWN_CONFIG));
+    let url = format!("{SCHEMA}?token=SECRET123");
+    seed(&path, &url, r#"{"type": 12}"#, true);
+    std::fs::write(
+        path.join("project/server.json"),
+        format!(r#"{{"$schema":"{url}"}}"#),
+    )
+    .expect("document");
+    for format in ["text", "json", "sarif"] {
+        let result = run(&path, &["--format", format, "server.json"]);
+        assert!(result.status.success(), "{result:?}");
+        let (stdout, stderr) = (text(&result.stdout), text(&result.stderr));
+        assert!(
+            stderr.contains(&format!("$schema {SCHEMA} cannot be used")),
+            "{stderr}"
+        );
+        assert!(!stdout.contains("SECRET123"), "{format}: {stdout}");
+        assert!(!stderr.contains("SECRET123"), "{format}: {stderr}");
+    }
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
 fn a_document_selected_schema_does_not_quote_its_contents_in_diagnostics() {
     let path = setup(Some(OWN_CONFIG));
     for (schema, code) in [

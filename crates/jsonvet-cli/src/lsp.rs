@@ -387,6 +387,7 @@ struct Downloads {
     queue: Option<mpsc::Sender<Event>>,
     worker: OnceCell<DownloadWorker>,
     reported_start_error: Cell<bool>,
+    reported_limit: Cell<bool>,
     /// Only accepted URLs count as tried. A full queue can turn a URL away temporarily.
     tried: RefCell<std::collections::HashSet<String>>,
 }
@@ -413,6 +414,18 @@ impl Downloads {
     ) -> bool {
         let mut tried = self.tried.borrow_mut();
         if tried.contains(url) {
+            return true;
+        }
+        if tried.len() >= crate::catalog::MAX_REMOTE_DOWNLOADS {
+            // Counted as tried, so no document waits on a retry. The log says so once.
+            if let Some(queue) = &self.queue
+                && !self.reported_limit.replace(true)
+            {
+                let _ = queue.send(Event::Downloaded {
+                    url: url.to_owned(),
+                    result: Err(crate::catalog::remote_limit()),
+                });
+            }
             return true;
         }
         let worker = self.worker.get().or_else(|| {
@@ -549,6 +562,7 @@ fn after_download<'a>(
 ) -> impl Iterator<Item = Message> + 'a {
     let refreshed = result.is_ok();
     let log = result.err().map(|error| {
+        let url = crate::catalog::shown_url(url);
         let message = messages::fill("remote.download", &[("url", &url), ("error", &error)]);
         Message::Notification(Notification::new(
             "window/logMessage".to_owned(),
@@ -4844,6 +4858,26 @@ mod tests {
             matches!(events.recv_timeout(std::time::Duration::from_secs(5)),
             Ok(super::Event::Downloaded { url: fetched, result: Ok(()) }) if fetched == url)
         );
+    }
+
+    #[test]
+    fn a_session_downloads_at_most_a_fixed_number_of_remote_schemas() {
+        let (queue, events) = std::sync::mpsc::channel();
+        let downloads = super::Downloads {
+            queue: Some(queue),
+            ..super::Downloads::default()
+        };
+        downloads.tried.borrow_mut().extend(
+            (0..crate::catalog::MAX_REMOTE_DOWNLOADS).map(|i| format!("https://example.test/{i}")),
+        );
+        let unstarted = |_| Err(std::io::Error::other("no worker past the cap"));
+        for url in ["https://example.test/a", "https://example.test/b"] {
+            assert!(downloads.start_with(url, unstarted), "{url}");
+        }
+        assert!(matches!(events.try_recv(),
+            Ok(super::Event::Downloaded { url, result: Err(error) })
+            if url == "https://example.test/a" && error.contains("at most 32")));
+        assert!(events.try_recv().is_err());
     }
 
     #[test]
