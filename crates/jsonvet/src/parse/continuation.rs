@@ -87,7 +87,7 @@ pub(super) fn append<'a>(
                         }
                         problems.push(failure.clone());
                     }
-                    at = if guessed_key && state == State::Colon {
+                    at = if guessed_key && state == State::Colon && token_start.is_some() {
                         Resume {
                             state: State::AfterValue,
                             value_end: guess_from,

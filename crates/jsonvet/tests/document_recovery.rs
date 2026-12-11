@@ -245,6 +245,24 @@ fn unmatched_closers_cannot_search_the_whole_stack_indefinitely() {
 }
 
 #[test]
+fn a_forbidden_comment_before_a_guessed_keys_colon_does_not_end_recovery() {
+    for dialect in [Dialect::Json, Dialect::IJson] {
+        for text in [
+            "{\"a\": 1 /*x*/ \"b\" /*y*/ : ?}",
+            "{\"a\": 1 /*x*/ \"b\" //y\n : ?}",
+        ] {
+            let later = after_first(text, &Config::new(dialect), 100);
+            let offsets: Vec<_> = later.iter().map(Problem::offset).collect();
+            assert_eq!(
+                offsets,
+                [text.rfind('?').expect("independent error")],
+                "{dialect:?} {text:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn trivia_findings_after_a_missing_comma_are_still_from_the_first_pass() {
     let text = "{\"a\":1,\r\n\"b\":2 \n\"c\":3,\"d\":?}";
     let config = Config::new(Dialect::Json).rule(Rule::MixedLineEndings, Severity::Warning);
