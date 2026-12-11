@@ -907,7 +907,10 @@ fn remote_prefixes(
             crate::catalog::remote_prefix(text).ok_or_else(|| {
                 at(
                     start,
-                    &messages::fill("config.remote-schemas-url", &[("url", &text)]),
+                    &messages::fill(
+                        "config.remote-schemas-url",
+                        &[("url", &crate::catalog::shown_url(text))],
+                    ),
                 )
             })
         })
