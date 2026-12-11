@@ -5,7 +5,7 @@ import { posix, resolve } from "node:path";
 import { after, test } from "node:test";
 import { decode } from "../../playground/share.mjs";
 import { policy, scriptHashes } from "./csp-hash.mjs";
-import { anchorsOf, NAV, pageOf, QUICK_START, REPO, ROOT, ruleIds, SITE, slugger, sources } from "./lib.mjs";
+import { anchorsOf, NAV, pageOf, QUICK_START, REPO, ROOT, ruleIds, SITE, sources } from "./lib.mjs";
 import { shown } from "./matrix.mjs";
 
 // The site as deployed, built into a folder of its own (DOCS_OUT), so a test never touches ../../site.
@@ -42,14 +42,9 @@ const ids = (text) => {
 const descriptionOf = (page) => html[page].match(/<meta name="description" content="([^"]*)"/)[1];
 
 test("anchors match GitHub's", () => {
-  const slug = slugger();
-  assert.equal(slug("Rules and severities"), "rules-and-severities");
-  assert.equal(slug("Known differences from 1.4"), "known-differences-from-14");
-  assert.equal(slug("--schema"), "--schema");
-  assert.equal(slug("normalize-json5"), "normalize-json5");
-  assert.equal(slug("JSON"), "json");
-  assert.equal(slug("JSON"), "json-1");
-  assert.equal(slug("json-1"), "json-1-1");
+  assert.ok(anchorsOf("docs/usage.md").has("rules-and-severities"));
+  for (const anchor of ["known-differences-from-14", "--schema"])
+    assert.ok(anchorsOf("docs/design.md").has(anchor), anchor);
 });
 
 test("every address of the old pages still serves a page, as a file", () => {

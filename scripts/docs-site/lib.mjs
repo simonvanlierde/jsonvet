@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { posix, resolve } from "node:path";
+import GithubSlugger from "github-slugger";
 import { Marked, Parser } from "marked";
 
 // Pages are bundled before they run, so this is not relative to the file: the build runs in
@@ -62,35 +63,15 @@ const toText = (tokens) => {
 export const esc = (text) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** GitHub's heading anchors (github-slugger): lower case, punctuation but `-` and `_` dropped,
- * spaces to `-`, and a repeat gets `-1`, `-2` and so on. */
-export function slugger() {
-  const seen = new Map();
-  return (text) => {
-    const base = text
-      .toLowerCase()
-      .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
-      .replace(/ /g, "-");
-    let slug = base;
-    while (seen.has(slug)) {
-      const n = seen.get(base) + 1;
-      seen.set(base, n);
-      slug = `${base}-${n}`;
-    }
-    seen.set(slug, 0);
-    return slug;
-  };
-}
-
 /** The anchors GitHub gives a Markdown file's headings. */
 export function anchorsOf(file) {
-  const slug = slugger();
+  const slugs = new GithubSlugger();
   const marked = new Marked();
   return new Set(
     marked
       .lexer(readFileSync(resolve(ROOT, file), "utf8"))
       .filter((t) => t.type === "heading")
-      .map((t) => slug(toText(t.tokens))),
+      .map((t) => slugs.slug(toText(t.tokens))),
   );
 }
 
