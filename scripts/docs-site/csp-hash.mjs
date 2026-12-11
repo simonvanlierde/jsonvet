@@ -13,25 +13,33 @@ import { fileURLToPath } from "node:url";
 // A script with a `src` is the site's own file, which 'self' covers. A data block is not run.
 const INLINE = /<script(?![^>]*\ssrc=)([^>]*)>([\s\S]*?)<\/script>/g;
 const DATA = /\stype="(?:application\/json|application\/ld\+json|importmap)"/;
+// A `<style>` element's text, and a `style` attribute's value (Starlight's `--depth`, icon sizes).
+const STYLES = /<style[^>]*>([\s\S]*?)<\/style>|\sstyle="([^"]*)"/g;
+const sha256 = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
 
 /** The sha256 source expressions of a page's inline scripts, each once. */
 export function scriptHashes(html) {
   const hashes = new Set();
-  for (const [, attrs, code] of html.matchAll(INLINE))
-    if (!DATA.test(attrs)) hashes.add(`'sha256-${createHash("sha256").update(code).digest("base64")}'`);
+  for (const [, attrs, code] of html.matchAll(INLINE)) if (!DATA.test(attrs)) hashes.add(sha256(code));
   return [...hashes].sort();
+}
+
+/** The sha256 source expressions of a page's inline styles, elements and attributes, each once. */
+export function styleHashes(html) {
+  return [...new Set([...html.matchAll(STYLES)].map(([, element, attribute]) => sha256(element ?? attribute)))].sort();
 }
 
 /**
  * The docs pages' policy. Pagefind (the search) needs `connect-src 'self'` for its index and
- * 'wasm-unsafe-eval' for its WebAssembly; Astro and Starlight set `style` attributes, so styles may
- * be inline. Nothing is loaded from another origin.
+ * 'wasm-unsafe-eval' for its WebAssembly. Astro and Starlight set `style` attributes, which a hash
+ * covers only with 'unsafe-hashes'; each distinct value is listed. Nothing is loaded from another
+ * origin.
  */
 export function policy(html) {
   return [
     "default-src 'none'",
     `script-src 'self' 'wasm-unsafe-eval' ${scriptHashes(html).join(" ")}`.trim(),
-    "style-src 'self' 'unsafe-inline'",
+    `style-src 'self' 'unsafe-hashes' ${styleHashes(html).join(" ")}`.trim(),
     "img-src 'self' data:",
     "font-src 'self'",
     "connect-src 'self'",

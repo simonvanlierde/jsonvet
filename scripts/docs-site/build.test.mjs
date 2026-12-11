@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } 
 import { posix, resolve } from "node:path";
 import { after, test } from "node:test";
 import { decode } from "../../playground/share.mjs";
-import { policy, scriptHashes } from "./csp-hash.mjs";
+import { policy, scriptHashes, styleHashes } from "./csp-hash.mjs";
 import { anchorsOf, NAV, pageOf, QUICK_START, REPO, ROOT, ruleIds, SITE, sources } from "./lib.mjs";
 import { shown } from "./matrix.mjs";
 
@@ -138,12 +138,17 @@ test("ids are unique on each page", () => {
 
 // What the policy is for: a page may include inline script only if its hash is in the policy, and
 // nothing may come from another origin.
-const SOURCE = /^(?:'self'|'none'|'unsafe-inline'|'wasm-unsafe-eval'|data:|'sha256-[A-Za-z0-9+/]+=*')$/;
+const SOURCE = /^(?:'self'|'none'|'unsafe-hashes'|'wasm-unsafe-eval'|data:|'sha256-[A-Za-z0-9+/]+=*')$/;
 const policyOf = (text) => text.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/)?.[1];
 /** The inline scripts of a page that its policy does not allow. */
 const unhashed = (text) => {
   const allowed = new Set((policyOf(text)?.match(/script-src ([^;]*)/)?.[1] ?? "").split(" "));
   return scriptHashes(text).filter((h) => !allowed.has(h));
+};
+/** The inline styles, elements and attributes, of a page that its policy does not allow. */
+const unhashedStyles = (text) => {
+  const allowed = new Set((policyOf(text)?.match(/style-src ([^;]*)/)?.[1] ?? "").split(" "));
+  return styleHashes(text).filter((h) => !allowed.has(h));
 };
 
 test("the CSP check sees an inline script that is not hashed", () => {
@@ -156,19 +161,29 @@ test("the CSP check sees an inline script that is not hashed", () => {
   assert.equal(unhashed(policed.replace("one()", "one( )")).length, 1);
 });
 
-test("every inline script of a docs page is hashed in its CSP, and nothing comes from another origin", () => {
+test("the CSP check sees an inline style that is not hashed", () => {
+  const page = '<meta charset="utf-8"><style>a{}</style><b style="--depth: 0;"></b><i style="--depth: 0;"></i>';
+  assert.equal(styleHashes(page).length, 2);
+  const policed = `<meta http-equiv="Content-Security-Policy" content="${policy(page)}">${page}`;
+  assert.deepEqual(unhashedStyles(policed), []);
+  assert.equal(unhashedStyles(`${policed}<u style="padding: 0"></u>`).length, 1);
+  assert.equal(unhashedStyles(`${policed}<style>b{}</style>`).length, 1);
+});
+
+test("every inline script and style of a docs page is hashed in its CSP, and nothing comes from another origin", () => {
   let inline = 0;
   for (const [path, text] of Object.entries(html)) {
     const csp = policyOf(text);
     assert.ok(csp, `${path}: a policy`);
     assert.match(csp, /^default-src 'none'; script-src 'self' 'wasm-unsafe-eval'/, path);
     assert.deepEqual(unhashed(text), [], `${path}: an inline script is not in the policy`);
+    assert.deepEqual(unhashedStyles(text), [], `${path}: an inline style is not in the policy`);
+    assert.match(csp, /; style-src 'self' 'unsafe-hashes' 'sha256-/, path);
     inline += scriptHashes(text).length;
     // Every source is the site itself, a hash or one of the few keywords: no host, no `*`.
     for (const directive of csp.split("; ")) {
       const [name, ...sources] = directive.split(" ");
       for (const s of sources) assert.match(s, SOURCE, `${path}: ${name} ${s}`);
-      if (name === "script-src") assert.ok(!sources.includes("'unsafe-inline'"), `${path}: script-src`);
     }
     assert.ok(csp.includes("connect-src 'self'") && csp.includes("base-uri 'none'"), path);
     // The policy cannot hash an event handler attribute.
