@@ -66,6 +66,13 @@ breaking public contract.
 
 ### Fixed
 
+- `jsonvet fmt` reads every config file before it writes any file. An error in one config file
+  used to stop the run with exit 2 only after the other files had been rewritten, and nothing
+  named them ([Configuration file](docs/usage.md#configuration-file)).
+- `--fix` and `jsonvet fmt` refuse a file you cannot write, such as mode 0464 owned by you, with
+  "the file is read-only". Only a file no one could write was refused; the rename replaced the
+  rest ([Options](docs/format.md#options)).
+- The unknown-key error for a config file lists `remote-schemas` among the keys it expects.
 - Key sorting leaves a file unchanged if it could move a suppression away from the problem
   it hides or make it hide a different one ([sort-keys](docs/format.md#sort-keys)).
 - `jsonvet fmt` and the language server now read `.editorconfig` sections whose glob holds a

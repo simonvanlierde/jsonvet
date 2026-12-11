@@ -263,7 +263,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ),
     (
         "config.unknown-key",
-        "unknown key `{key}`{hint}; expected rules, per-file-rules, per-file-format, dialects, exclude, schemas or format",
+        "unknown key `{key}`{hint}; expected one of {keys}",
     ),
     ("config.format-type", "`format` must be a table"),
     (

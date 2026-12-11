@@ -82,10 +82,11 @@ Rules:
 
 jsonvet writes a temporary file in the same folder, gives it the file's permissions, and renames
 it over the file, so a crash leaves the old text or the new one. A symlink is followed and stays
-a link. A read-only file is not changed and fails the run with an error. The new file keeps the
-mode of the old one, and its owner and group where the process may set them: root keeps both,
-and another member of the file's group keeps the group. Extended attributes are lost. The rename
-replaces the file, so other hard links to it keep the old content.
+a link. A file you cannot write is not changed and fails the run with an error, even where its
+group or others may write it. The new file keeps the mode of the old one, and its owner and group
+where the process may set them: root keeps both, and another member of the file's group keeps
+the group. Extended attributes are lost. The rename replaces the file, so other hard links to it
+keep the old content.
 
 With standard input, `--fix` prints the fixed text to standard output and the problems left to
 standard error, so `jsonvet --fix --stdin-filename x.json < x.json > fixed.json` works. A text it
@@ -420,7 +421,8 @@ applies. An error in your config stops the run, even with a schema override.
 
 A config file that is not a regular file is skipped, and one may hold at most 16 MB. An error in
 a symlinked config file names its line and column, but not the key or value. An unknown key is a
-usage error that names the closest known one.
+usage error that names the closest known one. With `--fix` and `jsonvet fmt`, every config file
+is read before any file is written, so an error in one leaves every file as it was.
 
 ```toml
 [rules]
