@@ -15,6 +15,7 @@ use jsonvet::{Config, Dialect, Problem, Report, Severity};
 
 mod args;
 mod catalog;
+mod diff;
 mod editorconfig;
 mod format;
 mod frame;
@@ -318,7 +319,14 @@ fn run_checked(
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let files = expand(args.files, &resolver, threads)?;
     if let Some(check_only) = args.fmt {
-        return format::run(&files, check_only, args.stdin_filename, &resolver, out);
+        return format::run(
+            &files,
+            check_only,
+            args.diff,
+            args.stdin_filename,
+            &resolver,
+            out,
+        );
     }
     let schemas = Schemas::requiring_files(args.require_schema_files);
     let load = |path: &Path, quiet| {
@@ -350,6 +358,9 @@ fn run_checked(
     // Every config file, and every schema one names, is read before any file is checked, so a
     // bad one stops the run at once.
     let files = jobs(files, &shown, &settings_for, args.schema.as_deref(), &load)?;
+    if args.diff {
+        return preview(&files, &shown, args.unsafe_fixes, threads, out);
+    }
     let remote = lock(&resolver).remote_schemas()?;
     let url_marker = (!remote.is_empty()).then_some("$schema");
     let mut catalog = (args.schema_catalog || url_marker.is_some())
@@ -475,6 +486,34 @@ fn run_checked(
         }
     }
     Ok(code)
+}
+
+/// `--diff`: print what `--fix` would change in `files` as unified diffs to `out`, a chunk at a
+/// time, and write nothing. Nothing is checked, so no schema is used or downloaded. 1 when a
+/// file would change or cannot be read.
+fn preview(
+    files: &[Job],
+    shown: &(impl Fn(&OsStr) -> OsString + Sync),
+    unsafe_fixes: bool,
+    threads: usize,
+    mut out: impl Write,
+) -> Result<u8, String> {
+    let mut run = FixRun {
+        diff: true,
+        ..FixRun::default()
+    };
+    let (mut rest, mut ahead) = (files, Vec::new());
+    let mut written = Ok(());
+    while !rest.is_empty() && written.is_ok() {
+        let mut texts = take_chunk(&mut ahead, rest, None, threads, &|_, _| false);
+        let chunk;
+        (chunk, rest) = rest.split_at(texts.len());
+        fix_chunk(chunk, &mut texts, shown, unsafe_fixes, threads, &mut run);
+        written = run.preview(chunk, &texts, shown, &mut out);
+    }
+    let written = written.and(run.finish(true, &mut out));
+    conclude(written, &Counts::default(), None)?;
+    Ok(u8::from(run.files > 0 || run.failed))
 }
 
 /// A file's report and its schema errors.
@@ -882,13 +921,21 @@ fn lock<T>(cache: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// What `--fix` did over the whole run.
+/// What `--fix` did over the whole run, or with `--diff`, would do.
 #[derive(Default)]
 struct FixRun {
     problems: usize,
     files: usize,
     /// Standard input as it is after the fixes, for standard output.
     stdin: Option<String>,
+    /// `--diff`: the fixed texts are shown as diffs, and not written.
+    diff: bool,
+    /// The diffs of the files fixed so far and not yet printed, in order.
+    diffs: String,
+    /// The lines for standard error on edits the diffs cannot show, not yet printed.
+    notes: Vec<String>,
+    /// With `diff`, whether a file could not be read.
+    failed: bool,
 }
 
 impl FixRun {
@@ -906,11 +953,39 @@ impl FixRun {
         counted.and(text)
     }
 
+    /// Print the diffs of `chunk` so far to `out`, and to standard error why each file of it that
+    /// could not be read could not.
+    fn preview(
+        &mut self,
+        chunk: &[Job],
+        texts: &[(Result<String, String>, bool)],
+        shown: &impl Fn(&OsStr) -> OsString,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        for ((_, file), (text, _)) in chunk.iter().zip(texts) {
+            if let Err(message) = text {
+                self.failed = true;
+                let name = output::printable(&shown(file).to_string_lossy());
+                writeln!(io::stderr(), "{name}: {message}")?;
+            }
+        }
+        for note in self.notes.drain(..) {
+            writeln!(io::stderr(), "{note}")?;
+        }
+        out.write_all(std::mem::take(&mut self.diffs).as_bytes())?;
+        out.flush()
+    }
+
     /// Such as `fixed 3 problems in 2 files`, or `None` when nothing was fixed.
     fn summary(&self) -> Option<String> {
+        let id = if self.diff {
+            "summary.would-fix"
+        } else {
+            "summary.fixed"
+        };
         (self.problems > 0).then(|| {
             messages::fill(
-                "summary.fixed",
+                id,
                 &[
                     (
                         "problems",
@@ -946,10 +1021,13 @@ fn fix_chunk(
                 Ok(fixed) => fixed,
                 Err(problems) => return Some(Err(problems)),
             };
-            let saved = if file == STDIN {
-                Ok(())
+            let saved = if run.diff {
+                let name = output::printable(&name.to_string_lossy());
+                Ok(Some(diff::unified(&name, text, &fixed.text)))
+            } else if file == STDIN {
+                Ok(None)
             } else {
-                write_atomically(Path::new(file), &fixed.text)
+                write_atomically(Path::new(file), &fixed.text).map(|()| None)
             };
             Some(Ok((fixed, saved)))
         },
@@ -969,7 +1047,13 @@ fn fix_chunk(
             }
         };
         match done {
-            Some((fixed, Ok(()))) => {
+            Some((fixed, Ok(Some((diff, notes))))) => {
+                run.problems += fixed.fixes.len();
+                run.files += 1;
+                run.diffs.push_str(&diff);
+                run.notes.extend(notes);
+            }
+            Some((fixed, Ok(None))) => {
                 run.problems += fixed.fixes.len();
                 run.files += 1;
                 entry.0 = Ok(fixed.text);
@@ -980,6 +1064,7 @@ fn fix_chunk(
             None => {}
         }
         if file == STDIN
+            && !run.diff
             && let Ok(text) = &entry.0
         {
             run.stdin = Some(text.clone());

@@ -17,6 +17,9 @@ breaking public contract.
 
 ### Added
 
+- `jsonvet --diff` and `jsonvet fmt --diff` print what `--fix` or `fmt` would change as a unified
+  diff that `patch -p0` applies, and write nothing. They exit 1 when a file would change
+  ([Preview fixes](docs/usage.md#preview-fixes), [formatting](docs/format.md#options), ADR 0024).
 - `jsonvet --inspect FILE` shows whether jsonvet discovers or excludes a file, and which
   dialect and schema it would use. It makes no writes or network requests
   ([Inspect a file](docs/usage.md#inspect-a-file)).

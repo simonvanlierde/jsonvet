@@ -56,6 +56,8 @@ ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 globset = "0.4.22"
 # `.editorconfig` for `jsonvet fmt`: sections, globs, `root` and `unset` as the spec has them.
 ec4rs = { version = "1.2.0", default-features = false, features = ["allow-empty-values"] }
+# `--diff`: the line diff. insta already locks it for the tests.
+similar = { version = "2.7.0", default-features = false, features = ["text"] }
 
 # O_NONBLOCK, so opening a FIFO does not wait for a writer. getrandom already builds it.
 [target."cfg(unix)".dependencies]

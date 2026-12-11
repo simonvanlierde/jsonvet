@@ -12,7 +12,8 @@ To get started, see [how to install jsonvet](../README.md#quick-start).
 - `--error RULE`, `--warn RULE` and `--ignore RULE` set a [rule's severity](#rules-and-severities).
   `--max-warnings N` fails when warnings exceed that count.
 - `--fix` applies safe fixes in place and reports what is left. Add `--unsafe-fixes` to allow
-  dropping duplicate keys.
+  dropping duplicate keys. `--diff` [shows those fixes as a diff](#preview-fixes) and writes
+  nothing.
 - `--format text|sarif|json|jsonl|gitlab` writes text lines by default, or a SARIF 2.1.0, JSON,
   [JSON Lines](#json-lines) or [GitLab Code Quality](#gitlab-code-quality) report.
   `--color auto|always|never` controls color in text output. See [Output](#output).
@@ -31,7 +32,8 @@ To get started, see [how to install jsonvet](../README.md#quick-start).
   [language server for editors](editors.md).
 
 `jsonvet --help` prints the same list with more detail. `jsonvet fmt` also takes `--check`, which
-lists the files that would change and writes nothing ([formatting](format.md)).
+lists the files that would change and writes nothing, and `--diff`, which shows the changes
+([formatting](format.md)).
 
 ## Inspect a file
 
@@ -91,6 +93,29 @@ keep the old content.
 With standard input, `--fix` prints the fixed text to standard output and the problems left to
 standard error, so `jsonvet --fix --stdin-filename x.json < x.json > fixed.json` works. A text it
 cannot fix comes back as it was.
+
+### Preview fixes
+
+`--diff` prints what `--fix` would change as a unified diff on standard output, and writes
+nothing. It needs no `--fix`, and takes `--unsafe-fixes`. The diff comes from the same fixes
+`--fix` writes, so `patch -p0` makes the same bytes:
+
+```bash
+jsonvet --diff config/ > fixes.diff
+patch -p0 < fixes.diff
+```
+
+- Each file that would change gets `--- name` and `+++ name` lines and its hunks, with three
+  lines of context. A file with nothing to fix prints nothing, as does a file jsonvet leaves as it
+  is, such as one with a missing comma.
+- With `-`, the diff takes the place of the fixed text.
+- Standard error gets one line for each file that cannot be read, a count such as
+  `would fix 3 problems in 2 files`, and a note for each removed byte order mark or changed line
+  ending, which a diff prints but no one can see.
+- The problems left are not reported: run without `--diff` for them.
+- Exit status: 0 when no file would change, 1 when one would or cannot be read, and 2 for a
+  usage error. `--format` other than `text`, `--max-warnings` and `--inspect` are usage errors
+  with `--diff`.
 
 In a pre-commit or prek hook, add `args: [--fix]`. The hook changes the files and fails that
 run, so you review the change and commit again. In an existing config, add the repository entry
