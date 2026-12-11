@@ -24,6 +24,9 @@ breaking public contract.
 
 ### Added
 
+- `jsonvet --diff` and `jsonvet fmt --diff` print what `--fix` or `fmt` would change as a unified
+  diff that `patch -p0` applies, and write nothing. They exit 1 when a file would change
+  ([Preview fixes](docs/usage.md#preview-fixes), [formatting](docs/format.md#options), ADR 0024).
 - `jsonvet --inspect FILE` shows whether jsonvet discovers or excludes a file, and which
   dialect and schema it would use. It makes no writes or network requests
   ([Inspect a file](docs/usage.md#inspect-a-file)).
@@ -56,6 +59,11 @@ breaking public contract.
   everything is resolved on demand. Code actions on the same text reuse the first one's scan, so
   a second request on a large file costs about a quarter less, or almost nothing when the editor
   resolves fixing everything on demand.
+- The language server keeps the compiled local schemas of open files until the schema file or
+  the config file that applies to it changes, so an edit no longer reads and compiles the
+  document's `$schema` again. With an 84 KB SchemaStore schema, each edit costs 0.6 million instructions instead of
+  23 million. The first code action on new text reuses the config and problems the diagnostics
+  found, and resolving "fix all" reuses that text's fixes.
 - I-JSON strings with text past ASCII check faster: the check looks ahead for a raw
   noncharacter instead of stopping at every such byte. CJK text is 55% faster, strings.json 8 to
   9% and twitter.json 11%; other dialects are unchanged.

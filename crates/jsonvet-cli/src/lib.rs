@@ -15,6 +15,7 @@ use jsonvet::{Config, Dialect, Problem, Report, Severity};
 
 mod args;
 mod catalog;
+mod diff;
 mod editorconfig;
 mod format;
 mod frame;
@@ -35,7 +36,7 @@ use args::{Command, STDIN};
 use output::{Format, Look, Printer};
 use schema::Schema;
 use schema::select::{
-    Job, OwnSchemaFile, Schemas, SelectedSchema, check_own_schema, jobs, with_schema,
+    Job, KeptSchemas, OwnSchemaFile, Schemas, SelectedSchema, check_own_schema, jobs, with_schema,
 };
 use settings::{Resolver, Settings};
 use write::write_atomically;
@@ -318,7 +319,14 @@ fn run_checked(
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let files = expand(args.files, &resolver, threads)?;
     if let Some(check_only) = args.fmt {
-        return format::run(&files, check_only, args.stdin_filename, &resolver, out);
+        return format::run(
+            &files,
+            check_only,
+            args.diff,
+            args.stdin_filename,
+            &resolver,
+            out,
+        );
     }
     let schemas = Schemas::requiring_files(args.require_schema_files);
     let load = |path: &Path, quiet| {
@@ -350,6 +358,9 @@ fn run_checked(
     // Every config file, and every schema one names, is read before any file is checked, so a
     // bad one stops the run at once.
     let files = jobs(files, &shown, &settings_for, args.schema.as_deref(), &load)?;
+    if args.diff {
+        return preview(&files, &shown, args.unsafe_fixes, threads, out);
+    }
     let remote = lock(&resolver).remote_schemas()?;
     let url_marker = (!remote.is_empty()).then_some("$schema");
     let mut catalog = (args.schema_catalog || url_marker.is_some())
@@ -475,6 +486,34 @@ fn run_checked(
         }
     }
     Ok(code)
+}
+
+/// `--diff`: print what `--fix` would change in `files` as unified diffs to `out`, a chunk at a
+/// time, and write nothing. Nothing is checked, so no schema is used or downloaded. 1 when a
+/// file would change or cannot be read.
+fn preview(
+    files: &[Job],
+    shown: &(impl Fn(&OsStr) -> OsString + Sync),
+    unsafe_fixes: bool,
+    threads: usize,
+    mut out: impl Write,
+) -> Result<u8, String> {
+    let mut run = FixRun {
+        diff: true,
+        ..FixRun::default()
+    };
+    let (mut rest, mut ahead) = (files, Vec::new());
+    let mut written = Ok(());
+    while !rest.is_empty() && written.is_ok() {
+        let mut texts = take_chunk(&mut ahead, rest, None, threads, &|_, _| false);
+        let chunk;
+        (chunk, rest) = rest.split_at(texts.len());
+        fix_chunk(chunk, &mut texts, shown, unsafe_fixes, threads, &mut run);
+        written = run.preview(chunk, &texts, shown, &mut out);
+    }
+    let written = written.and(run.finish(true, &mut out));
+    conclude(written, &Counts::default(), None)?;
+    Ok(u8::from(run.files > 0 || run.failed))
 }
 
 /// A file's report and its schema errors.
@@ -882,13 +921,21 @@ fn lock<T>(cache: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// What `--fix` did over the whole run.
+/// What `--fix` did over the whole run, or with `--diff`, would do.
 #[derive(Default)]
 struct FixRun {
     problems: usize,
     files: usize,
     /// Standard input as it is after the fixes, for standard output.
     stdin: Option<String>,
+    /// `--diff`: the fixed texts are shown as diffs, and not written.
+    diff: bool,
+    /// The diffs of the files fixed so far and not yet printed, in order.
+    diffs: String,
+    /// The lines for standard error on edits the diffs cannot show, not yet printed.
+    notes: Vec<String>,
+    /// With `diff`, whether a file could not be read.
+    failed: bool,
 }
 
 impl FixRun {
@@ -906,11 +953,39 @@ impl FixRun {
         counted.and(text)
     }
 
+    /// Print the diffs of `chunk` so far to `out`, and to standard error why each file of it that
+    /// could not be read could not.
+    fn preview(
+        &mut self,
+        chunk: &[Job],
+        texts: &[(Result<String, String>, bool)],
+        shown: &impl Fn(&OsStr) -> OsString,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        for ((_, file), (text, _)) in chunk.iter().zip(texts) {
+            if let Err(message) = text {
+                self.failed = true;
+                let name = output::printable(&shown(file).to_string_lossy());
+                writeln!(io::stderr(), "{name}: {message}")?;
+            }
+        }
+        for note in self.notes.drain(..) {
+            writeln!(io::stderr(), "{note}")?;
+        }
+        out.write_all(std::mem::take(&mut self.diffs).as_bytes())?;
+        out.flush()
+    }
+
     /// Such as `fixed 3 problems in 2 files`, or `None` when nothing was fixed.
     fn summary(&self) -> Option<String> {
+        let id = if self.diff {
+            "summary.would-fix"
+        } else {
+            "summary.fixed"
+        };
         (self.problems > 0).then(|| {
             messages::fill(
-                "summary.fixed",
+                id,
                 &[
                     (
                         "problems",
@@ -946,10 +1021,13 @@ fn fix_chunk(
                 Ok(fixed) => fixed,
                 Err(problems) => return Some(Err(problems)),
             };
-            let saved = if file == STDIN {
-                Ok(())
+            let saved = if run.diff {
+                let name = output::printable(&name.to_string_lossy());
+                Ok(Some(diff::unified(&name, text, &fixed.text)))
+            } else if file == STDIN {
+                Ok(None)
             } else {
-                write_atomically(Path::new(file), &fixed.text)
+                write_atomically(Path::new(file), &fixed.text).map(|()| None)
             };
             Some(Ok((fixed, saved)))
         },
@@ -969,7 +1047,13 @@ fn fix_chunk(
             }
         };
         match done {
-            Some((fixed, Ok(()))) => {
+            Some((fixed, Ok(Some((diff, notes))))) => {
+                run.problems += fixed.fixes.len();
+                run.files += 1;
+                run.diffs.push_str(&diff);
+                run.notes.extend(notes);
+            }
+            Some((fixed, Ok(None))) => {
                 run.problems += fixed.fixes.len();
                 run.files += 1;
                 entry.0 = Ok(fixed.text);
@@ -980,6 +1064,7 @@ fn fix_chunk(
             None => {}
         }
         if file == STDIN
+            && !run.diff
             && let Ok(text) = &entry.0
         {
             run.stdin = Some(text.clone());
@@ -1148,6 +1233,7 @@ enum EditorSource {
     Deferred {
         file: OwnSchemaFile,
         settings: Arc<Settings>,
+        kept: Arc<KeptSchemas>,
         schema: OnceCell<Option<schema::assistance::Assistance>>,
     },
 }
@@ -1159,6 +1245,7 @@ impl EditorSchema {
             EditorSource::Deferred {
                 file,
                 settings,
+                kept,
                 schema,
             } => schema
                 .get_or_init(|| {
@@ -1167,8 +1254,8 @@ impl EditorSchema {
                         return None;
                     }
                     let path = file.path();
-                    Schemas::default()
-                        .get(&path, true, |admit| {
+                    Schemas::for_editor(kept)
+                        .get_under(&path, true, settings, |admit| {
                             Schema::load(&path, settings, true, admit)
                         })
                         .ok()
@@ -1179,8 +1266,9 @@ impl EditorSchema {
     }
 }
 
-/// Check `text` as a run checks the file at `path`, and keep the schema for editor requests.
-/// `Err` is what ends such a run: a config file or schema that cannot be used.
+/// Check `text` as a run checks the file at `path`, with its checking config, and keep the schema
+/// for editor requests. Local schemas compiled before come from `kept`, unless their file
+/// changed. `Err` is what ends such a run: a config file or schema that cannot be used.
 /// `on_schema` receives local schema dependencies, including missing ones and failed loads.
 /// A `$schema` URL under a `remote-schemas` prefix is never downloaded here: its cached copy is
 /// used, and `on_remote` receives the selected URL and whether its cached copy is fresh.
@@ -1188,17 +1276,19 @@ fn check_file<'t>(
     path: &Path,
     text: &'t str,
     mut resolver: Resolver,
+    kept: &Arc<KeptSchemas>,
     on_schema: &impl Fn(&Path),
     on_remote: impl FnOnce(String, bool),
-) -> Result<(Checked<'t>, Option<EditorSchema>), String> {
+) -> Result<(Checked<'t>, Config, Option<EditorSchema>), String> {
     let remote = resolver.remote_schemas()?;
     let resolver = Mutex::new(resolver);
     let settings_for = |path: &Path| lock(&resolver).for_file(path);
-    let schemas = Schemas::for_editor();
+    let schemas = Schemas::for_editor(kept);
     let load = |path: &Path, quiet| {
         on_schema(path);
-        schemas.get(path, quiet, |admit| {
-            Schema::load(path, &*settings_for(path)?, quiet, admit)
+        let settings = settings_for(path)?;
+        schemas.get_under(path, quiet, &settings, |admit| {
+            Schema::load(path, &settings, quiet, admit)
         })
     };
     let root = |path: &Path| lock(&resolver).root(path);
@@ -1241,6 +1331,7 @@ fn check_file<'t>(
     };
     schemas.observe_missing(on_schema);
     schemas.over()?;
+    let config = settings.config_for(&name, text);
     let editor = selected.and_then(|selected| {
         let source = match selected {
             SelectedSchema::Ready(schema) => EditorSource::Ready(schema.assistance()),
@@ -1250,16 +1341,17 @@ fn check_file<'t>(
                 EditorSource::Deferred {
                     file,
                     settings: settings_for(&path).ok()?,
+                    kept: Arc::clone(kept),
                     schema: OnceCell::new(),
                 }
             }
         };
         Some(EditorSchema {
-            config: settings.config_for(&name, text),
+            config: config.clone(),
             source,
         })
     });
-    Ok((checked, editor))
+    Ok((checked, config, editor))
 }
 
 /// How text output looks: code frames on a terminal and lines otherwise, so tools reading a pipe
@@ -1804,7 +1896,8 @@ mod tests {
             .expect("resolver");
             let text = format!(r#"{{"$schema":"{target}"}}"#);
             let mut observed = None;
-            super::check_file(&file, &text, resolver, &|_| {}, |url, fresh| {
+            let kept = Arc::default();
+            super::check_file(&file, &text, resolver, &kept, &|_| {}, |url, fresh| {
                 assert!(!fresh, "the URL has no cached copy");
                 observed = Some(url);
             })

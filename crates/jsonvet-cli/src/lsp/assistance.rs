@@ -35,9 +35,10 @@ fn request(
         .editor
         .get_or_init(|| {
             let resolver = resolver(path, &client.roots).ok()?;
-            crate::check_file(path, &document.text, resolver, &|_| {}, |_, _| {})
+            let schemas = &client.schemas;
+            crate::check_file(path, &document.text, resolver, schemas, &|_| {}, |_, _| {})
                 .ok()?
-                .1
+                .2
         })
         .as_ref()?;
     let text = &document.text;

@@ -37,3 +37,4 @@ a link or a renamed test is fine.
 | [0021](0021-unusable-catalog-schema-is-a-note.md) | A catalog schema that cannot be used is a note, and the file is checked without a schema | 2026-11-30 |
 | [0022](0022-syntax-error-recovery.md) | Recover after the first syntax error without changing the first pass | 2026-12-03 |
 | [0023](0023-remote-schemas-from-your-own-config.md) | Remote `$schema` URLs under prefixes in your own config file | 2026-12-04 |
+| [0024](0024-diff-preview-output-and-exit-status.md) | `--diff` prints unified diffs of the write path, and exits 1 when a file would change | 2026-12-11 |

@@ -7,6 +7,7 @@ works this way.
 ```bash
 jsonvet fmt config/ package.json   # rewrite the files in place
 jsonvet fmt --check .              # list the files that would change; exit 1 if any
+jsonvet fmt --diff .               # show the changes as a unified diff; exit 1 if any
 jsonvet fmt - < in.json            # standard input to standard output
 ```
 
@@ -219,7 +220,7 @@ It is off by default.
 
 ## Options
 
-`jsonvet fmt` takes `--check`, `--dialect`, `--config`, `--no-config` and
+`jsonvet fmt` takes `--check`, `--diff`, `--dialect`, `--config`, `--no-config` and
 `--stdin-filename`. `--no-config` skips the project and personal jsonvet settings. The formatter
 still reads `.editorconfig`. The check options `--format`, `--color`, `--schema`,
 `--schema-catalog`, `--require-schema-files`, `--max-warnings`, `--error`, `--warn`,
@@ -229,8 +230,15 @@ With no files, `jsonvet fmt` does nothing, as a bare `jsonvet` does. With `--che
 written. Each file that would change is printed, and the exit status is 1 if there is one.
 Standard input goes to standard output; with `--check` it prints only its name.
 
+`--diff` is `--check` with a unified diff of each change in place of the name, which
+`patch -p0` applies to give the bytes `jsonvet fmt` writes. `--check --diff` is the same. A file
+that is formatted prints nothing, and standard input prints its diff. Standard error gets the
+problems that stop a file, a count such as `would reformat 2 files`, and a note for each removed
+byte order mark or changed line ending, which a diff prints but no one can see. `patch` refuses
+absolute paths, `..` and symbolic links, which `fmt` writes through: give `--diff` relative paths.
+
 Exit status: 0 when every file is formatted or was rewritten, 1 when a file has a syntax error,
-cannot be read or written, or with `--check` would change, and 2 for a usage error.
+cannot be read or written, or with `--check` or `--diff` would change, and 2 for a usage error.
 
 A file is replaced through a temporary file in its folder and a rename. A symlink stays a
 symlink, and the file keeps its permissions. The rename replaces the file, so another hard link to

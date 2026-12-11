@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::EditorSchema;
 use crate::args::ConfigSource;
+use crate::schema::select::KeptSchemas;
 use crate::settings::{Resolver, Settings};
 use crate::{editorconfig, format, frame, messages, rules, sarif, settings};
 
@@ -123,6 +124,8 @@ fn serve(connection: &Connection) -> Result<bool, String> {
     let mut revision = 0;
     let mut shut_down = false;
     let (mut schema_paths, mut watch_revision) = (BTreeSet::new(), 0);
+    // The schemas open documents use, which are all the server keeps compiled.
+    let mut kept_for = BTreeSet::new();
     while let Some(message) = queue.pop_front().or_else(|| receiver.recv().ok()) {
         queue.extend(receiver.try_iter());
         match message {
@@ -184,9 +187,24 @@ fn serve(connection: &Connection) -> Result<bool, String> {
         for request in schema_watches(&params, &documents, &mut schema_paths, &mut watch_revision) {
             send(Message::Request(request))?;
         }
+        forget_closed_schemas(&documents, &mut kept_for, &client.schemas);
     }
     // The client went without saying exit.
     Ok(false)
+}
+
+/// Drop the kept schemas no open document uses, once the schemas they use differ from
+/// `kept_for`, the last set kept.
+fn forget_closed_schemas(
+    documents: &HashMap<String, Document>,
+    kept_for: &mut BTreeSet<PathBuf>,
+    kept: &KeptSchemas,
+) {
+    let open: BTreeSet<PathBuf> = documents.values().flat_map(|d| d.schemas.clone()).collect();
+    if open != *kept_for {
+        kept.retain(&open);
+        *kept_for = open;
+    }
 }
 
 /// A log message for an error answer to one of the server's own requests, the file watch
@@ -367,6 +385,8 @@ struct Client {
     /// The most diagnostics to publish per file, or `usize::MAX` for no limit.
     max_problems: usize,
     downloads: Downloads,
+    /// Compiled local schemas, kept until their file or a settings file changes.
+    schemas: Arc<KeptSchemas>,
 }
 
 /// Only the input thread forwards protocol messages. Download results come from the worker.
@@ -557,6 +577,7 @@ impl Client {
                 .filter(|&limit| limit > 0)
                 .unwrap_or(usize::MAX),
             downloads: Downloads::default(),
+            schemas: Arc::default(),
         }
     }
 }
@@ -621,9 +642,12 @@ struct Document {
 
 /// Data shared by requests on one document revision. A settings, schema or workspace folder
 /// change empties it. Without file watches it stays as built until the document text changes.
+/// Diagnostics fill the config and problems; the rest waits for the first request needing it.
 #[derive(Default)]
 struct Scans {
-    fixes: OnceCell<Option<(Config, Fixed)>>,
+    /// None where the settings cannot be used.
+    config: OnceCell<Option<Config>>,
+    fixes: OnceCell<Option<Fixed>>,
     problems: OnceCell<Vec<Problem>>,
     editor: OnceCell<Option<EditorSchema>>,
     remote: Option<RemoteSchema>,
@@ -787,6 +811,7 @@ fn diagnostics(
             path,
             text,
             r,
+            &client.schemas,
             &|path| {
                 schemas.borrow_mut().insert(settings::lexical(path));
             },
@@ -796,12 +821,13 @@ fn diagnostics(
         )
     });
     let schemas = schemas.into_inner();
-    let scans = |editor| Scans {
-        editor: OnceCell::from(editor),
+    // On an error the config stays unset: fixes need no usable schema, and search for it again.
+    let mut scans = Scans {
+        editor: OnceCell::from(None),
         remote,
         ..Scans::default()
     };
-    let ((report, schema_errors), editor) = match checked {
+    let ((report, schema_errors), config, editor) = match checked {
         Ok(checked) => checked,
         Err(error) => {
             return (
@@ -812,10 +838,23 @@ fn diagnostics(
                     "message": error,
                 })],
                 schemas,
-                scans(None),
+                scans,
             );
         }
     };
+    // A schema check reads no deeper than `SCHEMA_MAX_DEPTH`, so its syntax problems can differ
+    // from those quick fixes are matched against.
+    let syntax = || {
+        report
+            .problems()
+            .iter()
+            .any(|p| p.rule() == jsonvet::Rule::Syntax)
+    };
+    if editor.is_none() || !syntax() {
+        scans.problems = OnceCell::from(report.problems().to_vec());
+    }
+    scans.config = OnceCell::from(Some(config));
+    scans.editor = OnceCell::from(editor);
     let mut diagnostics = Vec::new();
     for problem in report.problems().iter().take(client.max_problems) {
         let id = problem.rule().id();
@@ -852,7 +891,7 @@ fn diagnostics(
         }
         diagnostics.push(diagnostic);
     }
-    (diagnostics, schemas, scans(editor))
+    (diagnostics, schemas, scans)
 }
 
 /// A resolver for the file at `path` that stops its config search at the workspace folder
@@ -880,6 +919,25 @@ fn config_for(path: &Path, text: &str, roots: &[PathBuf]) -> Result<Config, Stri
         .config_for(&path.to_string_lossy(), text))
 }
 
+/// The checking config of `document` at `path`, and every safe fix in it, each found once per
+/// revision. Diagnostics leave the config, so most revisions search for no config here.
+fn fixes<'d>(
+    document: &'d Document,
+    path: &Path,
+    client: &Client,
+) -> Option<(&'d Config, &'d Fixed)> {
+    let text = &document.text;
+    let config = (document.scans.config)
+        .get_or_init(|| config_for(path, text, &client.roots).ok())
+        .as_ref()?;
+    let fixed = document.scans.fixes.get_or_init(|| {
+        #[cfg(test)]
+        SCANS.set(SCANS.get() + 1);
+        jsonvet::try_fix(text, config, false, None).ok()
+    });
+    Some((config, fixed.as_ref()?))
+}
+
 /// A quick fix for each safe fix with a problem in `range`, and one action for them all.
 fn code_actions(
     (uri, document): (&str, &Document),
@@ -894,21 +952,17 @@ fn code_actions(
         return json!([]);
     }
     let text = lines.text;
-    let fixes = document.scans.fixes.get_or_init(|| {
-        let config = config_for(path, text, &client.roots).ok()?;
-        #[cfg(test)]
-        SCANS.set(SCANS.get() + 1);
-        let all = jsonvet::try_fix(text, &config, false, None).ok()?;
-        Some((config, all))
-    });
-    let Some((config, all)) = fixes else {
+    let Some((config, all)) = fixes(document, path, client) else {
         return json!([]);
     };
     let target = (uri, document.version.as_ref().filter(|_| client.versioned));
     let mut actions = Vec::new();
     if wants("quickfix") {
-        let problems = (document.scans.problems)
-            .get_or_init(|| jsonvet::check(text, config).problems().to_vec());
+        let problems = document.scans.problems.get_or_init(|| {
+            #[cfg(test)]
+            CHECKS.set(CHECKS.get() + 1);
+            jsonvet::check(text, config).problems().to_vec()
+        });
         let in_range = |fix: &&jsonvet::Fix| {
             // The fix's problem may start after it, as a trailing comma's is the bracket after
             // it: the nearest problem of its rule from the fix on, else the fix's own place.
@@ -958,8 +1012,7 @@ fn resolve_action(
         let uri = data.get("uri")?.as_str()?;
         let path = path_of(uri)?;
         let revision = data.get("revision")?.as_u64()?;
-        (kind == FIX_ALL && data.get("offset").is_none_or(Value::is_null))
-            .then_some((uri, path, revision))
+        (kind == FIX_ALL).then_some((uri, path, revision))
     });
     let Some((uri, path, revision)) = data else {
         return Response::new_err(
@@ -975,15 +1028,12 @@ fn resolve_action(
             "the document changed or was closed".to_owned(),
         );
     };
-    let fixed = config_for(&path, &document.text, &client.roots).and_then(|config| {
-        jsonvet::try_fix(&document.text, &config, false, None)
-            .map_err(|_| "the code action is no longer available".to_owned())
-    });
-    let fixed = match fixed {
-        Ok(fixed) => fixed,
-        Err(message) => {
-            return Response::new_err(request.id.clone(), ErrorCode::RequestFailed as i32, message);
-        }
+    let Some((_, fixed)) = fixes(document, &path, client) else {
+        return Response::new_err(
+            request.id.clone(),
+            ErrorCode::RequestFailed as i32,
+            "the code action is no longer available".to_owned(),
+        );
     };
     let lines = Lines::new(&document.text, client.utf8);
     let target = (uri, document.version.as_ref().filter(|_| client.versioned));
@@ -1175,6 +1225,7 @@ fn tokens(text: &str) -> Vec<Range<usize>> {
 thread_local! {
     static TOKENIZED_BYTES: Cell<usize> = const { Cell::new(0) };
     static SCANS: Cell<usize> = const { Cell::new(0) };
+    static CHECKS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// A text's lines as the protocol counts them, ended by LF, CRLF or a lone CR, to turn byte
@@ -1356,6 +1407,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
 
     #[test]
     fn eager_code_actions_do_not_diff_the_document_for_each_fix() {
@@ -1375,6 +1427,7 @@ mod tests {
             resolve: false,
             max_problems: usize::MAX,
             downloads: super::Downloads::default(),
+            schemas: Arc::default(),
         };
         for n in [100, 1_000] {
             let text = format!("[{}]", vec!["[0,]"; n].join(","));
@@ -1424,6 +1477,7 @@ mod tests {
             resolve: true,
             max_problems: usize::MAX,
             downloads: super::Downloads::default(),
+            schemas: Arc::default(),
         };
         let document = super::Document {
             text: text.to_owned(),
@@ -1467,6 +1521,324 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A client for calling the server's functions on this thread.
+    fn local_client(dir: &Path) -> super::Client {
+        super::Client {
+            roots: vec![dir.to_owned()],
+            utf8: false,
+            versioned: false,
+            hover_markup: super::HoverMarkup::Plaintext,
+            resolve: true,
+            max_problems: usize::MAX,
+            downloads: super::Downloads::default(),
+            schemas: Arc::default(),
+        }
+    }
+
+    #[test]
+    fn code_actions_reuse_the_config_and_problems_of_the_diagnostics() {
+        let dir = folder("actions-after-diagnostics");
+        let path = dir.join("a.jsonl");
+        let file = uri(&path);
+        let text = "\u{feff}{}\n";
+        let client = local_client(&dir);
+        let (_, _, scans) = super::diagnostics(&file, &path, text, &client);
+        assert!(scans.problems.get().is_some_and(|p| !p.is_empty()));
+        // Settings that cannot be used, written with no watch event: the revision keeps its own.
+        std::fs::write(dir.join("jsonvet.toml"), "rules = 1\n").expect("config");
+        let document = super::Document {
+            text: text.to_owned(),
+            version: None,
+            revision: 1,
+            schemas: BTreeSet::new(),
+            scans,
+        };
+        let lines = Lines::new(text, false);
+        let actions =
+            super::code_actions((&file, &document), &path, &lines, 0..1, &|_| true, &client);
+        assert_eq!(actions.as_array().map(Vec::len), Some(2));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_kept_schema_is_read_once_until_its_file_changes() {
+        use crate::schema::select::KEPT_MISSES;
+        let dir = folder("kept-schema");
+        let schema = dir.join("s.json");
+        std::fs::write(&schema, r#"{"properties":{"port":{"type":"integer"}}}"#).expect("schema");
+        let path = dir.join("a.json");
+        let file = uri(&path);
+        let client = local_client(&dir);
+        let errors = |port: &str| {
+            let text = format!(r#"{{"$schema":"s.json","port":{port}}}"#);
+            super::diagnostics(&file, &path, &text, &client).0.len()
+        };
+        KEPT_MISSES.set(0);
+        for port in ["\"a\"", "\"b\"", "\"c\""] {
+            assert_eq!(errors(port), 1);
+        }
+        assert_eq!(KEPT_MISSES.get(), 1);
+        // Edited with no watch event: its length differs, so it is read again.
+        std::fs::write(&schema, r#"{"properties":{"port":{"type":"string"}}}"#).expect("schema");
+        assert_eq!(errors("\"d\""), 0);
+        assert_eq!(KEPT_MISSES.get(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_settings_change_compiles_kept_schemas_again() {
+        let dir = folder("kept-schema-settings");
+        std::fs::write(dir.join("s.json"), r#"{type:"string"}"#).expect("schema");
+        let (client, _) = Client::start(&json!({}));
+        let file = uri(&dir.join("a.json"));
+        let message = |diagnostics: &Value| diagnostics["diagnostics"][0]["message"].clone();
+        let opened = client.open(&file, r#"{"$schema":"s.json"}"#);
+        assert!(
+            message(&opened).to_string().contains("is not of type"),
+            "{opened}"
+        );
+        // In strict JSON the schema's unquoted key is an error.
+        let config = dir.join("jsonvet.toml");
+        let strict = "dialects = [{ files = \"s.json\", dialect = \"json\" }]\n";
+        std::fs::write(&config, strict).expect("config");
+        client.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": uri(&config), "type": 2 }] }),
+        );
+        let checked = client.diagnostics();
+        assert!(
+            message(&checked).to_string().contains("cannot be used"),
+            "{checked}"
+        );
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_document_whose_schema_cannot_be_used_keeps_its_fixes() {
+        let dir = folder("unusable-schema-fixes");
+        std::fs::write(dir.join("s.json"), "{").expect("schema");
+        let config = "dialects = [{ files = \"a.json\", dialect = \"json\" }]\n\
+            schemas = [{ files = \"a.json\", schema = \"s.json\" }]\n";
+        std::fs::write(dir.join("jsonvet.toml"), config).expect("config");
+        let (mut client, _) = Client::start(&json!({"textDocument":{"codeAction":{
+            "dataSupport":true, "resolveSupport":{"properties":["edit"]},
+        }}}));
+        let file = uri(&dir.join("a.json"));
+        let opened = client.open(&file, "[1,]");
+        assert!(opened["diagnostics"][0].get("code").is_none(), "{opened}");
+        let actions = client.request(
+            "textDocument/codeAction",
+            json!({ "textDocument": { "uri": file }, "range": range((0, 0), (0, 4)) }),
+        );
+        let kinds: Vec<_> = actions
+            .as_array()
+            .expect("actions")
+            .iter()
+            .map(|a| a["kind"].clone())
+            .collect();
+        assert_eq!(kinds, [json!("quickfix"), json!(FIX_ALL)]);
+        let resolved = client.request("codeAction/resolve", actions[1].clone());
+        assert!(resolved.get("edit").is_some(), "{resolved}");
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn code_actions_reuse_the_problems_of_the_diagnostics() {
+        let dir = folder("actions-reuse-problems");
+        let path = dir.join("a.jsonl");
+        let file = uri(&path);
+        let text = "\u{feff}{}\n";
+        let client = local_client(&dir);
+        let (_, _, scans) = super::diagnostics(&file, &path, text, &client);
+        let document = super::Document {
+            text: text.to_owned(),
+            version: None,
+            revision: 1,
+            schemas: BTreeSet::new(),
+            scans,
+        };
+        let lines = Lines::new(text, false);
+        super::CHECKS.set(0);
+        let actions =
+            super::code_actions((&file, &document), &path, &lines, 0..1, &|_| true, &client);
+        assert_eq!(actions.as_array().map(Vec::len), Some(2));
+        assert_eq!(super::CHECKS.get(), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_kept_schema_is_compiled_again_when_its_settings_change_unwatched() {
+        let dir = folder("kept-schema-unwatched-settings");
+        std::fs::write(dir.join("s.json"), r#"{type:"string"}"#).expect("schema");
+        let path = dir.join("a.json");
+        let file = uri(&path);
+        let client = local_client(&dir);
+        let message = || {
+            let (diagnostics, ..) =
+                super::diagnostics(&file, &path, r#"{"$schema":"s.json"}"#, &client);
+            diagnostics[0]["message"].to_string()
+        };
+        assert!(message().contains("is not of type"));
+        // In strict JSON the schema's unquoted key is an error. No watch event comes.
+        let strict = "dialects = [{ files = \"s.json\", dialect = \"json\" }]\n";
+        std::fs::write(dir.join("jsonvet.toml"), strict).expect("config");
+        assert!(message().contains("cannot be used"), "{}", message());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_schema_is_read_again_after_a_copy_that_keeps_its_time() {
+        let dir = folder("kept-schema-same-time");
+        let schema = dir.join("s.json");
+        std::fs::write(&schema, r#"{"type":"string"}"#).expect("schema");
+        let modified = std::fs::metadata(&schema)
+            .and_then(|m| m.modified())
+            .expect("time");
+        let path = dir.join("a.json");
+        let file = uri(&path);
+        let client = local_client(&dir);
+        let errors = || {
+            super::diagnostics(&file, &path, r#"{"$schema":"s.json"}"#, &client)
+                .0
+                .len()
+        };
+        assert_eq!(errors(), 1);
+        // The same length and modification time, as `rsync -t` leaves them: written beside the
+        // schema and renamed over it, so the inode differs even when the change time does not,
+        // as it may not within one clock tick of the first write.
+        let copy = dir.join("s.json.tmp");
+        std::fs::write(&copy, r#"{"type":"object"}"#).expect("schema");
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&copy)
+            .expect("open");
+        file.set_modified(modified).expect("time set");
+        drop(file);
+        std::fs::rename(&copy, &schema).expect("renamed");
+        assert_eq!(errors(), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn kept_schemas_go_with_the_last_document_using_them() {
+        use crate::schema::select::{KEPT_MISSES, KeptSchemas, Schemas};
+        let dir = folder("kept-schema-eviction");
+        for name in ["s.json", "t.json"] {
+            std::fs::write(dir.join(name), "true").expect("schema");
+        }
+        let kept = Arc::new(KeptSchemas::default());
+        let settings = crate::settings::Settings::default();
+        let load = |name: &str| {
+            let path = dir.join(name);
+            Schemas::for_editor(&kept)
+                .get_under(&path, true, &settings, |admit| {
+                    crate::schema::Schema::load(&path, &settings, true, admit)
+                })
+                .expect("schema");
+        };
+        KEPT_MISSES.set(0);
+        load("s.json");
+        load("t.json");
+        // Spelled another way than the kept path.
+        std::fs::create_dir_all(dir.join("x")).expect("folder");
+        kept.retain(&BTreeSet::from([dir.join("x").join("..").join("s.json")]));
+        load("s.json");
+        assert_eq!(KEPT_MISSES.get(), 2);
+        load("t.json");
+        assert_eq!(KEPT_MISSES.get(), 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn problems_from_a_schema_check_are_reused_unless_it_stopped_at_a_syntax_error() {
+        let dir = folder("schema-check-problems");
+        std::fs::write(dir.join("s.json"), "true").expect("schema");
+        let path = dir.join("a.json");
+        let file = uri(&path);
+        let client = local_client(&dir);
+        let reused = |text: &str| {
+            let (_, _, scans) = super::diagnostics(&file, &path, text, &client);
+            assert!(scans.editor.get().is_some_and(Option::is_some), "a schema");
+            scans.problems.get().is_some()
+        };
+        assert!(reused(r#"{"$schema":"s.json","a":1,"a":2}"#));
+        assert!(!reused(r#"{"$schema":"s.json","a":}"#));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_check_is_not_run_again_for_hover() {
+        use crate::schema::select::KEPT_MISSES;
+        let dir = folder("failed-check-hover");
+        std::fs::write(dir.join("s.json"), "{").expect("schema");
+        let config = "schemas = [{ files = \"a.json\", schema = \"s.json\" }]\n";
+        std::fs::write(dir.join("jsonvet.toml"), config).expect("config");
+        let path = dir.join("a.json");
+        let file = uri(&path);
+        let client = local_client(&dir);
+        let text = "{}";
+        KEPT_MISSES.set(0);
+        let (_, _, scans) = super::diagnostics(&file, &path, text, &client);
+        assert_eq!(KEPT_MISSES.get(), 1);
+        let document = super::Document {
+            text: text.to_owned(),
+            version: None,
+            revision: 1,
+            schemas: BTreeSet::new(),
+            scans,
+        };
+        let params = json!({ "position": { "line": 0, "character": 1 } });
+        let hover = super::assistance::answer(&document, &path, &params, &client, true);
+        assert_eq!(hover, Value::Null);
+        assert_eq!(KEPT_MISSES.get(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn closing_the_last_document_using_a_schema_forgets_it() {
+        use crate::schema::select::{KEPT_MISSES, KeptSchemas, Schemas};
+        let dir = folder("forget-closed-schemas");
+        let schema = dir.join("s.json");
+        std::fs::write(&schema, "true").expect("schema");
+        let kept = KeptSchemas::default();
+        let kept = Arc::new(kept);
+        let settings = crate::settings::Settings::default();
+        let load = || {
+            Schemas::for_editor(&kept)
+                .get_under(&schema, true, &settings, |admit| {
+                    crate::schema::Schema::load(&schema, &settings, true, admit)
+                })
+                .expect("schema");
+        };
+        let mut documents = std::collections::HashMap::new();
+        let document = |schemas| super::Document {
+            text: "{}".to_owned(),
+            version: None,
+            revision: 1,
+            schemas,
+            scans: super::Scans::default(),
+        };
+        let mut kept_for = BTreeSet::new();
+        KEPT_MISSES.set(0);
+        load();
+        // The open documents' schemas are as they were: nothing is dropped.
+        super::forget_closed_schemas(&documents, &mut kept_for, &kept);
+        load();
+        assert_eq!(KEPT_MISSES.get(), 1, "unchanged");
+        documents.insert("a".to_owned(), document(BTreeSet::from([schema.clone()])));
+        super::forget_closed_schemas(&documents, &mut kept_for, &kept);
+        load();
+        assert_eq!(KEPT_MISSES.get(), 1, "still open");
+        documents.insert("a".to_owned(), document(BTreeSet::new()));
+        super::forget_closed_schemas(&documents, &mut kept_for, &kept);
+        load();
+        assert_eq!(KEPT_MISSES.get(), 2, "forgotten");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn eager_edits_match_individual_core_fixes() {
         let dir = folder("eager-action-edits");
@@ -1494,6 +1866,7 @@ mod tests {
                         resolve: false,
                         max_problems: usize::MAX,
                         downloads: super::Downloads::default(),
+                        schemas: Arc::default(),
                     };
                     let document = super::Document {
                         text: text.to_owned(),
@@ -2743,23 +3116,37 @@ mod tests {
             json!({"title":"Fix", "kind":"quickfix", "data":{"uri":file,"revision":action["data"]["revision"]}}),
             json!({"title":"Fix", "kind":"source.fixAll.jsonvet", "data":{"uri":"https://example.org/a.jsonl","revision":action["data"]["revision"]}}),
             json!({"title":"Fix", "kind":"source.fixAll.jsonvet", "data":{"uri":file,"revision":true}}),
-            json!({"title":"Fix", "kind":"source.fixAll.jsonvet", "data":{"uri":file,"revision":action["data"]["revision"],"offset":0}}),
         ] {
             assert_eq!(
                 client.try_request("codeAction/resolve", malformed),
                 Err(-32602)
             );
         }
+        // The revision's fixes stay until a watched settings file changes.
+        let config_changed = |client: &mut Client| {
+            client.notify(
+                "workspace/didChangeWatchedFiles",
+                json!({ "changes": [{ "uri": uri(&dir.join("jsonvet.toml")), "type": 2 }] }),
+            );
+            client.diagnostics();
+        };
         std::fs::write(
             dir.join("jsonvet.toml"),
             "rules = { byte-order-mark = \"ignore\" }\n",
         )
         .expect("updated config");
+        assert!(
+            client
+                .try_request("codeAction/resolve", action.clone())
+                .is_ok()
+        );
+        config_changed(&mut client);
         assert_eq!(
             client.try_request("codeAction/resolve", action.clone()),
             Err(-32803)
         );
         std::fs::write(dir.join("jsonvet.toml"), "rules = 1\n").expect("invalid config");
+        config_changed(&mut client);
         assert_eq!(
             client.try_request("codeAction/resolve", action.clone()),
             Err(-32803)
@@ -4085,10 +4472,11 @@ mod tests {
         let check = |text: &str| {
             let resolver =
                 super::resolver(&file, std::slice::from_ref(&workspace)).expect("settings");
-            let ((_, errors), _) = crate::check_file(
+            let ((_, errors), _, _) = crate::check_file(
                 &file,
                 text,
                 resolver,
+                &Arc::default(),
                 &|path| {
                     observed.borrow_mut().push(path.to_owned());
                 },
@@ -4186,6 +4574,7 @@ mod tests {
             max_problems: usize::MAX,
             versioned: false,
             downloads: super::Downloads::default(),
+            schemas: Arc::default(),
         };
         let published = super::update(&change, &mut documents, &mut 1, &server, true);
         assert!(published.is_none());

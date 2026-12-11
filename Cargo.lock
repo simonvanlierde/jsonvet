@@ -773,6 +773,7 @@ dependencies = [
  "proptest",
  "referencing",
  "serde_json",
+ "similar",
  "toml",
  "ureq",
 ]
