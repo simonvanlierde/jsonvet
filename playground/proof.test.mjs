@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { formatMs, lineCount, spoken, stack, tokenEnd } from "./proof.mjs";
 
 test("a mark covers a quoted string, a word or one character", () => {
-  const row = '    "port": 8443, \'a\\\'b\' x';
+  const row = "    \"port\": 8443, 'a\\'b' x";
   assert.equal(tokenEnd(row, 4), 10); // "port"
   assert.equal(tokenEnd(row, 12), 16); // 8443
   assert.equal(tokenEnd(row, 16), 17); // ,
@@ -55,13 +55,20 @@ test("a punctuation mark in a message is named when read aloud", () => {
 });
 
 // Every message the library writes with a code span, read from messages.rs.
-const [messages] = readFileSync(new URL("../crates/jsonvet/src/messages.rs", import.meta.url), "utf8").split("#[cfg(test)]");
+const [messages] = readFileSync(new URL("../crates/jsonvet/src/messages.rs", import.meta.url), "utf8").split(
+  "#[cfg(test)]",
+);
 const templates = [...messages.matchAll(/"((?:[^"\\\n]|\\.)*`(?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]);
-const ASCII_MARKS = [...String.fromCharCode(...Array.from({ length: 95 }, (_, i) => i + 32))].filter((c) => /[^\w\s]|_/.test(c));
+const ASCII_MARKS = [...String.fromCharCode(...Array.from({ length: 95 }, (_, i) => i + 32))].filter((c) =>
+  /[^\w\s]|_/.test(c),
+);
 
 for (const mark of ASCII_MARKS) {
   test(`a found ${mark} is read aloud by its name`, () => {
-    assert.ok(templates.some((t) => t === "missing `,`"), "messages.rs was read");
+    assert.ok(
+      templates.some((t) => t === "missing `,`"),
+      "messages.rs was read",
+    );
     // Each `{name}` filled with the mark, as the parser quotes a character it found.
     // A template's own marks, such as the `;` that starts an appended clause, are not counted.
     const bare = (text) => text.split(/\s/).filter((word) => word === mark).length;

@@ -1,6 +1,7 @@
 # 19. The docs are built with Starlight
 
-Status: accepted (2026-11-16)
+Status: accepted (2026-11-16), amended 2026-12-11 (inline styles are hashed too; no
+`'unsafe-inline'`)
 
 Supersedes [0017](0017-docs-pages-built-with-marked.md) and [0018](0018-docs-search.md). Their
 policy was no inline script, no inline style, no `connect-src`, no wasm. The docs pages give that up
@@ -49,15 +50,18 @@ named `index`. The Markdown stays the only source: a Satteri plugin rewrites lin
 and to GitHub as 0017's renderer did, and the h1 becomes the page's title.
 
 The docs pages' policy is `default-src 'none'; script-src 'self' 'wasm-unsafe-eval' <sha256 of each
-inline script>; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self';
-connect-src 'self'; base-uri 'none'; form-action 'none'`. An Astro integration
-(`scripts/docs-site/csp-hash.mjs`) hashes every inline script after the build and writes the meta
-tag, because Astro's own hashing is not reliable for Starlight's pages (withastro/astro#16664,
-#18606, #18607).
+inline script>; style-src 'self' 'unsafe-hashes' <sha256 of each inline style>; img-src 'self'
+data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'`. An Astro
+integration (`scripts/docs-site/csp-hash.mjs`) hashes every inline script and style after the
+build and writes the meta tag, because Astro's own hashing is not reliable for Starlight's pages
+(withastro/astro#16664, #18606, #18607).
 
-- `'unsafe-inline'` for styles is the cost: Astro and Starlight write `style` attributes (about 200 on
-  the reference page) that a hash cannot cover. A style cannot run script, and the pages take no
-  input but the search box.
+- `'unsafe-hashes'` is the cost of Starlight's `style` attributes (`--depth`, icon sizes,
+  `text-align: right`): a hash covers an attribute only with it. They take nine distinct values
+  site-wide, plus the `<noscript>` style that hides the search button, so each is hashed like a
+  script. It lets those exact values, and no other style, apply from an attribute. Until
+  2026-12-11 the policy allowed `'unsafe-inline'` for styles, on the reading that the attributes
+  (about 200 on the reference page) were too many to hash; they are many copies of a few values.
 - `'wasm-unsafe-eval'` and `connect-src 'self'` are Pagefind's: it fetches its index chunks and
   compiles a wasm module. Both stay on this site's own files, and nothing loads from another origin.
 - The playground page is unchanged and byte-identical to `playground/index.html`: its own files
@@ -81,19 +85,19 @@ purpose: 800 KB of table).
 
 Better: the nav, mobile menu, table of contents, previous and next links, search with snippets and
 the sitemap are not ours to keep. Pinned versions update through Renovate after seven days, and the
-tests build the site on each update, so a changed inline script is hashed again, not allowed
-by a stale list.
+tests build the site on each update, so a changed inline script or style is hashed again, not
+allowed by a stale list.
 
 ## Confirmation
 
 `scripts/docs-site/build.test.mjs` builds the site into a folder of its own and checks that every
 address of the old pages serves a file, that every link, asset and anchor resolves (the rules'
 anchors in `docs/usage.html` that the CLI and the playground link to among them), that every inline
-script of a docs page is in its policy and no source is a host or `*`, that the playground page
-keeps its policy and has no inline script or style, and that no page says it is dark before its
-script runs. CI runs it in the `vscode` job and in `pages.yml` before a deploy;
-`playground/e2e.mjs` loads a docs page in Chrome under its policy and checks that the
-theme and search scripts ran.
+script and style of a docs page is in its policy and no source is a host, `*` or
+`'unsafe-inline'`, that the playground page keeps its policy and has no inline script or style,
+and that no page says it is dark before its script runs. CI runs it in the `vscode` job and in
+`pages.yml` before a deploy; `playground/e2e.mjs` loads a docs page in Chrome under its policy
+and checks that the theme and search scripts ran.
 
 ## Revisit if
 

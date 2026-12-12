@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { posix, resolve } from "node:path";
+import GithubSlugger from "github-slugger";
 import { Marked, Parser } from "marked";
 
 // Pages are bundled before they run, so this is not relative to the file: the build runs in
@@ -62,35 +63,15 @@ const toText = (tokens) => {
 export const esc = (text) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** GitHub's heading anchors (github-slugger): lower case, punctuation but `-` and `_` dropped,
- * spaces to `-`, and a repeat gets `-1`, `-2` and so on. */
-export function slugger() {
-  const seen = new Map();
-  return (text) => {
-    const base = text
-      .toLowerCase()
-      .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
-      .replace(/ /g, "-");
-    let slug = base;
-    while (seen.has(slug)) {
-      const n = seen.get(base) + 1;
-      seen.set(base, n);
-      slug = `${base}-${n}`;
-    }
-    seen.set(slug, 0);
-    return slug;
-  };
-}
-
 /** The anchors GitHub gives a Markdown file's headings. */
 export function anchorsOf(file) {
-  const slug = slugger();
+  const slugs = new GithubSlugger();
   const marked = new Marked();
   return new Set(
     marked
       .lexer(readFileSync(resolve(ROOT, file), "utf8"))
       .filter((t) => t.type === "heading")
-      .map((t) => slug(toText(t.tokens))),
+      .map((t) => slugs.slug(toText(t.tokens))),
   );
 }
 
@@ -142,19 +123,20 @@ export function rewrite(href, src, pages, subs) {
 }
 
 /** A doc's title (its h1) and its summary (its first sentence that says something), for the
- * page's title and description. Skip review dates, decision records' status lines, and paragraphs
- * that only introduce lists. */
+ * page's title and description. Skip review dates, decision records' status and "Supersedes"
+ * lines, and paragraphs that only introduce lists. A record's first sentence is its context, the
+ * problem it solves, so its summary leads with its title, which states the decision. */
 export function describe(src) {
   const tokens = new Marked().lexer(readFileSync(resolve(ROOT, src), "utf8"));
   const h1 = tokens.find((t) => t.type === "heading" && t.depth === 1);
   const text = (t) => toText(t.tokens).replace(/\s+/g, " ").trim();
   const first = tokens.find(
-    (t) => t.type === "paragraph" && !/^(?:Status|Last reviewed):/.test(t.text) && !text(t).endsWith(":"),
+    (t) => t.type === "paragraph" && !/^(?:Status:|Last reviewed:|Supersedes )/.test(t.text) && !text(t).endsWith(":"),
   );
-  return {
-    title: toText(h1.tokens),
-    summary: first ? text(first).split(/(?<=[.!?])\s+(?=[A-Z])/)[0] : "",
-  };
+  const title = toText(h1.tokens);
+  const sentence = first ? text(first).split(/(?<=[.!?])\s+(?=[A-Z])/)[0] : "";
+  const decision = /^docs\/decisions\/\d/.test(src) ? `${title.replace(/^\d+\.\s*/, "")}. ` : "";
+  return { title, summary: `${decision}${sentence}`.trim() };
 }
 
 /** A fragment of the header or footer that the playground's page and the docs pages share. */

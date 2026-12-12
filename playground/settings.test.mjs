@@ -5,7 +5,14 @@ import { clean, configText, defaults, formatArgs, rowsFor, SETTINGS } from "./se
 const form = { ...defaults("format"), normalize: true };
 
 test("defaults come from the table", () => {
-  assert.deepEqual(defaults("format"), { indent: "2", width: 80, spacing: true, normalize: false, fill: false, sort: false });
+  assert.deepEqual(defaults("format"), {
+    indent: "2",
+    width: 80,
+    spacing: true,
+    normalize: false,
+    fill: false,
+    sort: false,
+  });
   assert.deepEqual(defaults("fix"), { unsafe: false });
 });
 
@@ -14,9 +21,18 @@ test("every row has a default its own control accepts", () => {
 });
 
 test("dialects filter the rows", () => {
-  assert.deepEqual(rowsFor("format", "json").map((r) => r.key), ["indent", "width", "spacing", "fill", "sort"]);
-  assert.deepEqual(rowsFor("format", "json5").map((r) => r.key), ["indent", "width", "spacing", "normalize", "fill", "sort"]);
-  assert.deepEqual(rowsFor("fix", "jsonl").map((r) => r.key), ["unsafe"]);
+  assert.deepEqual(
+    rowsFor("format", "json").map((r) => r.key),
+    ["indent", "width", "spacing", "fill", "sort"],
+  );
+  assert.deepEqual(
+    rowsFor("format", "json5").map((r) => r.key),
+    ["indent", "width", "spacing", "normalize", "fill", "sort"],
+  );
+  assert.deepEqual(
+    rowsFor("fix", "jsonl").map((r) => r.key),
+    ["unsafe"],
+  );
 });
 
 test("the controls become format()'s arguments", () => {

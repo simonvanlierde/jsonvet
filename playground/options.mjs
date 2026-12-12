@@ -90,7 +90,16 @@ export function mountOptions({ tool, button, pop, values, dialect, onChange, say
         const control =
           row.kind === "number"
             ? number(row, id)
-            : segmented(row, id, row.kind === "bool" ? [[false, "off"], [true, "on"]] : row.choices);
+            : segmented(
+                row,
+                id,
+                row.kind === "bool"
+                  ? [
+                      [false, "off"],
+                      [true, "on"],
+                    ]
+                  : row.choices,
+              );
         line.append(label, control);
         return line;
       }),
@@ -126,8 +135,10 @@ export function mountOptions({ tool, button, pop, values, dialect, onChange, say
 
   // Fixed under the button; style.css keeps it inside the viewport, and the phone's sheet ignores it.
   pop.addEventListener("beforetoggle", (e) => {
-    if (e.newState === "open") pop.style.setProperty("--x", `${button.closest(".split").getBoundingClientRect().left}px`);
-    if (e.newState === "open") pop.style.setProperty("--y", `${button.closest(".split").getBoundingClientRect().bottom + 4}px`);
+    if (e.newState === "open")
+      pop.style.setProperty("--x", `${button.closest(".split").getBoundingClientRect().left}px`);
+    if (e.newState === "open")
+      pop.style.setProperty("--y", `${button.closest(".split").getBoundingClientRect().bottom + 4}px`);
   });
   render();
   button.disabled = false;

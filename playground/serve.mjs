@@ -13,7 +13,11 @@ import { fileURLToPath } from "node:url";
 export async function serve(port = 0) {
   const root = mkdtempSync(join(tmpdir(), "site-"));
   symlinkSync(resolve("site"), join(root, "jsonvet"));
-  const child = spawn("python3", ["-u", "-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", root], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(
+    "python3",
+    ["-u", "-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", root],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
   const close = () => {
     child.kill();
     rmSync(root, { recursive: true, force: true });
@@ -42,6 +46,10 @@ export async function serve(port = 0) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { base, close } = await serve(Number(process.argv[2] ?? 8000));
   console.log(base);
-  process.on("SIGINT", () => (close(), process.exit(0)));
-  process.on("SIGTERM", () => (close(), process.exit(0)));
+  const stop = () => {
+    close();
+    process.exit(0);
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
 }

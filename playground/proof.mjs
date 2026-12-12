@@ -72,9 +72,9 @@ export function lineCount(starts, length) {
 // quote any of them as the character it found.
 const GLYPHS = {
   "!": "exclamation mark",
-  "\"": "double quote",
+  '"': "double quote",
   "#": "hash",
-  "$": "dollar sign",
+  $: "dollar sign",
   "%": "percent sign",
   "&": "ampersand",
   "'": "single quote",
@@ -97,7 +97,7 @@ const GLYPHS = {
   "\\": "backslash",
   "]": "closing bracket",
   "^": "caret",
-  "_": "underscore",
+  _: "underscore",
   "`": "backtick",
   "{": "opening brace",
   "|": "vertical bar",

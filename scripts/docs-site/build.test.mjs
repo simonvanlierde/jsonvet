@@ -4,8 +4,8 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } 
 import { posix, resolve } from "node:path";
 import { after, test } from "node:test";
 import { decode } from "../../playground/share.mjs";
-import { policy, scriptHashes } from "./csp-hash.mjs";
-import { anchorsOf, NAV, pageOf, QUICK_START, REPO, ROOT, ruleIds, SITE, slugger, sources } from "./lib.mjs";
+import { policy, scriptHashes, styleHashes } from "./csp-hash.mjs";
+import { anchorsOf, NAV, pageOf, QUICK_START, REPO, ROOT, ruleIds, SITE, sources } from "./lib.mjs";
 import { shown } from "./matrix.mjs";
 
 // The site as deployed, built into a folder of its own (DOCS_OUT), so a test never touches ../../site.
@@ -13,7 +13,12 @@ import { shown } from "./matrix.mjs";
 const site = mkdtempSync(resolve(import.meta.dirname, "node_modules/.site-"));
 after(() => rmSync(site, { recursive: true, force: true }));
 try {
-  execFileSync("astro", ["build"], { env: { ...process.env, DOCS_OUT: site }, encoding: "utf8", stdio: "pipe" });
+  // --force: the content cache keeps the descriptions lib.mjs made before a change to it.
+  execFileSync("astro", ["build", "--force"], {
+    env: { ...process.env, DOCS_OUT: site },
+    encoding: "utf8",
+    stdio: "pipe",
+  });
 } catch (e) {
   rmSync(site, { recursive: true, force: true });
   throw new Error(`astro build failed:\n${e.stdout}${e.stderr}`);
@@ -37,14 +42,9 @@ const ids = (text) => {
 const descriptionOf = (page) => html[page].match(/<meta name="description" content="([^"]*)"/)[1];
 
 test("anchors match GitHub's", () => {
-  const slug = slugger();
-  assert.equal(slug("Rules and severities"), "rules-and-severities");
-  assert.equal(slug("Known differences from 1.4"), "known-differences-from-14");
-  assert.equal(slug("--schema"), "--schema");
-  assert.equal(slug("normalize-json5"), "normalize-json5");
-  assert.equal(slug("JSON"), "json");
-  assert.equal(slug("JSON"), "json-1");
-  assert.equal(slug("json-1"), "json-1-1");
+  assert.ok(anchorsOf("docs/usage.md").has("rules-and-severities"));
+  for (const anchor of ["known-differences-from-14", "--schema"])
+    assert.ok(anchorsOf("docs/design.md").has(anchor), anchor);
 });
 
 test("every address of the old pages still serves a page, as a file", () => {
@@ -138,12 +138,17 @@ test("ids are unique on each page", () => {
 
 // What the policy is for: a page may include inline script only if its hash is in the policy, and
 // nothing may come from another origin.
-const SOURCE = /^(?:'self'|'none'|'unsafe-inline'|'wasm-unsafe-eval'|data:|'sha256-[A-Za-z0-9+/]+=*')$/;
+const SOURCE = /^(?:'self'|'none'|'unsafe-hashes'|'wasm-unsafe-eval'|data:|'sha256-[A-Za-z0-9+/]+=*')$/;
 const policyOf = (text) => text.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/)?.[1];
 /** The inline scripts of a page that its policy does not allow. */
 const unhashed = (text) => {
   const allowed = new Set((policyOf(text)?.match(/script-src ([^;]*)/)?.[1] ?? "").split(" "));
   return scriptHashes(text).filter((h) => !allowed.has(h));
+};
+/** The inline styles, elements and attributes, of a page that its policy does not allow. */
+const unhashedStyles = (text) => {
+  const allowed = new Set((policyOf(text)?.match(/style-src ([^;]*)/)?.[1] ?? "").split(" "));
+  return styleHashes(text).filter((h) => !allowed.has(h));
 };
 
 test("the CSP check sees an inline script that is not hashed", () => {
@@ -156,19 +161,29 @@ test("the CSP check sees an inline script that is not hashed", () => {
   assert.equal(unhashed(policed.replace("one()", "one( )")).length, 1);
 });
 
-test("every inline script of a docs page is hashed in its CSP, and nothing comes from another origin", () => {
+test("the CSP check sees an inline style that is not hashed", () => {
+  const page = '<meta charset="utf-8"><style>a{}</style><b style="--depth: 0;"></b><i style="--depth: 0;"></i>';
+  assert.equal(styleHashes(page).length, 2);
+  const policed = `<meta http-equiv="Content-Security-Policy" content="${policy(page)}">${page}`;
+  assert.deepEqual(unhashedStyles(policed), []);
+  assert.equal(unhashedStyles(`${policed}<u style="padding: 0"></u>`).length, 1);
+  assert.equal(unhashedStyles(`${policed}<style>b{}</style>`).length, 1);
+});
+
+test("every inline script and style of a docs page is hashed in its CSP, and nothing comes from another origin", () => {
   let inline = 0;
   for (const [path, text] of Object.entries(html)) {
     const csp = policyOf(text);
     assert.ok(csp, `${path}: a policy`);
     assert.match(csp, /^default-src 'none'; script-src 'self' 'wasm-unsafe-eval'/, path);
     assert.deepEqual(unhashed(text), [], `${path}: an inline script is not in the policy`);
+    assert.deepEqual(unhashedStyles(text), [], `${path}: an inline style is not in the policy`);
+    assert.match(csp, /; style-src 'self' 'unsafe-hashes' 'sha256-/, path);
     inline += scriptHashes(text).length;
     // Every source is the site itself, a hash or one of the few keywords: no host, no `*`.
     for (const directive of csp.split("; ")) {
       const [name, ...sources] = directive.split(" ");
       for (const s of sources) assert.match(s, SOURCE, `${path}: ${name} ${s}`);
-      if (name === "script-src") assert.ok(!sources.includes("'unsafe-inline'"), `${path}: script-src`);
     }
     assert.ok(csp.includes("connect-src 'self'") && csp.includes("base-uri 'none'"), path);
     // The policy cannot hash an event handler attribute.
@@ -197,6 +212,29 @@ test("the playground page keeps its strict CSP and its own files, with no inline
   assert.doesNotMatch(page, /<script(?![^>]*\ssrc=)[^>]*>|<style|\sstyle=|unsafe-inline/);
 });
 
+test("the site ships the playground's runtime files, not its tests, tools, notes or fragments", () => {
+  const root = readdirSync(site);
+  const page = read("index.html");
+  for (const name of [
+    "e2e.mjs",
+    "serve.mjs",
+    "smoke.mjs",
+    "screenshots.mjs",
+    "share.test.mjs",
+    "PRODUCT.md",
+    "DESIGN.md",
+    "header.html",
+    "footer.html",
+  ])
+    assert.ok(!root.includes(name), `${name} ships`);
+  // Every other HTML file at the root is a fragment the pages are built from, not a page.
+  assert.deepEqual(root.filter((n) => n.endsWith(".html")).sort(), ["404.html", "index.html"]);
+  for (const name of root.filter((n) => /\.(?:m?js|md)$/.test(n)))
+    assert.ok(page.includes(`"${name}"`), `${name} ships`);
+  for (const name of ["main.mjs", "theme.js", "chrome.css", "style.css", "favicon.svg", "og.png"])
+    assert.ok(root.includes(name), `${name} is missing`);
+});
+
 test("without script the system's theme holds: no page says it is dark", () => {
   for (const [path, text] of Object.entries(html))
     assert.doesNotMatch(text.match(/<html[^>]*>/)[0], /data-theme/, path);
@@ -223,6 +261,30 @@ test("page descriptions omit status lines, review dates, and list introductions"
   for (const path of Object.keys(html).filter((p) => p !== "404.html")) {
     assert.doesNotMatch(descriptionOf(path), /^(?:Status|Last reviewed):/, path);
     assert.doesNotMatch(descriptionOf(path), /:$/, path);
+  }
+});
+
+test("a decision record's description states what it decided, not what it supersedes", () => {
+  const records = Object.keys(html).filter((p) => /^docs\/decisions\/\d/.test(p));
+  assert.ok(records.length >= 23);
+  for (const path of records) {
+    // Text as written: the h1 and the attribute escape quotes differently.
+    const plain = (s) =>
+      s
+        .split(/<[^>]*>/)
+        .join("")
+        .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(n));
+    const h1 = plain(html[path].match(/<h1[^>]*>([\s\S]*?)<\/h1>/)[1]).replace(/^\d+\.\s*/, "");
+    const description = plain(descriptionOf(path));
+    assert.ok(description.startsWith(`${h1}. `), `${path}: ${description}`);
+    assert.doesNotMatch(description, /\. Supersedes /, path);
+  }
+});
+
+test("no page title repeats the site's", () => {
+  for (const [path, text] of Object.entries(html)) {
+    const [page, site] = text.match(/<title>([^<]*)<\/title>/)[1].split(" | ");
+    assert.notEqual(page, site, path);
   }
 });
 

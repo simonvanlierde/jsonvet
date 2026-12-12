@@ -5,13 +5,14 @@
   "scripts": {
     "build": "astro build",
     "dev": "astro dev",
-    "check": "biome check",
+    "check": "biome check . ../../playground",
     "test": "node --test"
   },
   "dependencies": {
     "@astrojs/markdown-satteri": "0.4.10",
-    "@astrojs/starlight": "0.43.1",
-    "astro": "7.4.13",
+    "@astrojs/starlight": "0.43.2",
+    "astro": "7.4.14",
+    "github-slugger": "2.0.0",
     "marked": "18.3.0"
   },
   "devDependencies": {

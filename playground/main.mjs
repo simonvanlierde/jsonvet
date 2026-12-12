@@ -41,10 +41,12 @@ const nameOf = (d) => radio(d).querySelector(".name").textContent;
 // Backticks mark CLI strings, shown in mono.
 const hints = {
   json: "No comments and no trailing commas, as in `package.json`. The CLI uses it only with `--dialect json`.",
-  "i-json": "JSON whose numbers fit a double and whose strings are valid Unicode. The CLI uses it only with `--dialect`.",
+  "i-json":
+    "JSON whose numbers fit a double and whose strings are valid Unicode. The CLI uses it only with `--dialect`.",
   jsonc: "JSON with comments, as in `tsconfig.json` and VS Code settings. The CLI checks `.jsonc` files this way.",
   jwcc: "JSON with comments and trailing commas, also called HuJSON. The CLI checks `.hujson` and `.jwcc` files this way.",
-  json5: "Comments, trailing commas, single quotes and unquoted keys. By default, the CLI checks `.json` files as JSON5.",
+  json5:
+    "Comments, trailing commas, single quotes and unquoted keys. By default, the CLI checks `.json` files as JSON5.",
   jsonl: "One JSON value per line. The CLI checks `.jsonl` and `.ndjson` files this way.",
 };
 // How a related place reads in a problem's entry, as the CLI writes it after the message.
@@ -139,12 +141,12 @@ function el(tag, cls, text) {
 // Appends `text` to `node`, with each `code` span and the JSONPath `path` in mono. A code span of
 // one character gets a ground, so a lone `,` reads as code and not as the sentence's punctuation.
 function rich(node, text, path) {
-  text.split(/(`[^`]*`)/).forEach((part, i) => {
-    if (i % 2) return node.append(el("code", [...part].length === 3 ? "glyph" : "", part.slice(1, -1)));
+  for (const [i, part] of text.split(/(`[^`]*`)/).entries()) {
     const at = path ? part.indexOf(path) : -1;
-    if (at < 0) return node.append(part);
-    node.append(part.slice(0, at), el("code", "", path), part.slice(at + path.length));
-  });
+    if (i % 2) node.append(el("code", [...part].length === 3 ? "glyph" : "", part.slice(1, -1)));
+    else if (at < 0) node.append(part);
+    else node.append(part.slice(0, at), el("code", "", path), part.slice(at + path.length));
+  }
   return node;
 }
 
@@ -240,7 +242,12 @@ function setLayer(texts, cols) {
   let head = 0;
   while (head < keys.length && head < old.length && old[head].key === keys[head]) head++;
   let tail = 0;
-  while (tail < keys.length - head && tail < old.length - head && old[old.length - 1 - tail].key === keys[keys.length - 1 - tail]) tail++;
+  while (
+    tail < keys.length - head &&
+    tail < old.length - head &&
+    old[old.length - 1 - tail].key === keys[keys.length - 1 - tail]
+  )
+    tail++;
   const after = tail ? old[old.length - tail] : null;
   for (let i = old.length - tail - 1; i >= head; i--) old[i].remove();
   const fresh = document.createDocumentFragment();
@@ -259,7 +266,9 @@ function setGutter(count, numbers) {
   for (let i = gutter.children.length; i < count; i++) gutter.append(el("div", "", String(i + 1)));
   for (const [i, div] of [...gutter.children].entries()) {
     const n = numbers.get(i + 1);
-    if (div.dataset.n !== n) n === undefined ? delete div.dataset.n : (div.dataset.n = n);
+    if (div.dataset.n === n) continue;
+    if (n === undefined) delete div.dataset.n;
+    else div.dataset.n = n;
   }
 }
 
@@ -322,7 +331,7 @@ function schedule() {
 }
 
 // A problem's note: a button that moves the caret to it, and its position and rule id.
-function note(p, n, problems) {
+function note(p, n) {
   const item = el("li", `note ${p.severity}`);
   const button = el("button");
   button.type = "button";
@@ -331,7 +340,10 @@ function note(p, n, problems) {
   const num = el("span", "n", n);
   num.setAttribute("aria-hidden", "true");
   button.append(rich(el("span", "msg"), p.message, p.path));
-  button.setAttribute("aria-label", [spoken(p.message), `${p.line}:${p.column}`, p.severity, relText].filter(Boolean).join(", "));
+  button.setAttribute(
+    "aria-label",
+    [spoken(p.message), `${p.line}:${p.column}`, p.severity, relText].filter(Boolean).join(", "),
+  );
   const rows = related ? [p.row, related.row] : [p.row];
   button.addEventListener("click", () => goTo(p));
   button.addEventListener("pointerenter", () => light(rows, item, true));
@@ -355,11 +367,17 @@ function note(p, n, problems) {
       const apply = el("button", "link apply", "apply");
       apply.type = "button";
       apply.setAttribute("aria-label", `Apply the fix for ${p.line}:${p.column}, ${spoken(p.message)}`);
-      apply.addEventListener("click", () => act("fix", own.map((f) => f.index)));
+      apply.addEventListener("click", () =>
+        act(
+          "fix",
+          own.map((f) => f.index),
+        ),
+      );
       slot.append(apply);
     } else {
       slot.append(el("span", "unsafe", "changes data: allow in Fix options"));
-      slot.title = "Dropping a key changes the data, so it is off by default. Turn on \u201cDrop duplicate keys\u201d in the Fix options (the CLI flag is --unsafe-fixes).";
+      slot.title =
+        "Dropping a key changes the data, so it is off by default. Turn on \u201cDrop duplicate keys\u201d in the Fix options (the CLI flag is --unsafe-fixes).";
     }
     meta.append(slot);
   }
@@ -422,7 +440,12 @@ function run() {
       const at = cols.get(row);
       const had = at.get(offset);
       // A problem's own place wins over a related one, and an error over a warning.
-      if (!had || (had.kind === "rel" && kind !== "rel") || (kind !== "rel" && had.severity !== "error" && severity === "error")) at.set(offset, { severity, kind });
+      if (
+        !had ||
+        (had.kind === "rel" && kind !== "rel") ||
+        (kind !== "rel" && had.severity !== "error" && severity === "error")
+      )
+        at.set(offset, { severity, kind });
     };
     shown.forEach((p, i) => {
       if (!numbers.has(p.row)) numbers.set(p.row, String(i + 1));
@@ -436,7 +459,7 @@ function run() {
     setLayer(texts, cols);
     setGutter(texts.length, numbers);
   }
-  const items = shown.map((p, i) => note(p, i + 1, current));
+  const items = shown.map((p, i) => note(p, i + 1));
   if (current.length > MAX_ITEMS) items.push(el("li", "more", `and ${current.length - MAX_ITEMS} more`));
   list.replaceChildren(...items);
   // One note for each related place, however many problems name it.
@@ -457,7 +480,9 @@ function verdict(problems, empty) {
   const count = tally(problems);
   const name = nameOf(dialect);
   const syntax = problems.find((p) => p.rule === "syntax");
-  const counts = [count.errors && plural(count.errors, "error"), count.warnings && plural(count.warnings, "warning")].filter(Boolean).join(", ");
+  const counts = [count.errors && plural(count.errors, "error"), count.warnings && plural(count.warnings, "warning")]
+    .filter(Boolean)
+    .join(", ");
   if (empty) {
     setStatus("Paste or drop a file to check it.");
   } else if (syntax) {
@@ -469,7 +494,8 @@ function verdict(problems, empty) {
   } else {
     setStatus(`\u2713 Valid ${name}.`);
   }
-  const first = verdictTarget = syntax ?? problems.find((p) => p.severity === "error") ?? problems[0];
+  verdictTarget = syntax ?? problems.find((p) => p.severity === "error") ?? problems[0];
+  const first = verdictTarget;
   verdictProblem.hidden = !first;
   if (first) {
     const related = first.related[0];
@@ -481,11 +507,13 @@ function verdict(problems, empty) {
   }
   status.className = empty ? "" : count.errors ? "bad" : count.warnings ? "warn" : "ok";
   syntaxNote.hidden = !syntax;
-  if (syntax) syntaxNote.textContent = `After finding the first syntax error on line ${syntax.line}, jsonvet checks only for more syntax errors.`;
+  if (syntax)
+    syntaxNote.textContent = `After finding the first syntax error on line ${syntax.line}, jsonvet checks only for more syntax errors.`;
   // A byte order mark only some dialects flag: say so where nothing else does.
   const bom = input.value.startsWith("\uFEFF") && !problems.some((p) => p.rule === "byte-order-mark");
   bomNote.hidden = !bom;
-  if (bom) bomNote.textContent = `The text starts with a byte order mark, which JSON and I-JSON flag and ${name} does not.`;
+  if (bom)
+    bomNote.textContent = `The text starts with a byte order mark, which JSON and I-JSON flag and ${name} does not.`;
   bigNote.hidden = !big && input.value.length <= BIG;
   if (!bigNote.hidden) {
     bigNote.textContent = big
@@ -506,7 +534,9 @@ function others(text, long) {
     return;
   }
   // `run` marked the current dialect from the check it just made.
-  const all = () => rest.forEach((d) => mark(d, JSON.parse(check(text, d)), !text.trim()));
+  const all = () => {
+    for (const d of rest) mark(d, JSON.parse(check(text, d)), !text.trim());
+  };
   if (firstCheck) all();
   else othersTimer = setTimeout(all, 300);
   firstCheck = false;
@@ -529,13 +559,19 @@ function layout() {
   if (inMargin && notes.length) {
     const heights = notes.map((n) => n.offsetHeight);
     const room = Math.max(textHeight, 8 * lh + 2 * PAD) - PAD;
-    const tops = stack(notes.map((n) => PAD + (n.dataset.row - 1) * lh), heights, NOTE_GAP, 0, room);
+    const tops = stack(
+      notes.map((n) => PAD + (n.dataset.row - 1) * lh),
+      heights,
+      NOTE_GAP,
+      0,
+      room,
+    );
     bottom = tops.at(-1) + heights.at(-1) + PAD;
     if (bottom > Math.max(textHeight, cap)) {
       inMargin = false;
       proof.classList.add("listed");
     } else {
-      notes.forEach((n, i) => (n.style.top = `${tops[i]}px`));
+      for (const [i, n] of notes.entries()) n.style.top = `${tops[i]}px`;
     }
   }
   if (!inMargin) {
@@ -631,7 +667,9 @@ stages.addEventListener("click", (e) => {
 // Arrow keys move through the dialects and choose one, as in a radio group.
 stages.addEventListener("keydown", (e) => {
   const i = radios.findIndex((r) => r.dataset.dialect === dialect);
-  const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: radios.length - 1 }[e.key];
+  const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: radios.length - 1 }[
+    e.key
+  ];
   if (to === undefined) return;
   e.preventDefault();
   edited = true;
@@ -658,7 +696,7 @@ input.addEventListener("input", () => {
   loadRevision++;
   edited = true;
   unshare();
-  if (generated || source === SAMPLE_NAME && !droppedName || !input.value) {
+  if (generated || (source === SAMPLE_NAME && !droppedName) || !input.value) {
     source = "Your text";
     droppedName = undefined;
   }
@@ -682,8 +720,8 @@ input.addEventListener("keydown", (e) => {
   e.preventDefault();
   const caret = input.selectionStart;
   const p = e.shiftKey
-    ? current.findLast((q) => q.index < caret) ?? current.at(-1)
-    : current.find((q) => q.index > caret) ?? current[0];
+    ? (current.findLast((q) => q.index < caret) ?? current.at(-1))
+    : (current.find((q) => q.index > caret) ?? current[0]);
   goTo(p);
   announce(`${p.line}:${p.column} ${p.severity}: ${spoken(p.message)}`);
 });
@@ -725,14 +763,22 @@ function act(kind, only = none) {
     }
   } catch (e) {
     const why = String(e);
-    report(kind === "fix" ? "fix failed" : "not formatted", performance.now() - t0, kind === "fix" ? why : `Not formatted: ${why}`);
+    report(
+      kind === "fix" ? "fix failed" : "not formatted",
+      performance.now() - t0,
+      kind === "fix" ? why : `Not formatted: ${why}`,
+    );
     return;
   }
   const ms = performance.now() - t0;
   if (kind === "fix") {
     if (!out) {
       const syntax = current.find((p) => p.rule === "syntax");
-      return report("nothing fixed", ms, syntax ? `Nothing to fix yet: the syntax error on line ${syntax.line} comes first.` : "Nothing to fix.");
+      return report(
+        "nothing fixed",
+        ms,
+        syntax ? `Nothing to fix yet: the syntax error on line ${syntax.line} comes first.` : "Nothing to fix.",
+      );
     }
     replaceText(out.text);
     return report("fixed", ms, `${fixSummary(out.fixes)} Ctrl+Z undoes it.`);
@@ -766,9 +812,15 @@ addEventListener("resize", () => {
 function loadSample(text, name, isGenerated) {
   if (!generated && (droppedName || input.value !== SAMPLE || (!draft && dialect !== "json5"))) {
     draft = {
-      text: input.value, name: source, file: droppedName, dialect,
-      start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection,
-      top: input.scrollTop, left: input.scrollLeft,
+      text: input.value,
+      name: source,
+      file: droppedName,
+      dialect,
+      start: input.selectionStart,
+      end: input.selectionEnd,
+      direction: input.selectionDirection,
+      top: input.scrollTop,
+      left: input.scrollLeft,
     };
   }
   select("json5");
@@ -783,13 +835,15 @@ tryBig.addEventListener("click", () => {
   const revision = ++loadRevision;
   tryBig.textContent = "building hosts.json…";
   // A frame first, so the button can say so before the page is busy.
-  requestAnimationFrame(() => setTimeout(() => {
-    building = false;
-    tryBig.textContent = "hosts.json (2.7 MB)";
-    if (revision !== loadRevision) return;
-    loadSample(hosts(), "hosts.json", true);
-    announce(`Loaded a made-up 2.7 MB hosts.json. ${status.textContent}`);
-  }));
+  requestAnimationFrame(() =>
+    setTimeout(() => {
+      building = false;
+      tryBig.textContent = "hosts.json (2.7 MB)";
+      if (revision !== loadRevision) return;
+      loadSample(hosts(), "hosts.json", true);
+      announce(`Loaded a made-up 2.7 MB hosts.json. ${status.textContent}`);
+    }),
+  );
 });
 back.addEventListener("click", () => loadSample(SAMPLE, SAMPLE_NAME, false));
 restore.addEventListener("click", () => {
@@ -828,7 +882,8 @@ share.addEventListener("click", async () => {
     share.textContent = "Link copied";
     setTimeout(() => (share.textContent = shareLabel), 1500);
   } catch (e) {
-    said = e instanceof RangeError ? "The text is too long for a link." : "Could not copy: copy the address bar instead.";
+    said =
+      e instanceof RangeError ? "The text is too long for a link." : "Could not copy: copy the address bar instead.";
     share.textContent = e instanceof RangeError ? "Too long for a link" : "Copy failed";
     setTimeout(() => (share.textContent = shareLabel), 2500);
   }
@@ -876,7 +931,10 @@ $("to-hook").addEventListener("click", (e) => {
   e.preventDefault();
   document.querySelector(".use").open = true;
   showTab(tabs[0], true);
-  tabs[0].scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  tabs[0].scrollIntoView({
+    block: "center",
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+  });
 });
 
 async function open(hash) {
@@ -992,8 +1050,24 @@ try {
     for (const id of ["fix-opts", "fix-pop", "format-opts", "format-pop"]) $(id).hidden = true;
   }
   mounted.push(
-    mountOptions({ tool: "fix", button: $("fix-opts"), pop: $("fix-pop"), values: fixValues, dialect: () => dialect, onChange: () => loaded && run(), say: announce }),
-    mountOptions({ tool: "format", button: $("format-opts"), pop: $("format-pop"), values: formatValues, dialect: () => dialect, onChange() {}, say: announce }),
+    mountOptions({
+      tool: "fix",
+      button: $("fix-opts"),
+      pop: $("fix-pop"),
+      values: fixValues,
+      dialect: () => dialect,
+      onChange: () => loaded && run(),
+      say: announce,
+    }),
+    mountOptions({
+      tool: "format",
+      button: $("format-opts"),
+      pop: $("format-pop"),
+      values: formatValues,
+      dialect: () => dialect,
+      onChange() {},
+      say: announce,
+    }),
   );
   await wasm.default({ module_or_path: wasmFile });
   check = wasm.check;
