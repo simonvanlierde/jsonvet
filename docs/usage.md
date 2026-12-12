@@ -877,8 +877,9 @@ The language server checks against the cached copy, if it can use it, without wa
 download. It refreshes missing, stale or unusable copies one at a time, with up to eight URLs
 waiting.
 If the queue is full, the server retries when the next download finishes, as long as an open
-file still needs the schema. It checks its current allowlist before each download, tries each
-queued URL once per session and logs failures. It downloads at most 32 schemas per session, not
+file still needs the schema. It checks its current allowlist before each download and logs
+failures. It tries a URL again a week after its last try, or after a settings file, a local schema
+or a workspace folder changes, but not before. It downloads at most 32 schemas per session, not
 counting failed downloads, and logs once when it reaches that limit.
 After a successful download, it rechecks only open files that select that URL.
 

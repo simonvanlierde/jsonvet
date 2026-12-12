@@ -11,6 +11,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::SystemTime;
 
 use jsonvet::{Config, Fixed, Problem, Severity, Utf16Index};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
@@ -144,7 +145,10 @@ fn serve(connection: &Connection) -> Result<bool, String> {
                 send(Message::Response(Response::new_ok(request.id, Value::Null)))?;
             }
             Event::Client(Message::Request(request)) => {
-                let (response, log) = answer(&request, &documents, &client);
+                let (response, log) = match outdated(&request, &queue) {
+                    Some(response) => (response, None),
+                    None => answer(&request, &documents, &client),
+                };
                 if let Some(message) = log {
                     send(Message::Notification(Notification::new(
                         "window/logMessage".to_owned(),
@@ -161,8 +165,8 @@ fn serve(connection: &Connection) -> Result<bool, String> {
             Event::Downloaded { url, result } => {
                 after_download(&url, result, &mut documents, &client).try_for_each(send)?;
             }
-            // A settings file or a workspace folder changed: every open document again, unless
-            // another settings change waits.
+            // A settings file, a watched schema or a workspace folder changed: every open document
+            // again, and failed downloads may retry, unless another settings change waits.
             Event::Client(Message::Notification(note))
                 if note.method == "workspace/didChangeWatchedFiles"
                     || note.method == "workspace/didChangeWorkspaceFolders" =>
@@ -170,6 +174,7 @@ fn serve(connection: &Connection) -> Result<bool, String> {
                 if let Some(event) = note.params.get("event") {
                     move_roots(&mut client.roots, event);
                 }
+                client.downloads.forget_ended();
                 // Requests between superseding changes must not see the old settings' fixes.
                 if superseded(&note, &queue) {
                     for document in documents.values_mut() {
@@ -372,6 +377,37 @@ fn superseded(note: &Notification, queue: &VecDeque<Event>) -> bool {
     })
 }
 
+/// The error for `request` if a message waiting in `queue` makes its answer moot: a cancel of it,
+/// or a later change or close of the document it names.
+fn outdated(request: &Request, queue: &VecDeque<Event>) -> Option<Response> {
+    let id = serde_json::to_value(&request.id).ok()?;
+    let uri = request.params.pointer("/textDocument/uri");
+    let (code, message) = queue.iter().find_map(|message| {
+        let Event::Client(Message::Notification(later)) = message else {
+            return None;
+        };
+        match later.method.as_str() {
+            "$/cancelRequest" if later.params.get("id") == Some(&id) => {
+                Some((ErrorCode::RequestCanceled, "the request was cancelled"))
+            }
+            "textDocument/didChange" | "textDocument/didClose"
+                if uri.is_some() && later.params.pointer("/textDocument/uri") == uri =>
+            {
+                Some((
+                    ErrorCode::ContentModified,
+                    "the document changed or was closed",
+                ))
+            }
+            _ => None,
+        }
+    })?;
+    Some(Response::new_err(
+        request.id.clone(),
+        code as i32,
+        message.to_owned(),
+    ))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HoverMarkup {
     Plaintext,
@@ -420,6 +456,9 @@ struct Downloads {
     spent: Cell<usize>,
     /// Only accepted URLs count as tried. A full queue can turn a URL away temporarily.
     tried: RefCell<std::collections::HashSet<String>>,
+    /// When each tried download ended. A URL is tried again once its result is as old as a
+    /// cached copy can get, or after a settings file, local schema or workspace folder change.
+    ended: RefCell<HashMap<String, SystemTime>>,
 }
 
 impl Downloads {
@@ -437,13 +476,30 @@ impl Downloads {
         })
     }
 
+    fn end(&self, url: &str) {
+        let now = SystemTime::now();
+        self.ended.borrow_mut().insert(url.to_owned(), now);
+    }
+
+    /// Let every download that ended be tried again.
+    fn forget_ended(&self) {
+        let mut tried = self.tried.borrow_mut();
+        for (url, _) in self.ended.borrow_mut().drain() {
+            tried.remove(&url);
+        }
+    }
+
     fn start_with(
         &self,
         url: &str,
         spawn: impl FnOnce(mpsc::Sender<Event>) -> std::io::Result<DownloadWorker>,
     ) -> bool {
         let mut tried = self.tried.borrow_mut();
-        if tried.contains(url) {
+        let expired = self.ended.borrow().get(url).is_some_and(|end| {
+            end.elapsed()
+                .is_ok_and(|age| age.as_secs() >= crate::catalog::WEEK)
+        });
+        if tried.contains(url) && !expired {
             return true;
         }
         if self.spent.get() >= crate::catalog::MAX_REMOTE_DOWNLOADS {
@@ -482,6 +538,7 @@ impl Downloads {
             && worker.jobs.try_send(url.to_owned()).is_ok()
         {
             tried.insert(url.to_owned());
+            self.ended.borrow_mut().remove(url);
             self.spent.set(self.spent.get() + 1);
             return true;
         }
@@ -611,6 +668,7 @@ fn after_download<'a>(
             json!({ "type": 2, "message": message }),
         ))
     });
+    client.downloads.end(url);
     log.into_iter()
         .chain(documents.iter_mut().filter_map(move |(uri, document)| {
             let remote = document.scans.remote.as_mut()?;
@@ -667,7 +725,8 @@ struct RemoteSchema {
 }
 
 /// Keep `documents` in step with an open, change or close, and return the document's new
-/// diagnostics, unless `superseded` says a later change or close makes them moot.
+/// diagnostics, unless `superseded` says a later change or close makes them moot, or a log
+/// message for a change it cannot take.
 fn update(
     note: &Notification,
     documents: &mut HashMap<String, Document>,
@@ -683,14 +742,26 @@ fn update(
         .cloned();
     let diagnostics = match note.method.as_str() {
         "textDocument/didOpen" | "textDocument/didChange" => {
-            let text = match note.method.as_str() {
-                "textDocument/didOpen" => params.pointer("/textDocument/text"),
+            let text = if note.method == "textDocument/didOpen" {
+                params.pointer("/textDocument/text")
+            } else {
                 // Full sync: the last change holds the whole text.
-                _ => params
+                let change = params
                     .get("contentChanges")
                     .and_then(Value::as_array)
-                    .and_then(|changes| changes.last())
-                    .and_then(|change| change.get("text")),
+                    .and_then(|changes| changes.last())?;
+                // A fragment taken for the document, or the text before it, would make fixes
+                // and formatting edit text the editor no longer has: drop the document, so
+                // requests answer nothing until the next whole text. Logged once per document.
+                if change.get("range").is_some() {
+                    documents.remove(&uri)?;
+                    let message = messages::fill("lsp.ranged-change", &[("uri", &uri)]);
+                    return Some(Notification::new(
+                        "window/logMessage".to_owned(),
+                        json!({ "type": 2, "message": message }),
+                    ));
+                }
+                change.get("text")
             }?
             .as_str()?
             .to_owned();
@@ -766,7 +837,18 @@ fn answer(
                     })
                 })
             };
-            code_actions((uri, document), &path, &lines, range, &wants, client)
+            let published = params
+                .pointer("/context/diagnostics")
+                .and_then(Value::as_array);
+            let published = published.map_or(&[][..], Vec::as_slice);
+            code_actions(
+                (uri, document),
+                &path,
+                &lines,
+                (range, published),
+                &wants,
+                client,
+            )
         }
         (
             method @ ("textDocument/completion" | "textDocument/hover"),
@@ -951,12 +1033,13 @@ fn fixes<'d>(
     Some((config, fixed.as_ref()?))
 }
 
-/// A quick fix for each safe fix with a problem in `range`, and one action for them all.
+/// A quick fix for each safe fix with a problem in `range`, naming the diagnostics among the
+/// client's `published` ones that it fixes, and one action for them all.
 fn code_actions(
     (uri, document): (&str, &Document),
     path: &Path,
     lines: &Lines<'_>,
-    range: Range<usize>,
+    (range, published): (Range<usize>, &[Value]),
     wants: &impl Fn(&str) -> bool,
     client: &Client,
 ) -> Value {
@@ -976,18 +1059,12 @@ fn code_actions(
             CHECKS.set(CHECKS.get() + 1);
             jsonvet::check(text, config).problems().to_vec()
         });
-        let in_range = |fix: &&jsonvet::Fix| {
-            // The fix's problem may start after it, as a trailing comma's is the bracket after
-            // it: the nearest problem of its rule from the fix on, else the fix's own place.
-            let from = problems.partition_point(|p| p.offset() < fix.offset);
-            let end = problems[from..]
-                .iter()
-                .find(|p| p.rule() == fix.rule)
-                .map_or(fix.offset, jsonvet::Problem::end);
+        for fix in &all.fixes {
+            let end = targets(fix, problems).map(jsonvet::Problem::end).max();
             // Inclusive at both ends, so a caret that touches the problem counts.
-            fix.offset <= range.end && end >= range.start
-        };
-        for fix in all.fixes.iter().filter(in_range) {
+            if fix.offset > range.end || end.unwrap_or(fix.offset) < range.start {
+                continue;
+            }
             let id = format!("lsp.fix.{}", fix.rule.id());
             let title = match messages::text(&id) {
                 "" => messages::fill("lsp.fix", &[("rule", &fix.rule.id())]),
@@ -995,7 +1072,17 @@ fn code_actions(
             };
             // A fix's own edits cost little to send, so only fixing all is resolved later.
             // Assigned, not put in `json!`, which would copy the edit through its serializer.
-            let mut action = json!({ "title": title, "kind": "quickfix" });
+            // Each problem has at most one safe fix, so Auto Fix may apply any of them.
+            let mut action = json!({ "title": title, "kind": "quickfix", "isPreferred": true });
+            action["diagnostics"] = targets(fix, problems)
+                .flat_map(|problem| {
+                    let span = lines.span(problem.offset()..problem.end());
+                    published.iter().filter(move |diagnostic| {
+                        diagnostic["code"] == problem.rule().id() && diagnostic["range"] == span
+                    })
+                })
+                .cloned()
+                .collect();
             action["edit"] = workspace_edits(target, lines, fix.edits.iter().cloned());
             actions.push(action);
         }
@@ -1010,6 +1097,21 @@ fn code_actions(
         actions.push(action);
     }
     Value::Array(actions)
+}
+
+/// The problems among `problems`, sorted by offset, that `fix` targets. They can start after
+/// it, as a trailing comma's is the bracket after it.
+fn targets<'p>(
+    fix: &'p jsonvet::Fix,
+    problems: &'p [Problem],
+) -> impl Iterator<Item = &'p Problem> {
+    fix.problems().iter().flat_map(move |&at| {
+        let from = problems.partition_point(|p| p.offset() < at);
+        problems[from..]
+            .iter()
+            .take_while(move |p| p.offset() == at)
+            .filter(move |p| p.rule() == fix.rule)
+    })
 }
 
 /// Resolve fixing all, only for the same open document revision that listed it.
@@ -1389,12 +1491,23 @@ impl<'t> Lines<'t> {
 
 /// The `file:` URI of the absolute path `path`, as [`path_of`] reads it back.
 fn uri_of(path: &Path) -> String {
-    let path = path.to_string_lossy().replace('\\', "/");
+    uri_in(&path.to_string_lossy(), cfg!(windows))
+}
+
+/// The `file:` URI of the absolute path `path`, read as Windows writes it if `windows`.
+fn uri_in(path: &str, windows: bool) -> String {
+    let path = path.replace('\\', "/");
     let mut uri = "file://".to_owned();
-    // `c:/x` is `/c:/x`.
-    if !path.starts_with('/') {
-        uri.push('/');
-    }
+    // `c:/x` is `/c:/x`, and the Windows share `//host/x` is `host/x`.
+    let path = match path.strip_prefix("//") {
+        Some(share) if windows => share,
+        _ => {
+            if !path.starts_with('/') {
+                uri.push('/');
+            }
+            &path
+        }
+    };
     for byte in path.bytes() {
         if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
             uri.push(char::from(byte));
@@ -1407,14 +1520,20 @@ fn uri_of(path: &Path) -> String {
 
 /// The path a `file:` URI names, or `None` for any other.
 fn path_of(uri: &str) -> Option<PathBuf> {
+    path_in(uri, cfg!(windows)).map(PathBuf::from)
+}
+
+/// The path a `file:` URI names, as Windows writes it if `windows`, or `None` for any other.
+fn path_in(uri: &str, windows: bool) -> Option<String> {
     let rest = uri.strip_prefix("file://")?;
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
-    // A host other than none or `localhost` names another machine.
-    let path = match rest.find('/')? {
-        0 => rest,
-        at if &rest[..at] == "localhost" => &rest[at..],
-        _ => return None,
-    };
+    let at = rest.find('/')?;
+    let (host, path) = rest.split_at(at);
+    // Another host is a network share, which only Windows paths can name.
+    let share = !host.is_empty() && host != "localhost";
+    if share && !windows {
+        return None;
+    }
     let mut bytes = Vec::with_capacity(path.len());
     let mut iter = path.bytes();
     while let Some(byte) = iter.next() {
@@ -1427,17 +1546,23 @@ fn path_of(uri: &str) -> Option<PathBuf> {
         }
     }
     let path = String::from_utf8(bytes).ok()?;
-    if cfg!(windows) {
+    if share {
+        return Some(format!("\\\\{host}{}", path.replace('/', "\\")));
+    }
+    if windows {
         // `/c:/x` is `c:\x`.
         let path = path.strip_prefix('/').unwrap_or(&path);
-        return Some(PathBuf::from(path.replace('/', "\\")));
+        return Some(path.replace('/', "\\"));
     }
-    Some(PathBuf::from(path))
+    Some(path)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FIX_ALL, Lines, apply, edits, path_of, serve, uri_of, watch, within};
+    use super::{
+        Event, FIX_ALL, Lines, apply, edits, outdated, path_in, path_of, serve, uri_in, uri_of,
+        watch, within,
+    };
     use lsp_server::{Connection, Message, Notification, Request, RequestId};
     use serde_json::{Value, json};
     use std::collections::BTreeSet;
@@ -1479,7 +1604,7 @@ mod tests {
                 (&uri, &document),
                 &path,
                 &lines,
-                0..document.text.len(),
+                (0..document.text.len(), &[]),
                 &|_| true,
                 &client,
             );
@@ -1525,8 +1650,14 @@ mod tests {
         super::SCANS.set(0);
         for only in [[FIX_ALL; 2], ["quickfix"; 2], ["quickfix", FIX_ALL]] {
             let wants = |kind: &str| only.contains(&kind);
-            let actions =
-                super::code_actions((&file, &document), &path, &lines, 0..1, &wants, &client);
+            let actions = super::code_actions(
+                (&file, &document),
+                &path,
+                &lines,
+                (0..1, &[]),
+                &wants,
+                &client,
+            );
             assert_ne!(actions, json!([]));
         }
         assert_eq!(super::SCANS.get(), 1);
@@ -1589,8 +1720,14 @@ mod tests {
             scans,
         };
         let lines = Lines::new(text, false);
-        let actions =
-            super::code_actions((&file, &document), &path, &lines, 0..1, &|_| true, &client);
+        let actions = super::code_actions(
+            (&file, &document),
+            &path,
+            &lines,
+            (0..1, &[]),
+            &|_| true,
+            &client,
+        );
         assert_eq!(actions.as_array().map(Vec::len), Some(2));
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1696,8 +1833,14 @@ mod tests {
         };
         let lines = Lines::new(text, false);
         super::CHECKS.set(0);
-        let actions =
-            super::code_actions((&file, &document), &path, &lines, 0..1, &|_| true, &client);
+        let actions = super::code_actions(
+            (&file, &document),
+            &path,
+            &lines,
+            (0..1, &[]),
+            &|_| true,
+            &client,
+        );
         assert_eq!(actions.as_array().map(Vec::len), Some(2));
         assert_eq!(super::CHECKS.get(), 0);
         let _ = std::fs::remove_dir_all(dir);
@@ -1915,7 +2058,7 @@ mod tests {
                         (&uri, &document),
                         &path,
                         &lines,
-                        0..text.len(),
+                        (0..text.len(), &[]),
                         &|kind| kind == "quickfix",
                         &client,
                     );
@@ -3746,13 +3889,17 @@ mod tests {
         let (mut client, _) = Client::start(&json!({}));
         // A byte order mark, and a missing final newline.
         let text = "\u{feff}{\"a\": 1}\n{\"a\": 2}";
-        client.open(&file, text);
+        let published = client.open(&file, text)["diagnostics"].clone();
+        let mut sent = published.as_array().expect("diagnostics").clone();
+        // Neither names the problem the final newline fix fixes.
+        sent.push(json!({ "range": range((1, 0), (1, 1)), "code": "missing-final-newline" }));
+        sent.push(json!({ "range": range((1, 8), (1, 8)), "code": "syntax" }));
         let actions = client.request(
             "textDocument/codeAction",
             json!({
                 "textDocument": { "uri": file },
                 "range": range((1, 0), (1, 8)),
-                "context": { "diagnostics": [] },
+                "context": { "diagnostics": sent },
             }),
         );
         let titles: Vec<_> = actions
@@ -3772,6 +3919,18 @@ mod tests {
             actions[0]["edit"]["changes"][file.as_str()],
             json!([{ "range": range((1, 8), (1, 8)), "newText": "\n" }])
         );
+        // Auto Fix applies only a preferred quick fix; each problem has at most one safe fix.
+        assert_eq!(actions[0]["isPreferred"], true);
+        let newline = published.as_array().and_then(|all| {
+            all.iter()
+                .find(|d| d["code"] == "missing-final-newline")
+                .cloned()
+        });
+        assert_eq!(
+            actions[0]["diagnostics"],
+            json!([newline.expect("published")])
+        );
+        assert_eq!(actions[1].get("isPreferred"), None);
         assert_eq!(
             actions[1]["edit"]["changes"][file.as_str()],
             json!([
@@ -4181,27 +4340,32 @@ mod tests {
 
     #[test]
     fn file_uris_become_paths() {
-        if cfg!(windows) {
-            assert_eq!(
-                path_of("file:///c%3A/a%20b/x.json"),
-                Some(PathBuf::from("c:\\a b\\x.json"))
-            );
-        } else {
-            assert_eq!(
-                path_of("file:///a%20b/%C3%A9.json"),
-                Some(PathBuf::from("/a b/é.json"))
-            );
-            assert_eq!(
-                path_of("file://localhost/x.json"),
-                Some(PathBuf::from("/x.json"))
-            );
-        }
+        let windows = |uri| path_in(uri, true);
+        assert_eq!(
+            windows("file:///c%3A/a%20b/x.json").as_deref(),
+            Some("c:\\a b\\x.json")
+        );
+        // VS Code names the share `\\server\share` so.
+        assert_eq!(
+            windows("file://server/share/a%20b.json").as_deref(),
+            Some("\\\\server\\share\\a b.json")
+        );
+        assert_eq!(
+            windows("file://localhost/c:/x.json").as_deref(),
+            Some("c:\\x.json")
+        );
+        let unix = |uri| path_in(uri, false);
+        assert_eq!(
+            unix("file:///a%20b/%C3%A9.json").as_deref(),
+            Some("/a b/é.json")
+        );
+        assert_eq!(unix("file://localhost/x.json").as_deref(), Some("/x.json"));
+        // A share is not a local path.
+        assert_eq!(unix("file://server/share/x.json"), None);
         assert_eq!(path_of("untitled:Untitled-1"), None);
         assert_eq!(path_of("file:///%zz"), None);
         // A sign is no hex digit, though `from_str_radix` takes one.
         assert_eq!(path_of("file:///a%+f.json"), None);
-        // Another host is a network share, which is not a local path.
-        assert_eq!(path_of("file://server/share/x.json"), None);
         let local = path_of("file:///x.json").expect("a path");
         assert_eq!(path_of("file:///x.json?a=1#b"), Some(local.clone()));
         assert_eq!(path_of("file:///x.json#b"), Some(local));
@@ -4217,6 +4381,56 @@ mod tests {
         );
         assert!(uri.ends_with("/a%20b%23%25%3F%C3%A9~.json"), "{uri}");
         assert_eq!(path_of(&uri), Some(path));
+        let share = "\\\\server\\share\\a b.json";
+        let uri = uri_in(share, true);
+        assert_eq!(uri, "file://server/share/a%20b.json");
+        assert_eq!(path_in(&uri, true).as_deref(), Some(share));
+        let drive = "c:\\x.json";
+        assert_eq!(uri_in(drive, true), "file:///c%3A/x.json");
+        assert_eq!(path_in(&uri_in(drive, true), true).as_deref(), Some(drive));
+        // Elsewhere a leading `//` is part of an ordinary path.
+        let uri = uri_in("//server/x.json", false);
+        assert_eq!(uri, "file:////server/x.json");
+        assert_eq!(path_in(&uri, false).as_deref(), Some("//server/x.json"));
+    }
+
+    #[test]
+    fn only_a_cancel_of_the_request_or_a_change_to_its_document_outdates_it() {
+        use std::collections::VecDeque;
+        let note = |method: &str, params: Value| {
+            Event::Client(Message::Notification(Notification::new(
+                method.to_owned(),
+                params,
+            )))
+        };
+        let cancel = |id: i32| note("$/cancelRequest", json!({ "id": id }));
+        let change = |uri: &str| {
+            note(
+                "textDocument/didChange",
+                json!({ "textDocument": { "uri": uri } }),
+            )
+        };
+        let close = note("textDocument/didClose", json!({}));
+        let code = |request: &Request, queue: Vec<Event>| {
+            let response = outdated(request, &VecDeque::from(queue))?;
+            response.response_result.err().map(|error| error.code)
+        };
+        let on = |uri: &str| {
+            let params = json!({ "textDocument": { "uri": uri } });
+            Request::new(RequestId::from(7), "textDocument/hover".to_owned(), params)
+        };
+        let a = on("file:///a.json");
+        assert_eq!(code(&a, vec![cancel(7)]), Some(-32800));
+        assert_eq!(code(&a, vec![change("file:///a.json")]), Some(-32801));
+        assert_eq!(code(&a, vec![cancel(8), change("file:///b.json")]), None);
+        // A request that names no document is outdated only by its cancel.
+        let resolve = Request::new(
+            RequestId::from(7),
+            "codeAction/resolve".to_owned(),
+            json!({}),
+        );
+        assert_eq!(code(&resolve, vec![change("file:///a.json"), close]), None);
+        assert_eq!(code(&resolve, vec![cancel(7)]), Some(-32800));
     }
 
     #[test]
@@ -4325,6 +4539,27 @@ mod tests {
             titles("c.jsonc", "[1,2,]\n\n", range((1, 0), (1, 0))),
             Vec::<String>::new()
         );
+        // Each of two trailing commas is fixed from its own bracket only.
+        let file = uri(&dir.join("e.jsonc"));
+        client.open(&file, "{\"a\": [1,], \"b\": 2,}\n");
+        for (caret, comma) in [(9, 8), (19, 18)] {
+            let params = json!({
+                "textDocument": { "uri": file },
+                "range": range((0, caret), (0, caret)),
+                "context": { "diagnostics": [], "only": ["quickfix"] },
+            });
+            let actions = client.request("textDocument/codeAction", params);
+            assert_eq!(
+                actions[0]["edit"]["changes"][file.as_str()],
+                json!([{ "range": range((0, comma), (0, comma + 1)), "newText": "" }]),
+                "caret at {caret}"
+            );
+            assert_eq!(
+                actions.as_array().map(Vec::len),
+                Some(1),
+                "caret at {caret}"
+            );
+        }
         client.stop();
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -5160,6 +5395,118 @@ mod tests {
     }
 
     #[test]
+    fn a_change_with_a_range_is_logged_once_and_drops_the_document() {
+        let dir = folder("ranged-change");
+        let file = uri(&dir.join("a.jsonc"));
+        let (mut client, _) = Client::start(&json!({}));
+        client.open(&file, "[1,]");
+        // Full sync sends whole texts; this fragment would replace the document.
+        client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": { "uri": file, "version": 2 },
+                "contentChanges": [{ "range": range((0, 2), (0, 3)), "text": "" }],
+            }),
+        );
+        let log = loop {
+            match receive(&client.connection) {
+                Message::Notification(note) if note.method == "window/logMessage" => {
+                    break note.params;
+                }
+                Message::Notification(note) => panic!("{note:?}"),
+                _ => {}
+            }
+        };
+        assert_eq!(log["type"], 2);
+        client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": { "uri": file, "version": 3 },
+                "contentChanges": [{ "range": range((0, 1), (0, 1)), "text": " " }],
+            }),
+        );
+        // The editor holds `[ 1]` now: no fix or edit may come from the old `[1,]`.
+        let actions = client.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": file },
+                "range": range((0, 3), (0, 3)),
+                "context": { "diagnostics": [], "only": ["quickfix"] },
+            }),
+        );
+        assert_eq!(actions, Value::Null);
+        let edits = client.request(
+            "textDocument/formatting",
+            json!({ "textDocument": { "uri": file }, "options": { "tabSize": 2, "insertSpaces": true } }),
+        );
+        assert_eq!(edits, Value::Null);
+        assert!(
+            !client.skipped.iter().any(|m| m == "window/logMessage"),
+            "{:?}",
+            client.skipped
+        );
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn queued_requests_that_were_cancelled_or_outdated_get_errors() {
+        let dir = folder("cancel");
+        let (slow_file, file) = (uri(&dir.join("slow.json")), uri(&dir.join("a.json")));
+        let (client, _) = Client::start(&json!({}));
+        client.open(&file, "[1,]");
+        client.open(&slow_file, "{}");
+        let change = |uri: &str, text: &str| {
+            client.notify(
+                "textDocument/didChange",
+                json!({
+                    "textDocument": { "uri": uri, "version": 2 },
+                    "contentChanges": [{ "text": text }],
+                }),
+            );
+        };
+        let send = |id: i32, method: &str| {
+            let params = json!({
+                "textDocument": { "uri": file },
+                "position": { "line": 0, "character": 1 },
+            });
+            let request = Request::new(RequestId::from(id), method.to_owned(), params);
+            client
+                .connection
+                .sender
+                .send(Message::Request(request))
+                .expect("sent");
+        };
+        // Checking another document's long text holds the loop while the rest queue up.
+        change(
+            &slow_file,
+            &format!("{{{}\"b\": 0}}", "\"a\": 1, ".repeat(20_000)),
+        );
+        send(100, "textDocument/formatting");
+        client.notify("$/cancelRequest", json!({ "id": 100 }));
+        send(101, "textDocument/hover");
+        change(&file, "[2,]");
+        send(102, "textDocument/formatting");
+        let mut answers = Vec::new();
+        while answers.len() < 3 {
+            if let Message::Response(response) = receive(&client.connection) {
+                let code = response.response_result.err().map(|error| error.code);
+                answers.push((response.id, code));
+            }
+        }
+        assert_eq!(
+            answers,
+            [
+                (RequestId::from(100), Some(-32800)),
+                (RequestId::from(101), Some(-32801)),
+                (RequestId::from(102), None),
+            ]
+        );
+        client.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn requests_take_and_give_utf8_positions_on_non_ascii_text() {
         let dir = folder("utf8-requests");
         std::fs::write(
@@ -5414,6 +5761,44 @@ mod tests {
         downloads.start(bad);
         assert_eq!(next(), (bad.to_owned(), Err("404".to_owned())));
         assert!(ended.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    fn a_failed_download_is_tried_again_after_a_week_or_a_settings_change() {
+        use std::time::{Duration, SystemTime};
+        let (queue, events) = std::sync::mpsc::channel();
+        let worker = super::DownloadWorker::new(queue, |_| Err("offline".to_owned()));
+        let client = super::Client {
+            downloads: super::Downloads {
+                worker: std::cell::OnceCell::from(worker.expect("worker started")),
+                ..super::Downloads::default()
+            },
+            ..super::Client::from_params(&json!({}), false)
+        };
+        let downloads = &client.downloads;
+        let url = "https://example.test/a.json";
+        let tried = || {
+            let Ok(super::Event::Downloaded { url, result }) =
+                events.recv_timeout(Duration::from_millis(500))
+            else {
+                return false;
+            };
+            let mut documents = std::collections::HashMap::new();
+            super::after_download(&url, result, &mut documents, &client).for_each(drop);
+            true
+        };
+        assert!(downloads.start(url));
+        assert!(tried());
+        assert!(downloads.start(url));
+        assert!(!tried(), "tried again at once");
+        let week = Duration::from_secs(crate::catalog::WEEK);
+        let ended = SystemTime::now().checked_sub(week).expect("a time");
+        downloads.ended.borrow_mut().insert(url.to_owned(), ended);
+        assert!(downloads.start(url));
+        assert!(tried(), "not tried again a week later");
+        downloads.forget_ended();
+        assert!(downloads.start(url));
+        assert!(tried(), "not tried again after a settings change");
     }
 
     #[test]
