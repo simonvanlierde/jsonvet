@@ -85,8 +85,11 @@ breaking public contract.
   "the file is read-only". Only a file no one could write was refused; the rename replaced the
   rest ([Options](docs/format.md#options)).
 - The unknown-key error for a config file lists `remote-schemas` among the keys it expects.
-- Key sorting leaves a file unchanged if it could move a suppression away from the problem
-  it hides or make it hide a different one ([sort-keys](docs/format.md#sort-keys)).
+- Key sorting leaves an object in its order if sorting it could move a suppression away from the
+  problem it hides or make it hide a different one. The rest of the file is still formatted and
+  sorted, and `jsonvet fmt` and the language server say which object kept its order. A file
+  is still left unchanged when sorting would put a suppression that hides nothing in front of a
+  problem ([sort-keys](docs/format.md#sort-keys)).
 - `jsonvet fmt` and the language server now read `.editorconfig` sections whose glob holds a
   path, such as `[src/**.json]` or `[docs/*.json]`. They were skipped, so their settings did not
   apply. `indent_size = tab` with `indent_style = space` takes `tab_width`
@@ -108,7 +111,8 @@ breaking public contract.
 
 - Before the release is drafted, every file on it must verify against its build provenance from
   `release.yml` for the release tag: archives, wheels, VS Code packages, the SBOM and
-  `SHA256SUMS`. Before, only the archives and wheels were checked, and not against the tag.
+  `SHA256SUMS`, and the archives and wheels against their SBOM attestation too. Before, only
+  the archives and wheels were checked, against provenance only and not against the tag.
 
 ## [4.1.1] - 2026-12-01
 

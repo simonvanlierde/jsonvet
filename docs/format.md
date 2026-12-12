@@ -66,7 +66,8 @@ By dialect:
 A comment between a key and its colon stays there if it is a block comment. A line comment
 there moves to after the colon.
 
-A file with a syntax error is left as it is. jsonvet prints the error and exits 1.
+A file with a syntax error is left as it is. jsonvet prints only the first syntax error, even with
+`--check`, and exits 1.
 
 Formatting also leaves a file unchanged and exits 1 if reflowing it would change which problems an
 [inline suppression](usage.md#unused-suppression) hides. This keeps formatting from hiding or
@@ -212,9 +213,12 @@ becomes
   no key.
 - `--fix` and range formatting in the language server never sort. Formatting the whole file in the
   language server follows the setting.
-- Sorting leaves the file unchanged if it would reorder keys in an object that contains a
-  suppression that hides a problem, or the hidden problem itself. The formatter cannot tell
-  whether the suppression would still hide the same problem after the sort.
+- An object keeps its key order if it holds a suppression that hides a problem, or the hidden
+  problem, and sorting it could move one away from the other. A suppression and its problem in
+  the same member move together, so the objects around that member still sort. The rest of the
+  file is formatted and sorted as usual, and `jsonvet fmt` names each object it left in order.
+  The file is still left unchanged when sorting would move a suppression that hides nothing in
+  front of a problem, such as one at the end of a member's line, which covers the next line.
 
 It is off by default.
 
