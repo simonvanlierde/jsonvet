@@ -32,7 +32,7 @@ can change the repository and the packages.
   token. The `vscode-marketplace` and `open-vsx` environments also accept only `v*` tags and wait
   for an approval from @simonvanlierde. That approval gates the publish job. The Marketplace
   trusts the repository and `release.yml`, not the environment.
-- The maintainer signs release tags with their key ([CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
+- The maintainer signs release tags with their key ([DEVELOPMENT.md](DEVELOPMENT.md#releasing)).
 - Renovate opens the dependency pull requests.
 
 ## If the maintainer is unavailable

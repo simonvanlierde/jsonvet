@@ -281,8 +281,10 @@ git submodule update --init --quiet
 cargo test --workspace
 ```
 
-See [CONTRIBUTING.md](https://github.com/simonvanlierde/jsonvet/blob/main/CONTRIBUTING.md) for
-the full check and lint suite.
+[DEVELOPMENT.md](https://github.com/simonvanlierde/jsonvet/blob/main/DEVELOPMENT.md) says how to
+set up, check and test jsonvet, and
+[CONTRIBUTING.md](https://github.com/simonvanlierde/jsonvet/blob/main/CONTRIBUTING.md) how to send
+a change.
 
 ## More
 

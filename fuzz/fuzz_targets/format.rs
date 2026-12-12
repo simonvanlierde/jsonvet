@@ -49,7 +49,7 @@ fuzz_target!(|text: &str| {
     let path = Path::new("input.json");
     let dialect = Dialect::for_path_and_text(path, text).expect("a .json dialect");
     let config = Config::new(dialect).max_depth(128);
-    if let Ok(out) = format_file(path, text, &config, &option_sets[0]) {
+    if let Ok(out) = format_file(path, text, &config, &option_sets[0]).map(|f| f.text) {
         assert_eq!(Dialect::for_path_and_text(path, &out), Some(dialect));
         assert!(
             check(&out, &config)
@@ -58,7 +58,7 @@ fuzz_target!(|text: &str| {
                 .all(|p| p.rule() != Rule::Syntax),
             "{dialect:?}: {text:?} -> {out:?} has a syntax error"
         );
-        if let Ok(again) = format_file(path, &out, &config, &option_sets[0]) {
+        if let Ok(again) = format_file(path, &out, &config, &option_sets[0]).map(|f| f.text) {
             assert_eq!(again, out, "{dialect:?}: {text:?} -> {out:?}");
         }
     }

@@ -94,6 +94,45 @@ test("links to GitHub name files and anchors that exist", () => {
   assert.deepEqual(broken, []);
 });
 
+test("the files and anchors that released READMEs link to on main still exist", () => {
+  // The READMEs of v1.0.0 to v4.1.1 stay on PyPI and crates.io; each `blob/main/` link they hold,
+  // but LICENSE, which the relicence to MIT OR Apache-2.0 split into the two files below.
+  const published = [
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "GOVERNANCE.md",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "ROADMAP.md",
+    "SECURITY.md#verifying-a-release",
+    "crates/jsonvet/tests/cases.rs",
+    "crates/jsonvet/tests/conformance.rs",
+    "docs/accessibility.md",
+    "docs/architecture.md",
+    "docs/conformance.md",
+    "docs/design.md#known-differences-from-14",
+    "docs/design.md#output",
+    "docs/design.md#rules",
+    "docs/design.md#speed",
+    "docs/design.md#testing",
+    "docs/editors.md",
+    "docs/format.md#settings",
+    "docs/roadmap.md",
+    "docs/usage.md#code-scanning",
+    "docs/usage.md#coming-from-check-json5",
+    "docs/usage.md#configuration-file",
+    "docs/usage.md#fixing",
+    "docs/usage.md#github-action",
+    "docs/usage.md#globs",
+    "docs/usage.md#json-schema-limits",
+  ];
+  const broken = published.filter((link) => {
+    const [file, anchor] = link.split("#");
+    return !existsSync(resolve(ROOT, file)) || (anchor && !anchorsOf(file).has(anchor));
+  });
+  assert.deepEqual(broken, []);
+});
+
 test("no link is left pointing at a Markdown file of the site", () => {
   for (const [path, text] of Object.entries(html)) {
     assert.doesNotMatch(text, /href="(?!https?:)[^"]*\.md(#[^"]*)?"/, path);
@@ -269,11 +308,10 @@ test("a decision record's description states what it decided, not what it supers
   assert.ok(records.length >= 23);
   for (const path of records) {
     // Text as written: the h1 and the attribute escape quotes differently.
-    // Any `<` left after the tags go would be a stray one; dropping it keeps the result tag-free.
     const plain = (s) =>
       s
-        .replace(/<[^>]+>/g, "")
-        .replace(/[<>]/g, "")
+        .split(/<[^>]*>/)
+        .join("")
         .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(n));
     const h1 = plain(html[path].match(/<h1[^>]*>([\s\S]*?)<\/h1>/)[1]).replace(/^\d+\.\s*/, "");
     const description = plain(descriptionOf(path));

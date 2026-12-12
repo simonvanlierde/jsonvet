@@ -837,6 +837,32 @@ fn sort_keys_comes_from_the_format_table_and_check_agrees_with_fmt() {
 }
 
 #[test]
+fn sort_keys_says_which_object_keeps_its_order() {
+    let text = "{\"z\": 1, \"p\": {\n// jsonvet-ignore invalid-number\n\"b\": 1e999,\n\"a\": 1}}\n";
+    let dir = workdir(&[
+        (
+            "jsonvet.toml",
+            "[rules]\ninvalid-number = \"warning\"\n[format]\nsort-keys = true\n",
+        ),
+        ("a.json5", text),
+    ]);
+    let (code, _, err) = run(&dir, &["fmt", "a.json5"], "");
+    assert_eq!(
+        (code, err.as_str()),
+        (
+            0,
+            "a.json5:1:15: keys left in their order: sorting this object would change which \
+             problems an inline suppression hides\n"
+        )
+    );
+    assert_eq!(
+        read(&dir, "a.json5"),
+        "{\n  \"p\": {\n    // jsonvet-ignore invalid-number\n    \"b\": 1e999,\n    \"a\": 1\n  },\n  \"z\": 1\n}\n"
+    );
+    assert_eq!(run(&dir, &["fmt", "--check", "a.json5"], "").0, 0);
+}
+
+#[test]
 fn fix_does_not_sort_keys() {
     let dir = workdir(&[
         (
