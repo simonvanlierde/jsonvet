@@ -211,16 +211,24 @@ jobs:
             dist/jsonvet-*.whl
             release/jsonvet-*.tar.gz
             release/jsonvet-*.zip
-      # Check the payloads and their build provenance before drafting the release.
+      # Check the payloads, their build provenance and the SBOM's subjects before drafting the
+      # release.
       - name: Verify the attestations
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM: ${{ steps.sbom.outputs.bundle-path }}
         run: |
           (cd release && sha256sum -c SHA256SUMS)
           for file in release/* dist/*; do
             gh attestation verify "$file" --repo "$REPO" --bundle "$PROVENANCE" \
+              --signer-workflow "$REPO/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF"
+          done
+          for file in dist/jsonvet-*.whl release/jsonvet-*.tar.gz release/jsonvet-*.zip; do
+            gh attestation verify "$file" --repo "$REPO" --bundle "$SBOM" \
+              --predicate-type https://cyclonedx.org/bom \
               --signer-workflow "$REPO/.github/workflows/release.yml" \
               --source-ref "$GITHUB_REF"
           done

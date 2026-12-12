@@ -283,6 +283,9 @@ Bad (json):  {"a": 1,}
 Good (json): {"a": 1}
 ```
 
+jsonvet looks for more syntax errors only when at most 64 KiB of the file follows the first one.
+When more follows, it reports the first syntax error alone.
+
 ### duplicate-key
 
 Most parsers keep the last copy of a repeated key and drop the others without a word, so a value

@@ -42,8 +42,15 @@ pub(super) fn append<'a>(
         } else {
             at.value_end
         };
-        // A repair is not evidence that the next error is independent. A real grammar step is.
-        let mut advanced = false;
+        // A repair is not evidence that the next error is independent. A real grammar step is,
+        // and so is the real closer a dropped trailing comma leaves behind.
+        let mut advanced = consumed
+            && matches!(&failure.detail, Detail::Syntax(error)
+                if matches!(error.kind, SyntaxKind::TrailingComma { .. }));
+        // After a virtual comma in an object, the next token is only a guessed key (often a bare
+        // word in JSON5) until a real `:` follows it. Without one, it was junk after the value.
+        let mut guessed_key = at.state == State::AfterValue && state == State::ObjectNext;
+        let guess_from = at.value_end;
         loop {
             let parser = &mut recovery.parser;
             let (step, token_start) = match parser.trivia() {
@@ -63,7 +70,12 @@ pub(super) fn append<'a>(
                         (State::AfterValue, State::ArrayNext | State::ObjectNext)
                             | (State::Colon, State::Value)
                     );
-                    advanced |= consumed || !separator;
+                    if guessed_key {
+                        advanced |= state == State::Colon;
+                        guessed_key = state == State::ObjectNext;
+                    } else {
+                        advanced |= consumed || !separator;
+                    }
                     state = next;
                     value_end = recovery.parser.pos;
                 }
@@ -78,10 +90,18 @@ pub(super) fn append<'a>(
                         }
                         problems.push(failure.clone());
                     }
-                    at = Resume {
-                        state,
-                        value_end,
-                        token_start,
+                    at = if guessed_key && state == State::Colon && token_start.is_some() {
+                        Resume {
+                            state: State::AfterValue,
+                            value_end: guess_from,
+                            token_start,
+                        }
+                    } else {
+                        Resume {
+                            state,
+                            value_end,
+                            token_start,
+                        }
                     };
                     break;
                 }
@@ -341,6 +361,13 @@ mod tests {
                 text.find(next).map(|pos| &text[pos..])
             );
         }
+    }
+
+    #[test]
+    fn the_usage_guide_states_the_recovery_limit() {
+        let usage = include_str!("../../../../docs/usage.md");
+        let limit = format!("at most {} KiB of the file follows", WORK_BYTES / 1024);
+        assert!(usage.contains(&limit), "{limit}");
     }
 
     #[test]

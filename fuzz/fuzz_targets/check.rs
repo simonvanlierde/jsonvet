@@ -2,8 +2,8 @@
 //! `common::report_violation` lists, and a text that passes in a narrower dialect passing in the
 //! wider ones. One more run with `common::strict` reaches the number check, which is off by
 //! default, and the depth limit, which 4 KB inputs cannot hit. As JSON Lines, the text checked
-//! in parts and joined gives what one pass does. Strict JSON recovery agrees with a manual
-//! repair after a malformed token. All dialects preserve the original report through the first
+//! in parts and joined gives what one pass does. Strict JSON and JSON5 recovery agree with a
+//! manual repair after a malformed token. All dialects preserve the original report through the first
 //! syntax error, with only increasing, original-input syntax diagnostics added.
 #![no_main]
 
@@ -90,17 +90,20 @@ fn check_recovery(text: &str, config: &Config) {
 fn check_generated_repair(text: &str) {
     let mut chars = text.chars();
     let selector = chars.next().unwrap_or_default() as usize;
-    let (prefix, bad, repaired, next) = match selector & 3 {
-        0 => (r#"["bad"#, r"\q", r"\/", r#"",7,"#),
-        1 => (r#"{"bad"#, r"\é", r"\/ ", r#"":7,"#),
-        2 => (r#"["bad"#, "\u{0001}", " ", r#"",7,"#),
-        _ => ("[", "Unknown", "      0", ",7,"),
+    // The last two cases read a bare word after a value as a JSON5 key after a missing comma.
+    let (prefix, bad, repaired, next, dialect) = match selector % 6 {
+        0 => (r#"["bad"#, r"\q", r"\/", r#"",7,"#, Dialect::Json),
+        1 => (r#"{"bad"#, r"\é", r"\/ ", r#"":7,"#, Dialect::Json),
+        2 => (r#"["bad"#, "\u{0001}", " ", r#"",7,"#, Dialect::Json),
+        3 => ("[", "Unknown", "      0", ",7,", Dialect::Json),
+        4 => (r#"{"a":"#, "John Smith", r#""JohnSmit""#, r#","b":7,"#, Dialect::Json5),
+        _ => (r#"{"a":"#, "new Date(1)", r#""new Date1""#, r#","b":7,"#, Dialect::Json5),
     };
     let tail = chars.as_str();
     // Keep every generated case well below the recovery budget.
     let tail = &tail[..tail.floor_char_boundary(256)];
     let text = format!("{prefix}{bad}{next}{tail}");
-    let config = Config::new(Dialect::Json).max_syntax_errors(1);
+    let config = Config::new(dialect).max_syntax_errors(1);
     let first = check(&text, &config);
     assert_eq!(
         first

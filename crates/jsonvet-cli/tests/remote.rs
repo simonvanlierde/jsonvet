@@ -182,6 +182,37 @@ fn a_project_config_cannot_allow_downloads() {
 }
 
 #[test]
+fn a_file_in_the_user_config_folder_reads_that_config_as_the_users_own() {
+    let path = setup(Some(OWN_CONFIG));
+    std::fs::copy(
+        path.join("project/server.json"),
+        path.join("config/jsonvet/server.json"),
+    )
+    .expect("document next to the user config");
+    let result = run(&path, &["../config/jsonvet/server.json"]);
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(text(&result.stdout).contains("error[schema]"), "{result:?}");
+    // A symlinked config folder, with the run inside it: the working folder is the resolved one.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(path.join("config"), path.join("linked"))
+            .expect("config folder link");
+        let result = common::clean_env(&mut Command::new(env!("CARGO_BIN_EXE_jsonvet")))
+            .current_dir(path.join("linked/jsonvet"))
+            .env("XDG_CACHE_HOME", path.join("cache"))
+            .env("XDG_CONFIG_HOME", path.join("linked"))
+            .env("LANG", "C")
+            .env_remove("JSONVET_LOCALE")
+            .arg("server.json")
+            .output()
+            .expect("run jsonvet");
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(text(&result.stdout).contains("error[schema]"), "{result:?}");
+    }
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
 fn a_bad_prefix_is_a_usage_error() {
     for own in [
         "remote-schemas = [\"http://schemas.example.com/\"]\n",

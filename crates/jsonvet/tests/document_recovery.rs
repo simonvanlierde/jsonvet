@@ -245,6 +245,24 @@ fn unmatched_closers_cannot_search_the_whole_stack_indefinitely() {
 }
 
 #[test]
+fn a_forbidden_comment_before_a_guessed_keys_colon_does_not_end_recovery() {
+    for dialect in [Dialect::Json, Dialect::IJson] {
+        for text in [
+            "{\"a\": 1 /*x*/ \"b\" /*y*/ : ?}",
+            "{\"a\": 1 /*x*/ \"b\" //y\n : ?}",
+        ] {
+            let later = after_first(text, &Config::new(dialect), 100);
+            let offsets: Vec<_> = later.iter().map(Problem::offset).collect();
+            assert_eq!(
+                offsets,
+                [text.rfind('?').expect("independent error")],
+                "{dialect:?} {text:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn trivia_findings_after_a_missing_comma_are_still_from_the_first_pass() {
     let text = "{\"a\":1,\r\n\"b\":2 \n\"c\":3,\"d\":?}";
     let config = Config::new(Dialect::Json).rule(Rule::MixedLineEndings, Severity::Warning);
@@ -441,5 +459,82 @@ fn a_stray_character_touching_the_next_token_is_skipped_alone() {
             text.rfind(sentinel),
             "{text:?}: {later:?}"
         );
+    }
+}
+
+#[test]
+fn recovery_after_a_typo_matches_the_report_on_the_repaired_text() {
+    // Each repair fixes only the first mistake and keeps every byte offset. Recovery may miss
+    // errors, but every error it adds must be one a check of the repaired text reports, in every
+    // dialect: a bare word read as a key after a virtual comma must not make the next token a
+    // second error. `exact` rows must find all of them.
+    #[rustfmt::skip]
+    let rows = [
+        (r#"{"name": John Smith, "b": ?}"#, r#"{"name": "JohnSmit", "b": ?}"#, true),
+        (r#"{"name": John Smith}"#, r#"{"name": "JohnSmit"}"#, true),
+        (r#"{"a": "it"s", "b": 1}"#, r#"{"a": "it's", "b": 1}"#, true),
+        // The stray quote opens a string that hides the rest of the object.
+        (r#"{"a": "it"s", "b": ?}"#, r#"{"a": "it's", "b": ?}"#, false),
+        (r#"{"a": new Date(1), "b": ?}"#, r#"{"a": "new Date1", "b": ?}"#, true),
+        (r#"{"a": True False, "b": ?}"#, r#"{"a": "TrueFals", "b": ?}"#, true),
+        // Outside JSON5, a comma after two skipped words is not evidence that `z` is a new error.
+        (r#"{"a": x y, z: ?}"#, r#"{"a":"xy", z: ?}"#, false),
+        (r#"{"a":1 "b":?}"#, r#"{"a":1,"b":?}"#, true),
+        (r#"{"a":1 "b": 2 "c":?}"#, r#"{"a":1,"b": 2 "c":?}"#, true),
+        (r#"{"a" = 1, "b" = 2}"#, r#"{"a" : 1, "b" = 2}"#, true),
+    ];
+    for (broken, repaired, exact) in rows {
+        assert_eq!(broken.len(), repaired.len(), "{broken}");
+        for dialect in [Dialect::Json, Dialect::Jsonc, Dialect::Json5] {
+            let config = Config::new(dialect);
+            let later: Vec<_> = after_first(broken, &config, 100)
+                .iter()
+                .map(Problem::offset)
+                .collect();
+            let oracle: Vec<_> = check(repaired, &config)
+                .problems()
+                .iter()
+                .filter(|p| p.rule() == Rule::Syntax)
+                .map(Problem::offset)
+                .collect();
+            if exact {
+                assert_eq!(later, oracle, "{dialect:?}: {broken}");
+            } else {
+                let added = later.iter().find(|at| !oracle.contains(at));
+                assert_eq!(added, None, "{dialect:?}: {broken}: {later:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_error_right_after_a_trailing_comma_repair_is_reported() {
+    // Dropping a trailing comma is not a guess: the closer after it is real, so the next error
+    // is as independent as after any value. Each repair blanks only the first comma, keeping
+    // offsets, and recovery must find every error a check of the repaired text reports.
+    #[rustfmt::skip]
+    let rows = [
+        (r#"{"a":[1,] "b":2}"#, r#"{"a":[1 ] "b":2}"#),
+        (r#"{"c":{"d":1,} "e":1}"#, r#"{"c":{"d":1 } "e":1}"#),
+        ("[[1,] 2]", "[[1 ] 2]"),
+        ("[[1,]}", "[[1 ]}"),
+        ("[{\"a\":1,}\n?]", "[{\"a\":1 }\n?]"),
+    ];
+    for dialect in [Dialect::Json, Dialect::IJson] {
+        let config = Config::new(dialect);
+        for (broken, repaired) in rows {
+            let later: Vec<_> = after_first(broken, &config, 100)
+                .iter()
+                .map(Problem::offset)
+                .collect();
+            let oracle: Vec<_> = check(repaired, &config)
+                .problems()
+                .iter()
+                .filter(|p| p.rule() == Rule::Syntax)
+                .map(Problem::offset)
+                .collect();
+            assert!(!oracle.is_empty(), "{repaired}");
+            assert_eq!(later, oracle, "{dialect:?}: {broken}");
+        }
     }
 }

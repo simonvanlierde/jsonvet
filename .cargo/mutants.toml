@@ -108,7 +108,7 @@ exclude_re = [
   "format.rs:.* in Parser<'a>::reserve$",
   "format.rs:.* replace Parser<'a>::reset with \\(\\)",
   # The white space a JSON Lines record is trimmed of is skipped by the lexer anyway.
-  "format.rs:\\d+:70: replace \\|\\| with && in format_inner$",
+  "format.rs:\\d+:66: replace \\|\\| with && in json_lines$",
   # Only JSON5 text has a U+2028 or U+2029 outside a string or comment that passes the check,
   # so the other dialects never reach that arm.
   "format.rs:\\d+:44: replace match guard dialect == Dialect::Json5 with true in Lexer<'_>::next$",
@@ -119,9 +119,9 @@ exclude_re = [
   "format.rs:.* replace match guard tok.kind == Kind::Atom with true in Parser<'a>::value$",
   # OR of a bit that an offset in a text under 512 MiB never has.
   "format.rs:\\d+:56: replace \\| with \\^ in Parser<'a>::atom$",
-  # No hidden problem or suppression comment starts at an object's opening brace: the rules a
-  # suppression hides sit on keys, numbers and strings.
-  "format.rs:\\d+:72: replace < with <= in Parser<'a>::container$",
+  # No hidden problem or suppression comment starts at an object's opening brace, or at the token
+  # right after its closing one: the rules a suppression hides sit on keys, numbers and strings.
+  "format.rs:\\d+:(46|61): replace < with <= in Parser<'a>::container$",
   # A container cannot be 4 GiB wide in a text under 512 MiB.
   "format.rs:\\d+:36: replace - with / in Parser<'a>::container$",
   # Nothing reaches it: the count pass has no output to drop, and the second pass writes what
