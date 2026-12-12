@@ -29,9 +29,10 @@ env:
 jobs:
   # Whether a pull request changes code: any file outside the docs, the editors, the playground,
   # the conformance matrix and the project's prose. The tests read README.md, docs/usage.md,
-  # docs/format.md and docs/json-output.schema.json, so those count as code. A pull request
-  # without code runs only `lint` and `vscode`. The gated jobs run unless `code` is 'false', so a
-  # scheduled or manual run (which skips this job) and a failed run of this job run everything.
+  # docs/format.md, docs/json-output.schema.json and playground/settings.mjs, so those count as
+  # code. A pull request without code runs only `lint` and `vscode`. The gated jobs run unless
+  # `code` is 'false', so a scheduled or manual run (which skips this job) and a failed run of this
+  # job run everything.
   changes:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -48,7 +49,7 @@ jobs:
           # --no-renames: a file moved into an excluded folder must still list its old path.
           git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/files"
           cat "$RUNNER_TEMP/files"
-          if grep -Eqx 'README\.md|docs/(usage|format)\.md|docs/json-output\.schema\.json' "$RUNNER_TEMP/files" ||
+          if grep -Eqx 'README\.md|docs/(usage|format)\.md|docs/json-output\.schema\.json|playground/settings\.mjs' "$RUNNER_TEMP/files" ||
             grep -Evqx '(docs|editors|playground|conformance|scripts/docs-site|\.github/ISSUE_TEMPLATE)/.*|[A-Z_]+\.md|\.github/pull_request_template\.md|CITATION\.cff|codemeta\.json|citesync\.toml|wrangler\.preview\.jsonc' "$RUNNER_TEMP/files"; then
             echo code=true >> "$GITHUB_OUTPUT"
           else
@@ -116,6 +117,10 @@ jobs:
           tool: just@1.45.0
       # Builds and packages the .vsix as release.yml does, so a packaging error shows before a tag.
       - run: just vsix
+      # vsce skips a missing file in `files` without an error, so check the copies landed. It
+      # stores the changelog in lower case, which the Marketplace shows on its Changelog tab.
+      - name: Check the VSIX holds the changelog and licences
+        run: unzip -l jsonvet-*.vsix extension/changelog.md extension/LICENSE-MIT extension/LICENSE-APACHE
       - run: pnpm --dir ../../scripts/docs-site install --frozen-lockfile
       - run: pnpm --dir ../../scripts/docs-site test
 
@@ -250,7 +255,7 @@ jobs:
   # Instruction counts under callgrind for `check` (crates/jsonvet/benches/check.rs) and for whole
   # `--schema` runs (crates/jsonvet-cli/benches/schema.rs). On a pull request the job counts the
   # base branch first (the merge commit's first parent), then the merge commit, and fails when a
-  # case's instructions (Ir) rise by more than 1% (CONTRIBUTING.md, Tests).
+  # case's instructions (Ir) rise by more than 1% (DEVELOPMENT.md, Tests).
   # When the base has no benchmarks, or needs another gungraun-runner, its step fails without
   # failing the job, and the second run saves its counts with nothing to compare and a warning.
   bench:

@@ -39,6 +39,7 @@
     "bin/jsonvet.exe",
     "icon.png",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE-MIT",
     "LICENSE-APACHE"
   ],

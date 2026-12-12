@@ -3,4 +3,5 @@ out/
 *.vsix
 LICENSE-MIT
 LICENSE-APACHE
+CHANGELOG.md
 bin/
