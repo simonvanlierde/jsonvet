@@ -10,7 +10,7 @@ import { satteri } from "@astrojs/markdown-satteri";
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
 import cspHash from "./csp-hash.mjs";
-import { NAV, pageOf, REPO, SITE } from "./lib.mjs";
+import { GROUPS, NAV, pageOf, REPO, SITE, START } from "./lib.mjs";
 import { docBoxes, docLinks } from "./markdown.mjs";
 
 const playground = resolve(import.meta.dirname, "../../playground");
@@ -44,10 +44,18 @@ export default defineConfig({
       description: "The jsonvet reference, design notes, conformance matrix and decision records.",
       favicon: "/favicon.svg",
       social: [{ icon: "github", label: "jsonvet on GitHub", href: REPO }],
-      sidebar: [
-        { label: "Docs", link: "/docs/index.html" },
-        ...NAV.map(([src, label]) => ({ label, link: `/docs/${pageOf(src).replace(/\/$/, "/index.html")}` })),
-      ],
+      sidebar: GROUPS.map((group) => ({
+        label: group,
+        items: [
+          ...(group === "Start"
+            ? [{ label: "Overview", link: "/docs/index.html" }, ...START.map(([label, link]) => ({ label, link }))]
+            : []),
+          ...NAV.filter((row) => row[2] === group).map(([src, label]) => ({
+            label,
+            link: `/docs/${pageOf(src).replace(/\/$/, "/index.html")}`,
+          })),
+        ],
+      })),
       // Expressive Code adds an inline script and a `style` attribute to every token.
       expressiveCode: false,
       // The header bar and footer line are the playground's (chrome.css, header.html, footer.html); the

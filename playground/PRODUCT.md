@@ -122,7 +122,8 @@ fragment, which browsers do not send to a server.
 
 The page's own words are plain: a margin item is a problem, a repeated key's first place is "key first set here",
 and a fix that drops data says "changes data". "Correction" and "proof" stay as the look's metaphor, not as UI text.
-Above the dialects, one line says the tool is the successor of check-json5 and what to change in a hook
+Under the heading, one line says what jsonvet is and where it runs (hooks, GitHub Actions, the terminal,
+editors) and links to the install steps. Above the dialects, one line says the tool is the successor of check-json5 and what to change in a hook
 (`id: check-json5` to `id: jsonvet`), with a link that opens the hook snippet. The hint under the
 dialects names the common files that are JSON (`package.json`) and JSONC (`tsconfig.json`), so no line of its own is needed.
 Help text is one sentence and about one line wide at 1440 px; a concept is explained once.

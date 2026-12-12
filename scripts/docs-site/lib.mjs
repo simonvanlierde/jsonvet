@@ -20,20 +20,29 @@ export const DOCS = "/jsonvet/docs/";
 // The one page that is not from Markdown: matrix.mjs renders it from this file.
 export const MATRIX = "docs/conformance.json";
 
-// The docs nav, in reading order. Every docs/*.md needs a row, so a new page cannot go unlisted.
+// The docs nav, in reading order, in the four groups of the sidebar and the docs home. Every
+// docs/*.md needs a row, so a new page cannot go unlisted.
+export const GROUPS = ["Start", "Reference", "Evidence", "Project"];
 export const NAV = [
-  ["docs/usage.md", "Reference"],
-  ["docs/format.md", "Formatting"],
-  ["docs/editors.md", "Editors"],
-  ["docs/design.md", "Design"],
-  ["docs/architecture.md", "Architecture"],
-  ["docs/conformance.md", "Conformance report"],
-  [MATRIX, "Conformance matrix"],
-  ["docs/parser-disagreements.md", "Where parsers disagree"],
-  ["docs/accessibility.md", "Accessibility"],
-  ["docs/assurance-case.md", "Assurance case"],
-  ["docs/decisions/README.md", "Decisions"],
-  ["docs/roadmap.md", "Roadmap"],
+  ["docs/usage.md", "Usage", "Reference"],
+  ["docs/format.md", "Formatting", "Reference"],
+  ["docs/editors.md", "Editors", "Reference"],
+  ["docs/conformance.md", "Conformance report", "Evidence"],
+  [MATRIX, "Conformance matrix", "Evidence"],
+  ["docs/parser-disagreements.md", "Where parsers disagree", "Evidence"],
+  ["docs/assurance-case.md", "Assurance case", "Evidence"],
+  ["docs/accessibility.md", "Accessibility", "Evidence"],
+  ["docs/design.md", "Design", "Project"],
+  ["docs/architecture.md", "Architecture", "Project"],
+  ["docs/decisions/README.md", "Decisions", "Project"],
+  ["docs/roadmap.md", "Roadmap", "Project"],
+];
+/** The Start group, after the docs home: links that are not docs pages of their own, as [label,
+    href], a site address without the base as Starlight's sidebar takes it. */
+export const START = [
+  ["Playground", "/"],
+  ["Install", QUICK_START],
+  ["Coming from check-json5", "/docs/usage.html#coming-from-check-json5"],
 ];
 
 /** The page a doc becomes, relative to DOCS: usage.html, decisions/ for the decisions' README. */

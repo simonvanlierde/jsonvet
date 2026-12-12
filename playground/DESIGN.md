@@ -26,6 +26,16 @@ colors:
   dark-active: "#3a2a22"
   dark-select: "#5a3427"
 typography:
+  h1:
+    fontFamily: "Charter, Bitstream Charter, Sitka Text, Cambria, Iowan Old Style, Georgia, serif"
+    fontSize: "1.75rem"
+    fontWeight: 400
+    lineHeight: 1.25
+  h2:
+    fontFamily: "Charter, Bitstream Charter, Sitka Text, Cambria, Iowan Old Style, Georgia, serif"
+    fontSize: "1.25rem"
+    fontWeight: 600
+    lineHeight: 1.25
   prose:
     fontFamily: "Charter, Bitstream Charter, Sitka Text, Cambria, Iowan Old Style, Georgia, serif"
     fontSize: "1rem"
@@ -139,7 +149,11 @@ title block, dimension lines, crop marks or heavier strokes.
 ### Typography
 
 System fonts only (the CSP allows only the page's own files). A serif stack for prose and the
-corrections, a mono stack for the text and every string the CLI prints.
+corrections, a mono stack for the text and every string the CLI prints. The playground and the
+docs pages share one scale.
+
+- **H1** (serif 1.75rem, regular): the page's one title, on both surfaces. **H2** (serif
+  1.25rem, semibold, a hairline above it on the docs pages); h3 1.0625rem, h4 1rem italic.
 
 - **Prose** (serif 1rem): the verdict, "Use this check", tabs, and the stages' names.
 - **Note** (italic serif 16px / 22px): margin corrections. Its line height equals the text's, so a
@@ -156,7 +170,8 @@ Timings, positions and counts use tabular figures.
 ### Layout
 
 - A centred column up to 1240px, side padding `clamp(16px, 4vw, 48px)`.
-- The h1 and the check-json5 line come first, under the header bar's dashed rule.
+- Under the header bar's dashed rule come the h1, the lede (what jsonvet is, where it runs, and
+  "Install it") and the check-json5 line. At 400px the lede takes two lines.
 - The stages are one bordered row, each stage at least 7.5rem wide; three by two under 800px.
 - From 860px the proof is two columns: the text, 80 characters of the editor's font wide (`80ch` plus the gutter and padding, so it follows the font) and a margin of at least 18.5rem on the faint grid. The
   editor grows with the text (at least 8 rows, at most 70% of the window, then it scrolls inside)
@@ -176,7 +191,7 @@ rule and the margin's grid. The only inset strokes are the selected stage's and 
 
 #### Caption and timing
 
-The page opens with the one-line h1 and the check-json5 line; the file meta comes after the
+The page opens with the h1, the lede and the check-json5 line; the file meta comes after the
 controls it belongs to. Above the editor, at the right of the Fix and Format row, a caption in
 small mono: the text's name, `staging.json` for the sample, a dropped file's name, `hosts.json`
 with a note that it was made in the page, "Shared text" or "Your text" (which the sample becomes
@@ -258,8 +273,9 @@ to check it." in ink; each stage says "empty" in ink, with no mark or count. Bef
 text holds the room of the stage verdicts, hint, first problem, scope line and timing, so the page
 does not move when they arrive. Italic asides explain why the check reports only syntax after the first
 syntax error, a byte order mark that the dialect does not flag, and why the marks
-are off for a big text. The paste-and-F8 line sits above the proof, and a line under the heading
-says the page is the successor of check-json5, with a link that opens the hook.
+are off for a big text. The paste-and-F8 line sits above the proof. Under the heading, the lede
+says in one line what jsonvet is and where it runs, with "Install it" linking to the README's Quick
+start; the line after it says the page is the successor of check-json5, with a link that opens the hook.
 
 #### Use this check
 
@@ -285,8 +301,17 @@ the playground's script. A note beside "Copy share link" says the link includes 
 site's `docs/` pages, with the tokens of this stylesheet mapped onto Starlight's variables in
 `src/styles/jsonvet.css`: Charter for the prose, the mono for the sidebar and code, warm paper, ink
 for the page in view (the stage's ink bar on its left in the sidebar) and the pen for focus only.
-The header is the playground's own bar (`header.html`, `chrome.css`): the site name, the docs link, the search and the theme choice; the sidebar lists the pages and
-the right column the page's sections. The text is prose in the serif; code and tables sit on the
+The header is the playground's own bar (`header.html`, `chrome.css`): the site name; the docs,
+install (the README's Quick start) and GitHub links; the search and the theme choice. On a narrow
+phone the docs' bar, which also holds the search and menu buttons, drops GitHub from 400px and
+install from 360px; the footer and the menu have them. The sidebar lists the pages in four groups,
+Start, Reference, Evidence and Project, as the docs home does (`NAV` in `scripts/docs-site/lib.mjs`),
+and the right column lists the page's sections; group names, sidebar and contents are in the slug style.
+Starlight's own controls are set as the Fix and Format buttons: the search button (with its
+shortcut in faint mono, not on a key cap), the menu button and the "On this page" toggle are square,
+with a 1px ink border, no fill, and the tint on hover and while open. The search dialog is square
+and has no blur behind it. Previous and next are a hairline-topped row: a faint mono label over the
+page's name in the serif. No shadow anywhere. The text is prose in the serif; code and tables sit on the
 tint or between hairlines, and code blocks and wide tables scroll inside their own focusable, named
 boxes. No syntax colours: the One-Pen Rule holds here too. A skip link comes first, and the footer
 is the playground's colophon line (`footer.html`), the same markup on both. Without script the system's theme holds and the sidebar opens from the menu
@@ -320,5 +345,5 @@ file or parser that opened the details.
 - Do build message text as DOM nodes; never pass it through `innerHTML`.
 - Don't add inline style or script, external fonts or any other host: the CSP refuses them, and
   `smoke.mjs` checks it. Positions set from script go through the CSSOM.
-- Don't add a second accent, a title block beyond the one-line h1 above the dialects, boxes round the proof, rounded corners or shadows.
+- Don't add a second accent, a title block beyond the h1 and its two lines above the dialects, boxes round the proof, rounded corners or shadows.
 - Don't use the pen for anything that is not a correction.
