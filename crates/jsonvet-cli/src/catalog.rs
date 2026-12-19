@@ -194,6 +194,10 @@ impl Catalog {
                     }
                     found => found.and_then(|(_, loaded, _)| loaded.ok()),
                 };
+                if schema.is_some() {
+                    // A schema check parses the file its own way, so this parse is of no use.
+                    *parsed = None;
+                }
             }
         }
         Ok(selected)
