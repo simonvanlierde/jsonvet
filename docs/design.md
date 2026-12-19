@@ -92,8 +92,8 @@ One that adds a dependency or a slower build must also be worth that cost
 
 ## Dialects
 
-One parser covers six dialects. What each accepts is in the [README](../README.md#dialects) and
-the [reference](usage.md#dialects). Three choices behind them:
+One parser covers six dialects. What each accepts is in the [reference](usage.md#dialects).
+Three choices behind them:
 
 - `.json` defaults to JSON5, as in 1.4.
 - JSON5 also ends lines at U+2028 and U+2029, because its spec counts them as line terminators.
@@ -104,7 +104,7 @@ the [reference](usage.md#dialects). Three choices behind them:
 ## Rules
 
 Every problem belongs to a rule with a default severity per dialect
-([README](../README.md#rules)). The I-JSON rules leave alone the two cases RFC 7493 leaves open: a
+([reference](usage.md#rules-and-severities)). The I-JSON rules leave alone the two cases RFC 7493 leaves open: a
 number that underflows to zero (`1e-400`), and an integer written with a fraction or an exponent
 past 2⁵³ (`9007199254740993.0`).
 
@@ -170,14 +170,14 @@ JSONPath, through the same code as `duplicate-key`.
 A crafted schema or file can cost far more than its size. The limits are fixed caps, not a
 timeout, so a file gets the same verdict on every machine
 ([0010](decisions/0010-schema-limits-are-deterministic-caps.md)). Their values are in the
-[reference](usage.md#json-schema-limits). Why each exists:
+[JSON Schema docs](schemas.md#json-schema-limits). Why each exists:
 
 - **File depth.** jsonschema validates recursively. Every run starts a thread with a 64 MB stack,
   because a 512-level read took up to 2.2 MB in a debug build, more than Windows' 1 MB main
   thread. Only the stack a run uses is committed. Where the thread cannot start, jsonvet runs on
   the main thread.
 - **Memory.** Folded values are most of what a check holds ([how
-  much](usage.md#json-schema-limits)), so jsonvet folds and checks one document at a time: a JSON
+  much](schemas.md#json-schema-limits)), so jsonvet folds and checks one document at a time: a JSON
   Lines file holds one line's values, or one per thread when split. jsonschema collects every error
   of a call before it hands out the first, so jsonvet also checks two shapes of schema one element
   or member at a time:

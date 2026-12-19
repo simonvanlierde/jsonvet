@@ -880,6 +880,21 @@ fn pyproject_tool_table_and_bad_configs() {
     }
 }
 
+/// Fails unless `report` is valid against the schema in `tests/fixtures/` (see its README).
+fn assert_matches_schema(schema: &str, report: &serde_json::Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(schema);
+    let schema: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(path).expect("the schema file")).expect("JSON");
+    let validator = jsonschema::validator_for(&schema).expect("a valid schema");
+    let errors: Vec<String> = validator
+        .iter_errors(report)
+        .map(|e| format!("{} at {}", e, e.instance_path()))
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
 #[test]
 fn sarif_holds_every_problem_and_keeps_the_exit_codes() {
     let dir = workdir(&[
@@ -895,6 +910,7 @@ fn sarif_holds_every_problem_and_keeps_the_exit_codes() {
         let (code, out, err) = run_jsonvet(&dir, args, true);
         assert_eq!(err, "", "{args:?}");
         let sarif: serde_json::Value = serde_json::from_str(&out).expect("JSON output");
+        assert_matches_schema("sarif-2.1.0.json", &sarif);
         (code, sarif)
     };
 
@@ -1210,14 +1226,40 @@ fn json_holds_every_problem_and_keeps_the_exit_codes() {
     }
 }
 
+/// `docs/json-output.schema.json` with every object closed, so a field jsonvet prints that the
+/// schema does not list fails the test. The published file stays open: readers ignore new fields.
+fn closed_output_schema() -> serde_json::Value {
+    fn close(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if map.get("type").is_some_and(|ty| ty == "object") {
+                    map.insert("unevaluatedProperties".to_owned(), false.into());
+                }
+                map.values_mut().for_each(close);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(close),
+            _ => {}
+        }
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/json-output.schema.json");
+    let mut schema =
+        serde_json::from_str(&fs::read_to_string(path).expect("the schema file")).expect("JSON");
+    close(&mut schema);
+    schema
+}
+
 /// `--format jsonl` gives each problem the JSON diagnostic's fields, a record for each file, the
 /// clean ones included, and a last summary with the exit code, each line JSON that the published
 /// schema accepts. A usage error is a summary record.
 #[test]
 fn json_lines_stream_records_and_end_with_a_summary() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/json-output.schema.json");
-    let mut schema: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(path).expect("the schema file")).expect("JSON");
+    let mut schema = closed_output_schema();
+    // A diagnostic record adds `type` and `schema_version` to a diagnostic, so it is closed there.
+    schema["$defs"]["diagnostic"]
+        .as_object_mut()
+        .expect("an object")
+        .remove("unevaluatedProperties");
+    schema["$defs"]["record"]["oneOf"][0]["unevaluatedProperties"] = false.into();
     schema["$ref"] = "#/$defs/record".into();
     schema
         .as_object_mut()
@@ -1525,7 +1567,9 @@ fn gitlab_reports_checkout_paths_and_stable_fingerprints() {
         assert_eq!(code, 1, "{err}");
         assert!(err.is_empty(), "{err}");
         assert!(out.starts_with('['));
-        serde_json::from_str::<serde_json::Value>(&out).expect("Code Quality JSON")
+        let report = serde_json::from_str(&out).expect("Code Quality JSON");
+        assert_matches_schema("gitlab-code-quality.schema.json", &report);
+        report
     };
     let first = report(&dir, "./sub/a #1.json");
     assert_eq!(first.as_array().map(Vec::len), Some(1));
@@ -1640,6 +1684,7 @@ fn gitlab_keeps_repeat_findings_and_exits_on_too_many_warnings() {
         assert_eq!(code, exit_code);
         assert!(err.is_empty(), "{err}");
         let report: serde_json::Value = serde_json::from_str(&output).expect("report");
+        assert_matches_schema("gitlab-code-quality.schema.json", &report);
         assert_eq!(report.as_array().map(Vec::len), Some(2));
         for (index, row) in report.as_array().expect("findings").iter().enumerate() {
             assert_eq!(row["severity"], "minor");
@@ -1650,6 +1695,7 @@ fn gitlab_keeps_repeat_findings_and_exits_on_too_many_warnings() {
         assert_eq!(code, 1);
         assert!(err.is_empty(), "{err}");
         let report: serde_json::Value = serde_json::from_str(&output).expect("unreadable finding");
+        assert_matches_schema("gitlab-code-quality.schema.json", &report);
         assert_eq!(report.as_array().map(Vec::len), Some(3));
         assert_eq!(report[2]["check_name"], "unreadable");
         assert_eq!(report[2]["location"]["lines"]["begin"], 1);
@@ -4976,10 +5022,7 @@ fn a_panic_names_the_issue_tracker_and_exits_101() {
 /// every kind of diagnostic, and rejects a document that breaks the layout.
 #[test]
 fn json_output_matches_its_published_schema() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/json-output.schema.json");
-    let schema: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(path).expect("the schema file"))
-            .expect("a JSON schema");
+    let schema = closed_output_schema();
     let validator = jsonschema::validator_for(&schema).expect("a valid schema");
     let dir = workdir(&[
         ("schema.json", r#"{"type": "object"}"#),
@@ -5149,9 +5192,7 @@ fn json_argument_errors_leave_fixed_stdin_stdout_empty() {
 /// standard output, still with exit 2, and the published schema accepts it.
 #[test]
 fn json_usage_and_schema_errors_are_documents() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/json-output.schema.json");
-    let schema: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(path).expect("the schema file")).expect("JSON");
+    let schema = closed_output_schema();
     let validator = jsonschema::validator_for(&schema).expect("a valid schema");
     let dir = workdir(&[("a.json", "{}")]);
     let cases: [(&[&str], &str); 2] = [

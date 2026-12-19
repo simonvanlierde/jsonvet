@@ -83,7 +83,7 @@ steps:
 The step fails when a file has an error. The default text output also emits annotations, subject
 to GitHub's display limits. On a runner with `gh`, the Action checks the wheel's attestation
 before installing it by default. See the inputs and verification conditions in the
-[reference](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#github-action).
+[CI docs](https://github.com/simonvanlierde/jsonvet/blob/main/docs/ci.md#github-action).
 
 To check formatting too, append these steps to the job's `steps` list.
 
@@ -93,11 +93,11 @@ To check formatting too, append these steps to the job's `steps` list.
 ```
 
 To see the problems in GitHub code scanning, use the
-[SARIF workflow](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#code-scanning).
+[SARIF workflow](https://github.com/simonvanlierde/jsonvet/blob/main/docs/ci.md#code-scanning).
 
 ### Trunk Code Quality
 
-Use the [custom linter example](https://simonvanlierde.com/jsonvet/docs/usage.html#trunk-code-quality)
+Use the [custom linter example](https://simonvanlierde.com/jsonvet/docs/ci.html#trunk-code-quality)
 to run jsonvet from Trunk.
 
 ### Command line
@@ -241,28 +241,18 @@ schemas = [{ files = "config/server.json5", schema = "schemas/server.schema.json
 ```
 
 Such a schema must stay inside the project. A `$schema` URL is downloaded only when your own
-config file lists it under [`remote-schemas`](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#remote-schemas); otherwise it is skipped. Every `$ref` must
+config file lists it under [`remote-schemas`](https://github.com/simonvanlierde/jsonvet/blob/main/docs/schemas.md#remote-schemas); otherwise it is skipped. Every `$ref` must
 point inside the schema file. `--schema-catalog` enables SchemaStore lookup by file name when
 no local schema applies, with downloads cached for seven days. Schema errors are always errors. The rules for
 schema paths and the limits are in the
-[reference](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#json-schema-limits).
+[JSON Schema docs](https://github.com/simonvanlierde/jsonvet/blob/main/docs/schemas.md#json-schema-limits).
 
 ## Coming from check-json5
 
-Use the `jsonvet` package, command and hook ID in 4.0. See the
+From 4.0 the package, command and hook ID are `jsonvet`. Files such as `.jsonc` and `.hujson`
+now get their own dialects, which can fail a file that passed. The
 [migration guide](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#coming-from-check-json5)
-for hook and flag changes.
-
-jsonvet gives the same pass or fail as 1.4.1, apart from a few
-[edge cases](https://github.com/simonvanlierde/jsonvet/blob/main/docs/design.md#known-differences-from-14).
-One change can fail a file that passed: `.jsonc`, `.code-workspace` and `.code-snippets` files
-are now checked as JSONC, and `.hujson` and `.jwcc` files as JWCC. To keep the old JSON5 check for
-`.jsonc` files, pass the dialect override in the hook's arguments.
-
-```yaml
-- id: jsonvet
-  args: [--dialect, 'json5:*.jsonc']
-```
+has the hook, flag and dialect changes.
 
 ## How it is tested
 

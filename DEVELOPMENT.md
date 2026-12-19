@@ -202,7 +202,7 @@ A release changes the version in these places, in one commit on a branch:
 3. the pin in `setup.py`
 4. `version` in `editors/vscode/package.json`
 5. `rev: vX.Y.Z` in the hook examples in `README.md`, `docs/usage.md` and `docs/format.md`, and the
-   `jsonvet@X.Y.Z` Trunk pin in `docs/usage.md`
+   `jsonvet@X.Y.Z` Trunk pin in `docs/ci.md`
 6. in `CHANGELOG.md`, the Unreleased entries moved under a new `## [X.Y.Z] - date` heading, and
    the compare links at the bottom
 

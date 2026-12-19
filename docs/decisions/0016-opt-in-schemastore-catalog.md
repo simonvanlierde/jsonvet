@@ -34,7 +34,7 @@ fail clearly. This avoids arbitrary network destinations without adding DNS filt
 URL library. Catalogs and schemas are cached for seven days. A failed refresh uses a usable stale
 copy with a warning; an uncached failure is a usage error. Cache entries record their URL and
 replace atomically only after validation. Size, time and redirect limits are in
-[usage.md](../usage.md#schemastore-catalog).
+[the JSON Schema page](../schemas.md#schemastore-catalog).
 
 ## Consequences
 

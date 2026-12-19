@@ -6,7 +6,7 @@
 The crates' version (Cargo.toml), the VS Code extension's (editors/vscode/package.json), the
 `=x.y.z` pin of the library in the CLI crate, the wheel pin in the hook placeholder (setup.py), the
 `rev:` in the hook examples (README.md, docs/usage.md and docs/format.md), the `jsonvet@X.Y.Z`
-Trunk pin in docs/usage.md and a heading in the CHANGELOG must name the same release, or a hook
+Trunk pin in docs/ci.md and a heading in the CHANGELOG must name the same release, or a hook
 install would pull another version than the tag.
 
 The speed table in docs/design.md, which `scripts/bench.py --write` fills in, must name the
@@ -83,8 +83,8 @@ def main() -> int:
     found["vscode extension"] = pep440(
         json.loads((ROOT / "editors" / "vscode" / "package.json").read_text())["version"]
     )
-    trunk = re.findall(r"jsonvet@(\S+)", (ROOT / "docs/usage.md").read_text())
-    found["usage.md trunk pin"] = pep440(trunk[0]) if len(trunk) == 1 else None
+    trunk = re.findall(r"jsonvet@(\S+)", (ROOT / "docs/ci.md").read_text())
+    found["ci.md trunk pin"] = pep440(trunk[0]) if len(trunk) == 1 else None
     found.update({f"hook rev {i + 1}": pep440(rev) for i, rev in enumerate(revs)})
     print(f"{'cargo version':16} {cargo}")  # the tag's form; the rows below are PEP 440
     for where, version in found.items():

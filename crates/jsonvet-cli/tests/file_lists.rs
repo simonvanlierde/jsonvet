@@ -1,5 +1,6 @@
 //! The pre-commit hooks and the GitHub Action pick files by their own lists of extensions and
-//! names, and the README lists them. These must stay the ones `Dialect::for_path` knows.
+//! names, and the README and the reference list them. These must stay the ones
+//! `Dialect::for_path` knows.
 
 #![allow(
     clippy::expect_used,
@@ -103,4 +104,42 @@ fn the_readme_lists_the_default_files() {
         .map(|name| name.trim_start_matches('*').to_owned())
         .collect();
     assert_eq!(listed, expected.iter().map(String::as_str).collect());
+}
+
+/// The dialect table's rows, as `(dialect, default file)`: the first cell's name and each `.name`
+/// in the "Default for" cell.
+fn dialect_table(doc: &str) -> BTreeSet<(String, String)> {
+    let start = doc.find("| Dialect ").expect("the dialect table");
+    doc[start..]
+        .lines()
+        .take_while(|line| line.starts_with('|'))
+        .skip(2)
+        .flat_map(|row| {
+            let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+            let dialect = cells[1].trim_matches('`').to_owned();
+            cells[3]
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .filter(|name| name.starts_with('.'))
+                .map(move |name| (dialect.clone(), name.to_owned()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn the_dialect_tables_give_each_default_files_dialect() {
+    let expected: BTreeSet<(String, String)> = Dialect::EXTENSIONS
+        .iter()
+        .map(|(ext, dialect)| (dialect.name().to_owned(), format!(".{ext}")))
+        .chain(
+            Dialect::FILE_NAMES
+                .iter()
+                .map(|(name, dialect)| (dialect.name().to_owned(), (*name).to_owned())),
+        )
+        .collect();
+    for doc in ["README.md", "docs/usage.md"] {
+        assert_eq!(dialect_table(&repo_file(doc)), expected, "{doc}");
+    }
 }

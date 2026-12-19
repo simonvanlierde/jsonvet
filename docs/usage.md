@@ -14,12 +14,13 @@ To get started, see [how to install jsonvet](../README.md#quick-start).
 - `--fix` applies safe fixes in place and reports what is left. Add `--unsafe-fixes` to allow
   dropping duplicate keys. `--diff` [shows those fixes as a diff](#preview-fixes) and writes
   nothing.
-- `--format text|sarif|json|jsonl|gitlab` writes text lines by default, or a SARIF 2.1.0, JSON,
-  [JSON Lines](#json-lines) or [GitLab Code Quality](#gitlab-code-quality) report.
+- `--format text|sarif|json|jsonl|gitlab` writes text lines by default, or a
+  [SARIF 2.1.0](ci.md#sarif), JSON, [JSON Lines](#json-lines) or
+  [GitLab Code Quality](ci.md#gitlab-code-quality) report.
   `--color auto|always|never` controls color in text output. See [Output](#output).
 - `--schema FILE` checks against that JSON Schema in place of schemas from settings or a file's
   `$schema`. `--schema-catalog` enables HTTPS SchemaStore lookup by file name as a fallback.
-  [`remote-schemas`](#remote-schemas) in your own config file allows `$schema` URL downloads.
+  [`remote-schemas`](schemas.md#remote-schemas) in your own config file allows `$schema` URL downloads.
   `--require-schema-files` makes a local `$schema` that names no file a schema error.
 - `--stdin-filename PATH` supplies the name for [standard input](#standard-input).
 - `--config FILE` selects a [configuration file](#configuration-file). `--no-config` skips all
@@ -136,7 +137,7 @@ repos:
 ## Folders
 
 A folder on the command line stands for the files under it with an extension or name from the
-README's [dialect table](../README.md#dialects), so `jsonvet .` does not check `README.md`. The
+[dialect table](#dialects), so `jsonvet .` does not check `README.md`. The
 walk works as ripgrep's does:
 
 - It skips hidden files and folders, and what `.gitignore` (inside a git repository), `.ignore`
@@ -236,6 +237,19 @@ option with a value such as `--dialect=json`, is read as a file name when a file
 name exists. To be sure, put `--` before the file names: `jsonvet -- --x.json`.
 
 ## Dialects
+
+| Dialect  | Adds to JSON                                                                 | Default for                                                          |
+| -------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `json`   | nothing ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259))                  | none; choose it with `--dialect json`                                |
+| `i-json` | stricter content ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493))         | none                                                                 |
+| `jsonc`  | `//` and `/* */` comments                                                    | `.jsonc`, `.code-workspace`, `.code-snippets`                        |
+| `jwcc`   | comments and trailing commas ([HuJSON](https://github.com/tailscale/hujson)) | `.hujson`, `.jwcc`                                                   |
+| `json5`  | the [JSON5 1.0.0](https://spec.json5.org/) grammar                            | `.json`, `.json5`, `.geojson`, `.jsonld`, `.webmanifest`, `.babelrc` |
+| `jsonl`  | one JSON value per line ([JSON Lines](https://jsonlines.org/))               | `.jsonl`, `.ndjson`                                                  |
+
+Any other extension is checked as JSON5. `.json` defaults to JSON5 because most `.json` files that
+fail as JSON are config files with comments. A first-line [JSONC modeline](#jsonc-modelines)
+selects JSONC. To check a file as strict JSON, use `--dialect json:package.json`.
 
 - Extensions match in lower case only, so `DATA.JSONL` is checked as JSON5.
 - `--dialect` and the config file also take `ijson`, `hujson` (for `jwcc`), and `ndjson` and
@@ -420,7 +434,7 @@ SchemaStore is the fallback. If a SchemaStore schema or a schema at an allowed U
 used, a note explains why the file was checked without it.
 Always an error: `--error`, `--warn`, `--ignore` and settings files do not take this rule.
 
-See [Remote schemas](#remote-schemas) to allow document `$schema` downloads.
+See [Remote schemas](schemas.md#remote-schemas) to allow document `$schema` downloads.
 
 ## Globs
 
@@ -482,222 +496,14 @@ dialect = "jwcc"
   path is relative to the config file's folder, and the last matching entry wins. `--schema`
   replaces them all. A schema here that jsonvet cannot read or use is a usage error, even when no
   file matches its glob. In a config file the search finds, the schema must be inside the project
-  ([JSON Schema limits](#json-schema-limits)).
+  ([JSON Schema limits](schemas.md#json-schema-limits)).
 - `per-file-format` overrides formatting settings for files matching a glob, in entry order
   ([format settings](format.md#settings)).
 - `format` is a table of `indent`, `width`, `normalize-json5`, `bracket-spacing`,
   `fill-numbers` and `sort-keys` for `jsonvet fmt` ([formatting](format.md#settings)).
 - `remote-schemas` lists the HTTPS URL prefixes a file's `$schema` may be downloaded from
-  ([remote schemas](#remote-schemas)). Only your own config file or one named with `--config`
+  ([remote schemas](schemas.md#remote-schemas)). Only your own config file or one named with `--config`
   may hold it.
-
-## GitHub Action
-
-All inputs are optional:
-
-| Input     | What it does                                                                                |
-| --------- | ------------------------------------------------------------------------------------------- |
-| `files`   | paths or globs to check, separated by spaces; by default every tracked file the hook checks |
-| `args`    | extra options, separated by spaces, such as `--dialect json:package.json`                         |
-| `sarif`   | also write a SARIF file to this path, besides the usual log and annotations                 |
-| `version` | the jsonvet version to install: `X.Y.Z` (also with a suffix such as `rc1` or `.post1`), `X.*`, `X.Y.*` or `latest` |
-| `verify`  | `true` (the default) checks the wheel's attestation before installing it; `false` skips that |
-
-In `files`, `**` matches folders at any depth on every runner, and a glob matches files only. A
-glob skips files git ignores, such as `node_modules`; name one in full to check it. The Action
-skips symlinks, and by default submodules. With the default `files`, run `actions/checkout` first. With no JSON files, the step passes with a warning. Windows limits a command line to 32,767
-characters, so with thousands of JSON files on a Windows runner, narrow `files`.
-
-Do not pass `--fix` in `args`. The fixes stay on the runner and are not committed. The step can
-pass, and its log and the SARIF file report the files after fixing.
-
-When you set `sarif`, the report file uses SARIF. Use `--format` in `args` to set the log
-format. The log uses text by default.
-
-By default the Action installs the release that matches its own tag. `@v4` gets the newest 4.x on
-PyPI, and `@v4.0.0` gets 4.0.0. Pinned to a commit or a branch, it installs the release named in
-that commit's `Cargo.toml`, not the code in it. Before it installs the wheel, it checks that the
-wheel came from jsonvet's `release.yml`, run for a release tag
-([how](../SECURITY.md#verifying-a-release)). On a runner without `gh`, or for a `version` that
-only releases before 3.1.0 match (`3.0.0`, `3.0.*`), it installs the wheel unchecked, with a
-notice. Set `verify: false` on GitHub Enterprise Server.
-
-## Check only changed files in CI
-
-Use this recipe to start checking new changes when your repository already has lint errors.
-It checks each selected file in full. A new key can make jsonvet report a duplicate on an
-unchanged line.
-
-Save the script as `check-changed.sh`. With jsonvet on `PATH`, run
-`bash check-changed.sh "$BASE_REF"` from the root of a clean CI checkout. Set `BASE_REF` to the
-target branch or its commit SHA. Fetch enough Git history to find its merge base with `HEAD`.
-
-```bash
-#!/usr/bin/env bash
-set -eo pipefail
-
-base=$(git merge-base -- "${1:?pass the target branch or commit}" HEAD)
-changed=$(mktemp)
-trap 'rm -f "$changed"' EXIT
-git diff --name-only -z --no-renames "$base" HEAD -- >"$changed"
-
-files=()
-while IFS= read -r -d '' path; do
-  case "/$path" in
-    */jsonvet.toml | */pyproject.toml | */.gitattributes | */.gitignore | */.ignore | \
-      /schemas/* | *.schema.json)
-      jsonvet .
-      exit
-      ;;
-  esac
-  case "/$path" in
-    *.json | *.jsonc | *.json5 | *.jsonl | *.ndjson | *.geojson | *.jsonld | \
-      *.hujson | *.jwcc | *.code-workspace | *.code-snippets | *.webmanifest | */.babelrc)
-      if [[ -f "$path" && ! -L "$path" ]]; then
-        files+=("$path")
-      fi
-      ;;
-  esac
-done <"$changed"
-
-if ((${#files[@]})); then
-  printf '%s\0' "${files[@]}" | xargs -0 jsonvet --
-fi
-```
-
-The first pattern list triggers a full scan even if the change removed a settings file or schema.
-A change to `.gitattributes` can alter the checked-out bytes of paths Git does not list as changed.
-Add any other settings, schema paths and local schema dependencies your checks use to that list.
-The second list selects candidates by name. Skip any paths you would normally exclude before
-adding them to `files`. Explicit paths bypass the [folder walk's ignore rules](#folders).
-`xargs -0` batches the paths to fit system command-line limits. A failed batch still fails the job.
-
-## Trunk Code Quality
-
-Trunk can run jsonvet as a custom linter. Add this example to your existing
-`.trunk/trunk.yaml`. If you already have a Python runtime enabled, keep that entry.
-
-```yaml
-runtimes:
-  enabled:
-    - python@3.14.4
-lint:
-  enabled:
-    - jsonvet@4.1.1
-  definitions:
-    - name: jsonvet
-      runtime: python
-      package: jsonvet
-      files: [json]
-      commands:
-        - name: lint
-          run: jsonvet -- ${target}
-          output: pass_fail
-          success_codes: [0, 1]
-```
-
-Run `trunk check --filter=jsonvet --all` to check files Trunk classifies as JSON.
-Trunk installs the pinned PyPI package and reports one pass or fail per file.
-Exit code 1 is a lint failure. Exit code 2 means jsonvet could not run the check.
-
-The example follows [Trunk's custom linter format](https://github.com/trunk-io/docs/blob/main/code-quality/overview/linters/custom-linters.md)
-and the [community jsonvet definition in use at 3ware](https://github.com/3ware/trunk-code-quality-plugins/blob/7f030452217c8721f2e2b7770d80024b3c02d01f/linters/jsonvet/plugin.yaml).
-
-## SARIF
-
-`--format sarif` prints one SARIF 2.1.0 document instead of text lines:
-
-```bash
-jsonvet --format sarif -- package.json 'settings copy.json' > jsonvet.sarif
-```
-
-- Each problem is a result with its rule, severity, message and position. The position ends
-  (`endColumn`, and `endLine` when needed) just past the problem's text. A problem between two
-  characters, such as a missing `,`, has no end, and nor has a schema error. A file jsonvet cannot
-  read is a result under the rule `unreadable`.
-- Each rule includes its help text and a link to its section above.
-- Runtime notices, such as a stale catalog cache, appear in tool notifications. With `--fix -`,
-  notices stay inside the report on stderr.
-- GitHub keeps only 5,000 results of a run with more than 25,000. So jsonvet writes the first
-  25,000, and counts the rest in a tool notification and on stderr.
-
-The exit status and `--max-warnings` work as with text, and no annotations are printed. On exit 2
-or 101 the document may be cut off, so do not upload it.
-
-### Code scanning
-
-To upload to GitHub code scanning, run the CLI directly so the workflow can distinguish findings
-from a failed report. This workflow checks JSON files under the checkout.
-
-```yaml
-name: Check JSON with jsonvet
-on: push
-
-jobs:
-  jsonvet:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      security-events: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
-      - name: Run jsonvet and write SARIF
-        id: report
-        env:
-          SARIF: ${{ runner.temp }}/jsonvet.sarif
-        run: |
-          status=0
-          uvx --from 'jsonvet==4.*' jsonvet --format sarif . > "$SARIF" || status=$?
-          if [ "$status" -le 1 ] && [ -s "$SARIF" ]; then
-            echo 'ready=true' >> "$GITHUB_OUTPUT"
-          fi
-          exit "$status"
-      - uses: github/codeql-action/upload-sarif@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
-        if: ${{ !cancelled() && steps.report.outputs.ready == 'true' }}
-        with:
-          sarif_file: ${{ runner.temp }}/jsonvet.sarif
-```
-
-The check still fails when it finds problems. The upload runs only when jsonvet completes
-the report, with exit 0 or 1.
-
-## GitLab Code Quality
-
-`--format gitlab` writes a [GitLab Code Quality report](https://docs.gitlab.com/ci/testing/code_quality/#code-quality-report-format).
-If your CI job already has jsonvet installed, add this job to `.gitlab-ci.yml`.
-The hidden directory keeps the report out of the file walk.
-
-```yaml
-jsonvet:
-  script:
-    - |
-      mkdir -p .jsonvet-report
-      jsonvet_status=0
-      jsonvet --format gitlab . > .jsonvet-report/gl-code-quality-report.json || jsonvet_status=$?
-      if [ "$jsonvet_status" -gt 1 ]; then
-        rm .jsonvet-report/gl-code-quality-report.json
-      fi
-      exit "$jsonvet_status"
-  artifacts:
-    when: always
-    reports:
-      codequality: .jsonvet-report/gl-code-quality-report.json
-```
-
-The report is a JSON array. Errors have severity `major` and warnings have severity `minor`.
-Files must have UTF-8 paths inside the checkout, or inside the working directory when you run
-outside Git. Use `--stdin-filename` to give standard input a path GitLab can match to a file.
-Unchanged findings keep their fingerprint when their line numbers or severities change. The
-fingerprint uses the path, rule, message and occurrence number within the file.
-
-A completed check exits 0 or 1 and writes the full array. Usage errors are written to standard
-error as text and can leave an empty or incomplete report. When fixing standard input, the
-report goes to standard error and the fixed text goes to standard output. In that mode, runtime
-notices such as a missing local schema or a stale catalog cache are omitted. Use `--format json`
-or `sarif` to keep those notices.
 
 ## JSON
 
@@ -785,194 +591,46 @@ jsonvet --format jsonl . | jq -c 'select(.type == "file" and .error_count > 0) |
 - [json-output.schema.json](json-output.schema.json) describes a record under `$defs/record`. A
   test checks real output against it.
 
+## GitHub Action
+
+Moved to [CI](ci.md#github-action).
+
+## Check only changed files in CI
+
+Moved to [CI](ci.md#check-only-changed-files-in-ci).
+
+## Trunk Code Quality
+
+Moved to [CI](ci.md#trunk-code-quality).
+
+## SARIF
+
+Moved to [CI](ci.md#sarif).
+
+### Code scanning
+
+Moved to [CI](ci.md#code-scanning).
+
+## GitLab Code Quality
+
+Moved to [CI](ci.md#gitlab-code-quality).
+
 ## SchemaStore catalog
 
-`jsonvet --schema-catalog bower.json` enables HTTPS downloads from SchemaStore. The language
-server does not use this catalog. Checks without the flag and the language server stay offline
-unless you opt into [document `$schema` downloads](#remote-schemas).
-
-`--schema` takes precedence, then a matching `schemas` entry in the configuration, then a
-document's local `$schema` declaration. The catalog is the fallback. A local declaration
-keeps precedence even if its file is missing, and so does a `$schema` URL under a
-[`remote-schemas`](#remote-schemas) prefix. Other document `$schema` URLs are never fetched.
-Catalog patterns are read as SchemaStore writes them (minimatch style): without `/` they match
-file names at any depth, others match the normalized path. `*` and `?` stop at `/`, `**/` matches
-any number of directories including none, and `{a,b}` and `[a-z]` work. Matching is
-case-sensitive. `--stdin-filename` supplies the path for standard input.
-For JSON Lines, a matching schema checks each document separately.
-
-The first matching entry wins. Downloads and redirects support only `https://schemastore.org`,
-`https://www.schemastore.org` and `https://json.schemastore.org`. A matched entry on another
-origin cannot be used. External `$ref` files and URLs remain unsupported, including in
-downloaded schemas. A matched schema that cannot be used does not stop the run. That file is
-checked without a schema, and a note names the reason: on stderr in text output, and in
-`notes` in JSON output. Each such schema gets one note, which names the first file it matched.
-Other files are checked as usual. The note leaves the exit code alone: 0, or 1 if other files
-have errors. A schema from `--schema` or the configuration that cannot be used stops the run
-(exit 2), and so does a catalog schema that takes the run past its 1,000 patterns (see
-[JSON Schema limits](#json-schema-limits)). A local `$schema` file that cannot be used is a
-schema error (exit 1).
-For example, the current `package.json` schema references `prettierrc.json` and cannot be used
-through the catalog. Supply a self-contained schema with `--schema` for such files.
-No document text or local paths are sent to SchemaStore.
-
-Catalogs and schemas stay fresh for seven days. If a refresh fails or returns unusable data,
-jsonvet uses a usable stale copy and warns on stderr. Without a usable copy of the
-catalog, the run stops with a usage error (exit 2). Without a usable copy of a schema, that
-schema cannot be used, as above. A download that cannot be written to the cache is still used,
-with a warning. Downloads allow three redirects and take at most 30 seconds each. After a
-timeout, an unknown host or a connection error, jsonvet stops trying SchemaStore downloads for
-the rest of the run. It uses cached copies and warns that it did not try to download them.
-The catalog is limited to 4 MiB, 10,000 entries and 100,000 patterns; a schema is limited to
-8 MiB. All schema validation limits below still apply.
-
-The cache is under `$XDG_CACHE_HOME/jsonvet/schemastore` when `XDG_CACHE_HOME` is absolute.
-Otherwise it uses `~/.cache/jsonvet/schemastore` on Linux, `~/Library/Caches/jsonvet/schemastore`
-on macOS, or `%LOCALAPPDATA%/jsonvet/schemastore` on Windows. Each cache entry stores its URL,
-download time and body; the URL must match before reuse. Writes replace entries atomically
-after validation. Each write also deletes entries in that folder that were neither downloaded nor
-used as a stale copy for four weeks.
-Delete this directory to clear the cache.
+Moved to [JSON Schema](schemas.md#schemastore-catalog).
 
 ## Remote schemas
 
-To check files against the schema their `$schema` URL names, list the URL prefixes you trust in
-your own config file (see [Configuration file](#configuration-file) for where it is):
-
-```toml
-remote-schemas = ["https://schemas.example.com/", "https://example.org/app.schema.json"]
-```
-
-A prefix ending in `/` allows every URL below it. Any other prefix allows only that URL. Each
-prefix must be an HTTPS URL with no user name, query or fragment. Dot segments, also escaped or
-with a `;` parameter such as `..;`, escaped path separators, `%25` and `%00` are not allowed. A
-URL must use the same host and port, so `https://schemas.example.com.other.test/` does not match
-the first prefix; `:443` is the same as no port. Every redirect must stay under a prefix too. A
-redirect to a path-relative location, such as `v2.json`, is not followed.
-
-A file named with `--config` may hold `remote-schemas` as well. A project's `jsonvet.toml` or
-`pyproject.toml` may not: that is a usage error (exit 2), so a cloned repository cannot make
-jsonvet contact a host. The prefixes hold for the whole run, also for files that take a project's
-config file. `--no-config` disables document `$schema` downloads. To disable SchemaStore
-downloads too, omit `--schema-catalog`.
-
-A file's top-level `$schema` URL under a prefix is checked like a local `$schema` path. It comes
-after `--schema` and the config file's `schemas`, and before the SchemaStore catalog. The fragment
-is dropped. A `$schema` inside a JSON Lines record does not select a schema. External `$ref`s
-are not supported. If jsonvet cannot use the schema, it reports a note and checks the file without
-it. As with a local `$schema` path, diagnostics do not quote the selected schema's contents.
-
-Downloads have the same limits, stale-copy fallback and seven-day cache as the catalog, in a
-`remote` folder beside the `schemastore` one. Without an absolute cache home, jsonvet checks
-the file without its remote schema and reports a note. In a CLI check, a connection error,
-timeout or unknown host stops further document `$schema` requests to that HTTPS origin for the
-rest of the run. It does not affect other origins or SchemaStore lookups. jsonvet sends the
-schema URL, not the rest of the document or any local paths.
-A run downloads at most 32 remote schemas. Cached copies do not count. Past that, a file whose
-schema has no usable cached copy is checked without it, with a note, as for any unusable schema.
-Notes, reports and logs show a schema URL without its user name, query or fragment, which may
-hold a token. `--inspect` shows it the same way and does not download it.
-
-The language server checks against the cached copy, if it can use it, without waiting for a
-download. It refreshes missing, stale or unusable copies one at a time, with up to eight URLs
-waiting.
-If the queue is full, the server retries when the next download finishes, as long as an open
-file still needs the schema. It checks its current allowlist before each download and logs
-failures. It tries a URL again a week after its last try, or after a settings file, a local schema
-or a workspace folder changes, but not before. It downloads at most 32 schemas per session, not
-counting failed downloads, and logs once when it reaches that limit.
-After a successful download, it rechecks only open files that select that URL.
+Moved to [JSON Schema](schemas.md#remote-schemas).
 
 ## JSON Schema limits
 
-These limits apply to every schema: from `--schema`, a config file, a file's `$schema` or the catalog. Why each one
-exists is in [design.md](design.md#--schema).
-
-- **Which schema.** `--schema` applies to every file. Without it, a file takes the schema of the
-  last matching `schemas` entry in its config file. Without one, jsonvet looks for `$schema` in
-  the file's top-level object. A local path is relative to the file's folder. A URL must match a
-  [`remote-schemas`](#remote-schemas) prefix. A fragment, as in `s.json#`, is dropped. A
-  `$schema` in JSON Lines or a `$schema` path to a missing file is skipped. For a missing file,
-  a note on stderr names the path once, however many files name it, and the exit code is
-  unchanged. A schema under `node_modules` may not be installed in CI. With
-  `--require-schema-files`, each such file has a schema error at the `$schema` value instead,
-  so a typo fails the run (exit 1). A `$schema` file that exists but cannot be read or used is
-  a schema error at the `$schema` value. A schema named by `--schema` or a config file that is
-  missing or cannot be used is a usage error (exit 2).
-- **Inside the project.** A local schema named by `$schema` or by a config file the search finds must
-  be inside the checked file's own project: the folder where the [config
-  search](#configuration-file) stops. jsonvet refuses any path that is absolute, has a drive or network prefix such as
-  `C:\x` or `\\host\share`, climbs out with `..`, or leads out through a symlink. This holds on
-  every OS and whether or not the file exists. Here `\` separates folders on every OS, so
-  `sub\..\..\x.json` is refused on Linux and macOS too. For a `$schema`, that is a schema error at its value.
-  For a config file entry, it is a usage error at the entry.
-
-  Errors from such a schema quote nothing from it, since the file may not be yours to show. They
-  name the keyword and, where jsonvet can tell, its place, as in
-  `value fails "enum" (the schema s.json:3:11)`, with the schema's path from the working
-  directory. That hides `const` and `enum` values, patterns,
-  the property names `required` and `dependentRequired` ask for, the limits of `minimum`,
-  `maxLength` and the like, and the schema under `not`. The checked
-  file's own keys and values, type names and format names may still show.
-
-  `--schema`, `--config FILE` and your own config file may name a schema anywhere, and their
-  errors quote it. So on pull requests, do not pass `--config` a file the pull request can change:
-  it could name any file on the runner, and parts of it could show in the log
-  ([0012](decisions/0012-schema-paths-stay-in-the-project.md)).
-- **Severity.** Schema errors are always errors. `--error`, `--warn`, `--ignore` and the config
-  file do not take `schema` (exit 2).
-- **Errors.** A document lists at most 100 schema errors: the first 100 jsonschema finds, printed
-  in file order. If there are more, a line `... and more schema errors in this document` follows
-  at the document's start, with no count. SARIF and JSON leave that line out.
-  `additionalProperties` gives one error per key it does not allow.
-- **Messages.** Each message ends with the value's JSONPath, and is cut at 200 bytes. The wording
-  comes from the jsonschema crate and may change between releases. The rule id and the position
-  are stable.
-- **Depth.** With a schema, a file nested deeper than 512 levels is a syntax error. A file with a
-  syntax error gets no schema errors.
-- **Values.** Each line of a JSON Lines file is checked on its own. `NaN`, `Infinity` and numbers
-  past a double's range have no JSON Schema value, so a document that holds one is reported once
-  and not checked. So is an object with two keys that differ only in lone surrogates, since both
-  become U+FFFD.
-- **Memory.** jsonvet holds one document's values at a time: 2 to 16 times its size, the most for
-  a file of small numbers. A JSON Lines file holds one line's values, or one per thread, and each line
-  with errors adds about 700 bytes. When only `items` checks a top-level array's elements, or only
-  `properties`, `patternProperties` and `additionalProperties` check a top-level object's members,
-  jsonvet checks one element or member at a time. Otherwise jsonschema holds every error in the
-  document at once: about 420 bytes each, and more for one that holds part of the schema, such as
-  an `anyOf` error. A file checked against its own `$schema` counts the same as one checked with
-  `--schema`. It may also be held while the other threads read their files, one file per thread.
-- **Document size.** A single JSON or JSON5 document more than 4 GiB long is reported as not
-  checked, since the values keep their places in 32 bits counted from the document's start. It
-  would also take tens of gigabytes to check. A JSON Lines file can be any size: each line counts
-  from its own start.
-- **Regexes.** A pattern with a back-reference or lookaround may backtrack 5,000 times per string.
-  A string or key that needs more, where the pattern decides the result, is an error saying the
-  pattern could not be checked. A document that also has an error either way reports only that
-  one. A schema with more than 1,000 different patterns, or a pattern that takes more than 2 MB
-  compiled, cannot be used. The schemas one run reads may also hold no more than 1,000 patterns
-  between them, each schema's different patterns counted on their own. The schema that goes past
-  that is a usage error (exit 2) wherever it was named, and the run stops. The largest pattern in
-  SchemaStore takes 715 KB, its schema has 457 patterns, and SchemaStore's 43 schemas with the
-  most patterns hold 994 between them.
-- **The schema file.** It may be in any dialect. Its `$schema` picks the draft, from draft 4 to
-  2020-12. If jsonvet cannot read or use the schema, the [source of the schema](#json-schema-limits)
-  determines how jsonvet reports the error. A schema is unusable in these cases:
-  - a `$ref` to another file, or to nothing in the file, even one nothing uses. A `$ref` resolves
-    as jsonschema resolves it, against the base the `$id`s above it set;
-  - nesting deeper than 128 levels, where each `$ref` followed counts as a level;
-  - more than 5,000,000 objects and arrays with each `$ref` replaced by what it points at, every
-    time it is followed, and every value in each `enum` and `const`. Beside
-    `unevaluatedProperties` or `unevaluatedItems`, the schemas that apply to the same value
-    (`allOf`, `anyOf`, `oneOf`, `if`, `then`, `else`, `dependentSchemas` and `$ref`s) count
-    twice. SchemaStore's 1.6 MB `azure-pipelines.json` comes to about 3,210,000.
-
-  A `$ref` back to a schema it is inside, as in `{"items": {"$ref": "#"}}`, is recursion and is
-  fine.
+Moved to [JSON Schema](schemas.md#json-schema-limits).
 
 ## Coming from check-json5
 
-Install and run `jsonvet` in 4.0. Existing `check-json5` releases stay on PyPI.
+From 4.0 the package, command and hook ID are `jsonvet`. Existing `check-json5` releases stay on
+PyPI.
 
 - In pre-commit or prek, use the repository and revision from the
   [hook quick start](../README.md#pre-commit-or-prek-hook). Change `id: check-json5` to `id: jsonvet`.
@@ -980,6 +638,17 @@ Install and run `jsonvet` in 4.0. Existing `check-json5` releases stay on PyPI.
   `args: [--dialect, 'json:package.json']` in a hook.
 - Replace `--strict '!GLOB'` with `--dialect 'auto:GLOB'`. For example, use
   `args: [--dialect, 'auto:fixtures/*.json']` to restore automatic detection for those files.
+
+jsonvet gives the same pass or fail as 1.4.1, apart from a few
+[edge cases](design.md#known-differences-from-14). One change can fail a file that passed:
+`.jsonc`, `.code-workspace` and `.code-snippets` files are now checked as JSONC, and `.hujson`
+and `.jwcc` files as JWCC. To keep the old JSON5 check for `.jsonc` files, pass a dialect in the
+hook's arguments:
+
+```yaml
+- id: jsonvet
+  args: [--dialect, 'json5:*.jsonc']
+```
 
 See [the contract with 1.4](design.md#the-contract-with-14) for differences in diagnostics and
 file detection.

@@ -133,6 +133,27 @@ test("the files and anchors that released READMEs link to on main still exist", 
   assert.deepEqual(broken, []);
 });
 
+test("the sections moved off the reference keep their anchors there, each linking on", () => {
+  const moved = {
+    "ci.html": [
+      "github-action",
+      "check-only-changed-files-in-ci",
+      "trunk-code-quality",
+      "sarif",
+      "code-scanning",
+      "gitlab-code-quality",
+    ],
+    "schemas.html": ["schemastore-catalog", "remote-schemas", "json-schema-limits"],
+  };
+  const usage = html["docs/usage.html"];
+  for (const [page, anchors] of Object.entries(moved))
+    for (const anchor of anchors) {
+      assert.ok(ids(usage).has(anchor), `usage.html#${anchor}`);
+      assert.ok(ids(html[`docs/${page}`]).has(anchor), `${page}#${anchor}`);
+      assert.ok(usage.includes(`href="${BASE}docs/${page}#${anchor}"`), `usage.html links ${page}#${anchor}`);
+    }
+});
+
 test("no link is left pointing at a Markdown file of the site", () => {
   for (const [path, text] of Object.entries(html)) {
     assert.doesNotMatch(text, /href="(?!https?:)[^"]*\.md(#[^"]*)?"/, path);
@@ -349,7 +370,7 @@ test("the playground's links into the pages resolve", () => {
 });
 
 test("literal code and matrix fixtures opt out of Cloudflare email obfuscation", () => {
-  for (const path of ["docs/usage.html", "docs/matrix.html"]) {
+  for (const path of ["docs/usage.html", "docs/ci.html", "docs/matrix.html"]) {
     const blocks = [...html[path].matchAll(/<pre(?=[\s>])[^>]*>[\s\S]*?<\/pre>/g)];
     assert.ok(blocks.length > 0, path);
     for (const block of blocks) {
@@ -357,8 +378,8 @@ test("literal code and matrix fixtures opt out of Cloudflare email obfuscation",
       assert.ok(html[path].startsWith("<!--/email_off-->", block.index + block[0].length), path);
     }
   }
-  assert.match(html["docs/usage.html"], /python@\d+(?:\.\d+)+/);
-  assert.match(html["docs/usage.html"], /jsonvet@\d+(?:\.\d+)+/);
+  assert.match(html["docs/ci.html"], /python@\d+(?:\.\d+)+/);
+  assert.match(html["docs/ci.html"], /jsonvet@\d+(?:\.\d+)+/);
 });
 
 test("the CLI links each rule to a page the site publishes", () => {
@@ -402,13 +423,14 @@ test("the docs home and the sidebar list the pages under the same four groups", 
 
 test("exact search matches lead to the quick start or the relevant reference section", () => {
   const usage = html["docs/usage.html"];
+  const ci = html["docs/ci.html"];
   const [, results] = usage.match(/data-direct-results="([^"]+)"/);
   const matches = new Map(JSON.parse(results.replaceAll("&quot;", '"')));
   assert.equal(matches.get("install jsonvet").href, QUICK_START);
-  assert.ok(ids(usage).has("sarif"));
-  assert.equal(matches.get("sarif").href, `${BASE}docs/usage.html#sarif`);
-  assert.ok(ids(usage).has("gitlab-code-quality"));
-  assert.equal(matches.get("gitlab").href, `${BASE}docs/usage.html#gitlab-code-quality`);
+  assert.ok(ids(ci).has("sarif"));
+  assert.equal(matches.get("sarif").href, `${BASE}docs/ci.html#sarif`);
+  assert.ok(ids(ci).has("gitlab-code-quality"));
+  assert.equal(matches.get("gitlab").href, `${BASE}docs/ci.html#gitlab-code-quality`);
   assert.equal(matches.get("gitlab code quality").href, matches.get("gitlab").href);
   const rules = ruleIds();
   assert.ok(rules.includes("duplicate-key"));
