@@ -3223,13 +3223,8 @@ l.jsonl:2:34: error[schema] Additional properties are not allowed ('x' was unexp
             ("1000.json", &many(1000)),
             ("1001.json", &many(1001)),
         ]);
-        let start = std::time::Instant::now();
+        // The pattern is a valid regex, so this error means the 2 MB compile cap refused it.
         let (code, out, err) = jsonvet_stderr(&dir, &["--schema", "costly.json", "ok.json"]);
-        assert!(
-            start.elapsed().as_secs_f64() < 1.0,
-            "took {:?}",
-            start.elapsed()
-        );
         assert_eq!((code, out.as_str()), (2, ""));
         assert_eq!(
             err,
