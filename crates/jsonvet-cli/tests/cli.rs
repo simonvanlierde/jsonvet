@@ -193,13 +193,14 @@ fn github_annotations_follow_each_problem() {
         ("dup.json", "{\"a\":1,\"a\":2}"),
     ]);
     let run = |actions: &str| {
-        let out = command(env!("CARGO_BIN_EXE_jsonvet"))
-            .args(["--dialect=json:*.json", "bom.json", "dup.json"])
-            .current_dir(&dir)
-            .env("GITHUB_ACTIONS", actions)
-            .output()
-            .expect("run jsonvet");
-        String::from_utf8(out.stdout).expect("UTF-8 output")
+        common::output(
+            command(env!("CARGO_BIN_EXE_jsonvet"))
+                .args(["--dialect=json:*.json", "bom.json", "dup.json"])
+                .current_dir(&dir)
+                .env("GITHUB_ACTIONS", actions),
+            None,
+        )
+        .1
     };
     assert_eq!(
         run("true"),
@@ -4437,17 +4438,15 @@ mod directories {
         fs::write(dir.join("sub/.git"), "gitdir: ../modules/sub\n").expect("write");
         let user = dir.join(".user");
         let run = |cwd: &std::path::Path, arg: &str| {
-            let out = super::command(env!("CARGO_BIN_EXE_jsonvet"))
-                .arg(arg)
-                .current_dir(cwd)
-                .env("HOME", &user)
-                .env("XDG_CONFIG_HOME", &user)
-                .output()
-                .expect("run jsonvet");
-            (
-                out.status.code().expect("an exit code"),
-                String::from_utf8(out.stdout).expect("UTF-8 output"),
-            )
+            let (code, out, _) = crate::common::output(
+                super::command(env!("CARGO_BIN_EXE_jsonvet"))
+                    .arg(arg)
+                    .current_dir(cwd)
+                    .env("HOME", &user)
+                    .env("XDG_CONFIG_HOME", &user),
+                None,
+            );
+            (code, out)
         };
         assert_eq!(
             run(&dir, "."),

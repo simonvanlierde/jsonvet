@@ -68,10 +68,19 @@ pub(crate) fn jsonvet_command() -> Command {
     clean_command(env!("CARGO_BIN_EXE_jsonvet"))
 }
 
-/// Exit code, stdout and stderr (each must be UTF-8) of a finished run.
+/// Exit code, stdout and stderr (each must be UTF-8) of a finished run. A run ended by a signal
+/// fails with what it printed.
 pub(crate) fn parts(out: Output) -> (i32, String, String) {
+    let Some(code) = out.status.code() else {
+        panic!(
+            "no exit code: {}\nstdout:\n{}\nstderr:\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
     (
-        out.status.code().expect("an exit code"),
+        code,
         String::from_utf8(out.stdout).expect("UTF-8 output"),
         String::from_utf8(out.stderr).expect("UTF-8 errors"),
     )

@@ -228,9 +228,6 @@ fn catalog_precedence_uses_the_fixed_schema_declaration() {
 
 #[test]
 fn an_unusable_catalog_schema_after_stdin_diagnostics_adds_no_second_json_document() {
-    use std::io::Write;
-    use std::process::Stdio;
-
     let path = setup();
     seed(
         &path.join("cache/jsonvet/schemastore"),
@@ -243,33 +240,23 @@ fn an_unusable_catalog_schema_after_stdin_diagnostics_adds_no_second_json_docume
         "schemas = [{files = 'in.json', schema = 'local.json'}]\n",
     )
     .expect("config");
-    let mut child = common::jsonvet_command()
-        .current_dir(&path)
-        .env("XDG_CACHE_HOME", path.join("cache"))
-        .args([
-            "--fix",
-            "--format",
-            "json",
-            "--schema-catalog",
-            "--stdin-filename",
-            "in.json",
-            "-",
-            "package.json",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("run jsonvet");
-    child
-        .stdin
-        .take()
-        .expect("stdin")
-        .write_all(b"{}")
-        .expect("write input");
-    let result = child.wait_with_output().expect("jsonvet exits");
-    let stderr = String::from_utf8_lossy(&result.stderr);
-    assert_eq!(result.status.code(), Some(1), "{stderr}");
+    let (code, _, stderr) = common::output(
+        common::jsonvet_command()
+            .current_dir(&path)
+            .env("XDG_CACHE_HOME", path.join("cache"))
+            .args([
+                "--fix",
+                "--format",
+                "json",
+                "--schema-catalog",
+                "--stdin-filename",
+                "in.json",
+                "-",
+                "package.json",
+            ]),
+        Some("{}"),
+    );
+    assert_eq!(code, 1, "{stderr}");
     assert_eq!(stderr.matches("\"schema_version\"").count(), 1, "{stderr}");
     assert!(stderr.contains("\"rule\":\"schema\""), "{stderr}");
     assert!(stderr.contains("unsupported catalog URL"), "{stderr}");
