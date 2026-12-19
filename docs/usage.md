@@ -626,6 +626,7 @@ Moved to [JSON Schema](schemas.md#remote-schemas).
 ## JSON Schema limits
 
 Moved to [JSON Schema](schemas.md#json-schema-limits).
+
 ## Coming from check-json5
 
 From 4.0 the package, command and hook ID are `jsonvet`. Existing `check-json5` releases stay on
