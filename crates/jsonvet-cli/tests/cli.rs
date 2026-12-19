@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 
 mod common;
 
-use common::{clean_command as command, workdir};
+use common::{
+    clean_command as command, run as jsonvet_stderr, run_stdin as jsonvet_stdin, workdir,
+};
 
 /// Fail if a run that started at `start` took 10 s or more. This only guards against a hang,
 /// with room for a debug build on a slow runner; tests/scaling.rs checks how fast runs are.
@@ -1907,34 +1909,6 @@ fn a_missing_file_given_twice_is_reported_once() {
     checked_once(&["a.json", "gone.json", "gone.json"], "gone.json:");
 }
 
-/// Run jsonvet in `dir` with `input` on its standard input; return its exit code, stdout and
-/// stderr.
-fn jsonvet_stdin(dir: &Path, args: &[&str], input: &str) -> (i32, String, String) {
-    use std::io::Write as _;
-    use std::process::Stdio;
-    let mut child = command(env!("CARGO_BIN_EXE_jsonvet"))
-        .args(args)
-        .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("run jsonvet");
-    let mut stdin = child.stdin.take().expect("a stdin pipe");
-    // A run that never reads standard input may exit before the write, which then fails with a
-    // broken pipe; the exit code and output still say what happened.
-    if let Err(e) = stdin.write_all(input.as_bytes()) {
-        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "write stdin: {e}");
-    }
-    drop(stdin);
-    let out = child.wait_with_output().expect("wait for jsonvet");
-    (
-        out.status.code().expect("an exit code"),
-        String::from_utf8(out.stdout).expect("UTF-8 output"),
-        String::from_utf8(out.stderr).expect("UTF-8 errors"),
-    )
-}
-
 #[test]
 fn a_dash_reads_standard_input() {
     let dir = workdir(&[(
@@ -2084,11 +2058,6 @@ fn usage_errors_show_control_characters_escaped() {
     }
 }
 
-/// Run jsonvet in `dir` with GitHub annotations off; return its exit code, stdout and stderr.
-fn jsonvet_stderr(dir: &Path, args: &[&str]) -> (i32, String, String) {
-    run_jsonvet(dir, args, false)
-}
-
 /// Run jsonvet in `dir`, as in GitHub Actions when `annotate` is set; return its exit code,
 /// stdout and stderr.
 fn run_jsonvet(dir: &Path, args: &[impl AsRef<OsStr>], annotate: bool) -> (i32, String, String) {
@@ -2097,12 +2066,7 @@ fn run_jsonvet(dir: &Path, args: &[impl AsRef<OsStr>], annotate: bool) -> (i32, 
     if annotate {
         command.env("GITHUB_ACTIONS", "true");
     }
-    let out = command.output().expect("run jsonvet");
-    (
-        out.status.code().expect("an exit code"),
-        String::from_utf8(out.stdout).expect("UTF-8 output"),
-        String::from_utf8(out.stderr).expect("UTF-8 errors"),
-    )
+    common::output(&mut command, None)
 }
 
 /// `--schema`.
@@ -4627,12 +4591,7 @@ mod file_reads {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let out = child.wait_with_output().expect("output");
-        (
-            out.status.code().expect("an exit code"),
-            String::from_utf8(out.stdout).expect("UTF-8 output"),
-            String::from_utf8(out.stderr).expect("UTF-8 errors"),
-        )
+        crate::common::parts(child.wait_with_output().expect("output"))
     }
 
     /// A folder for one test outside any repository, as a CI job without `.git` has.

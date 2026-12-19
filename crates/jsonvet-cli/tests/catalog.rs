@@ -3,7 +3,6 @@
 #![allow(clippy::expect_used, reason = "test setup must fail loudly")]
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -63,7 +62,7 @@ fn setup() -> PathBuf {
 }
 
 fn run(path: &Path, args: &[&str]) -> std::process::Output {
-    common::clean_env(&mut Command::new(env!("CARGO_BIN_EXE_jsonvet")))
+    common::jsonvet_command()
         .current_dir(path)
         .env("XDG_CACHE_HOME", path.join("cache"))
         .env("LANG", "C")
@@ -244,7 +243,7 @@ fn an_unusable_catalog_schema_after_stdin_diagnostics_adds_no_second_json_docume
         "schemas = [{files = 'in.json', schema = 'local.json'}]\n",
     )
     .expect("config");
-    let mut child = common::clean_env(&mut Command::new(env!("CARGO_BIN_EXE_jsonvet")))
+    let mut child = common::jsonvet_command()
         .current_dir(&path)
         .env("XDG_CACHE_HOME", path.join("cache"))
         .args([

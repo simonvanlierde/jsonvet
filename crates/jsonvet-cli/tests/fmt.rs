@@ -7,9 +7,7 @@
 )]
 
 use std::fs;
-use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 mod common;
 
@@ -17,33 +15,16 @@ use common::{read, workdir};
 
 /// Run jsonvet in `dir` with `input` on standard input: exit code, stdout, stderr.
 fn run(dir: &Path, args: &[&str], input: &str) -> (i32, String, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_jsonvet"));
     // Settings from the machine running the tests must not apply. The user config lives in
     // `dir/.config` on every OS: through HOME elsewhere, through APPDATA on Windows.
-    common::clean_env(&mut command);
+    let mut command = common::jsonvet_command();
     command
         .env_remove("XDG_CONFIG_HOME")
         .env("HOME", dir)
-        .env("APPDATA", dir.join(".config"));
-    let mut child = command
+        .env("APPDATA", dir.join(".config"))
         .args(args)
-        .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("run jsonvet");
-    let mut stdin = child.stdin.take().expect("a stdin pipe");
-    if let Err(e) = stdin.write_all(input.as_bytes()) {
-        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "write stdin: {e}");
-    }
-    drop(stdin);
-    let out = child.wait_with_output().expect("wait for jsonvet");
-    (
-        out.status.code().expect("an exit code"),
-        String::from_utf8(out.stdout).expect("UTF-8 output"),
-        String::from_utf8(out.stderr).expect("UTF-8 errors"),
-    )
+        .current_dir(dir);
+    common::output(&mut command, Some(input))
 }
 
 const UGLY: &str = "{\"a\":[1,2], // c\n\"b\":{\"c\":null}}";
