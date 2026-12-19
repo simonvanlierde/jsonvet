@@ -7,9 +7,7 @@
 )]
 
 use std::fs;
-use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::Stdio;
 
 mod common;
 
@@ -332,6 +330,9 @@ fn a_run_that_fixes_nothing_prints_what_a_run_without_fix_prints() {
 #[cfg(target_os = "linux")] // macOS has no /dev/full
 #[test]
 fn a_stderr_that_cannot_be_written_exits_2_with_the_fixed_text() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
     let dir = workdir(&[]);
     for (args, input, start) in [
         (&["--fix", "-"][..], "{\"a\":1,\n\"a\":2,}", "{\"a\":1,"),
