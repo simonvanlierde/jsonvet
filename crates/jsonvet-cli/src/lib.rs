@@ -428,14 +428,22 @@ fn run_checked(
                 break Err(e);
             }
         }
-        let chunk = selected.as_deref().unwrap_or(chunk);
-        let jobs: Vec<_> = chunk.iter().zip(&texts).zip(&known).collect();
+        // A report is not `Sync`, so the thread that checks a file moves its parse out of a lock.
+        let (selected, parsed): (Vec<_>, Vec<_>) = (selected.into_iter().flatten())
+            .map(|(job, parsed)| (job, Mutex::new(parsed)))
+            .unzip();
+        let chunk = if catalog.is_some() {
+            &selected[..]
+        } else {
+            chunk
+        };
+        let jobs: Vec<_> = chunk.iter().zip(&texts).zip(&known).enumerate().collect();
         let parts = (threads / jobs.len()).max(1);
         let checked = parallel(
             &jobs,
             threads,
             || false,
-            |((((settings, schema), file), (text, with)), known)| {
+            |(i, ((((settings, schema), file), (text, with)), known))| {
                 let name = shown(file);
                 let name = name.to_string_lossy();
                 text.as_deref().map(|text| match schema {
@@ -449,6 +457,7 @@ fn run_checked(
                             &root,
                             &|path| load(path, true),
                             parts,
+                            parsed.get(*i).and_then(|parsed| lock(parsed).take()),
                         )
                         .0
                     }
@@ -1326,6 +1335,7 @@ fn check_file<'t>(
             &root,
             &|path| load(path, true),
             1,
+            None,
         ),
         None => (check(&name, text, settings, None, 1, None), None),
     };
