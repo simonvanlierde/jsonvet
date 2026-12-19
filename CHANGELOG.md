@@ -36,7 +36,7 @@ breaking public contract.
 - `remote-schemas` in your own config file lists HTTPS URL prefixes a file's `$schema` may be
   downloaded from, for the CLI and the language server. A project's config file cannot set it,
   external `$ref`s stay unsupported, and the language server downloads in the background
-  ([Remote schemas](docs/usage.md#remote-schemas), ADR 0023, #374).
+  ([Remote schemas](docs/schemas.md#remote-schemas), ADR 0023, #374).
 - `jsonvet lsp` completes property names and enum values from local schemas as you type. Hover
   over a property name to see its title and description. Both work offline
   ([Editors](docs/editors.md)).
@@ -69,6 +69,11 @@ breaking public contract.
   9% and twitter.json 11%; other dialects are unchanged.
 - A run over many small files is 2.4% faster: the results of the files checked in parallel are put
   in order in place, without a sort.
+- The reference is now three pages. The GitHub Action, changed-file, Trunk, SARIF and GitLab
+  sections moved to [CI](docs/ci.md), and the SchemaStore catalog, remote schemas and JSON Schema
+  limits to [JSON Schema](docs/schemas.md). Old links to those sections on `usage.html` land on a
+  line that links to the new place. The reference now has the dialect table, and one "Coming from
+  check-json5" section.
 
 ### Removed
 
