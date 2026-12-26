@@ -436,6 +436,8 @@ mod tests {
         for (marked, replaced) in [
             (r#"{"a": "d|, "b": 1}"#, false),
             (r#"{"a": "x|:y", "b": }"#, true),
+            // The comma after the token is not in it.
+            (r#"{"a": "x|y", b: 1}"#, true),
             (r#"{"a": "x|:y", b: 1}"#, false),
             (r#"{"a": "x|:y", 2}"#, false),
             (r#"{"a": ["x|:y", 1 2]}"#, true),

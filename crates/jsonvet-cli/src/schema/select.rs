@@ -742,7 +742,34 @@ pub(crate) fn check_own_schema<'t>(
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{DownloadSource, Schema, Schemas, Settings};
+    use super::{DownloadSource, Job, Schema, Schemas, Settings, with_schema};
+
+    /// The answer decides whether a file counts at its size or at many times it when a chunk is
+    /// cut, which no report shows.
+    #[test]
+    fn only_a_file_that_may_have_a_schema_counts_as_checked_against_one() {
+        let schema = Schema::load_text(
+            std::path::Path::new("s.json"),
+            "{}",
+            &Settings::default(),
+            false,
+            |_| Ok(()),
+        )
+        .expect("schema");
+        let given = Some(std::sync::Arc::new(schema));
+        let local = r#"{"$schema": "s.json"}"#;
+        for (name, text, schema, expected) in [
+            ("a.json", "{}", &given, true),
+            ("a.json", local, &None, true),
+            ("a.json", "{}", &None, false),
+            ("a.json", r#"{"$schema": "https://x"}"#, &None, false),
+            // JSON Lines holds many documents, so no one `$schema` applies.
+            ("a.jsonl", local, &None, false),
+        ] {
+            let job: Job = ((std::sync::Arc::default(), schema.clone()), name.into());
+            assert_eq!(with_schema(&job, &job.1, text), expected, "{name}: {text}");
+        }
+    }
 
     #[test]
     fn only_the_editor_recovers_a_schema_url_after_an_unfinished_member() {

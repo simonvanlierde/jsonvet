@@ -204,4 +204,8 @@ exclude_re = [
   # Speed only: the extra documents parsed carry no top-level `$schema` path, so names_local and
   # own.url are unchanged, and the check reuses or drops the parse.
   "schema/select\\.rs:\\d+:39: replace && with \\|\\| in parse_declared$",
+  # Speed only: `with_schema` is false for a text that names no local schema, and for JSON Lines.
+  # check_own_schema then finds no schema either and gives the report of a plain check.
+  "replace match guard \\*with with true in run_checked$",
+  "replace match guard with_schema\\(.*\\) with true in check_file$",
 ]
