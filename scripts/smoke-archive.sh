@@ -25,7 +25,8 @@ for target in x86_64-unknown-linux-gnu x86_64-unknown-linux-musl; do
   tar -xzf "$dir/jsonvet-$target.tar.gz" -C "$unpacked"
   # Exactly these files: an extra one is as unplanned as a missing one.
   found=$(cd "$unpacked" && LC_ALL=C ls)
-  [[ "$found" == $'LICENSE-APACHE\nLICENSE-MIT\njsonvet' ]] || fail "$target archive holds: $found"
+  [[ "$found" == $'LICENSE-APACHE\nLICENSE-MIT\nTHIRD-PARTY-NOTICES.txt\njsonvet' ]] || fail "$target archive holds: $found"
+  test -s "$unpacked/THIRD-PARTY-NOTICES.txt" || fail "$target THIRD-PARTY-NOTICES.txt is empty"
   test -x "$unpacked/jsonvet" || fail "$target jsonvet is not executable"
   got=$("$unpacked/jsonvet" --version)
   [[ "$got" == "jsonvet $version" ]] || fail "$target reports '$got', not $version"

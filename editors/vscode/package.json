@@ -37,11 +37,13 @@
     "out/extension.js",
     "bin/jsonvet",
     "bin/jsonvet.exe",
+    "bin/THIRD-PARTY-NOTICES.txt",
     "icon.png",
     "README.md",
     "CHANGELOG.md",
     "LICENSE-MIT",
-    "LICENSE-APACHE"
+    "LICENSE-APACHE",
+    "THIRD-PARTY-NOTICES.txt"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -93,7 +95,7 @@
     }
   },
   "scripts": {
-    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --minify --outfile=out/extension.js",
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --minify --metafile=out/meta.json --outfile=out/extension.js",
     "check": "biome check && tsc --noEmit",
     "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/*.test.ts src/*.test.mjs"
   },
