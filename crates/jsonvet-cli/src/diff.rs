@@ -41,6 +41,7 @@ pub(crate) fn unified(name: &str, old: &str, new: &str) -> (String, Vec<String>)
                     .zip(&new_lines[new_range.clone()])
                     // A final newline added or removed shows as `\ No newline at end of file`.
                     .any(|(a, b)| {
+                        let (a, b) = (without_mark(a), without_mark(b));
                         a != b && body(a) == body(b) && a.ends_with('\n') == b.ends_with('\n')
                     });
             }
@@ -61,10 +62,14 @@ pub(crate) fn unified(name: &str, old: &str, new: &str) -> (String, Vec<String>)
     (out, notes)
 }
 
-/// A line without its ending, or a byte order mark, which get notes of their own.
-fn body(line: &str) -> &str {
+/// A line without a byte order mark, whose removal gets a note of its own.
+fn without_mark(line: &str) -> &str {
     line.trim_start_matches('\u{feff}')
-        .trim_end_matches(['\r', '\n'])
+}
+
+/// A line without its ending.
+fn body(line: &str) -> &str {
+    line.trim_end_matches(['\r', '\n'])
 }
 
 /// Whether Myers' search goes from `old` to `new` in at most `max` lines added or removed: its
@@ -104,6 +109,44 @@ fn edits_within(old: &[&str], new: &[&str], max: usize) -> bool {
     false
 }
 
+/// `ops`, which cover both texts in order, with each index counted from the lengths before it.
+/// similar 2.7 joins an edit with a like one nearby and leaves its index into the other text as it
+/// was, and a hunk's header comes from the indexes of its first and last edit.
+fn reindexed(ops: Vec<DiffOp>) -> Vec<DiffOp> {
+    let (mut old_index, mut new_index) = (0, 0);
+    ops.into_iter()
+        .map(|op| {
+            let (old_len, new_len) = (op.old_range().len(), op.new_range().len());
+            let op = match op {
+                DiffOp::Equal { len, .. } => DiffOp::Equal {
+                    old_index,
+                    new_index,
+                    len,
+                },
+                DiffOp::Delete { .. } => DiffOp::Delete {
+                    old_index,
+                    old_len,
+                    new_index,
+                },
+                DiffOp::Insert { .. } => DiffOp::Insert {
+                    old_index,
+                    new_index,
+                    new_len,
+                },
+                DiffOp::Replace { .. } => DiffOp::Replace {
+                    old_index,
+                    old_len,
+                    new_index,
+                    new_len,
+                },
+            };
+            old_index += old_len;
+            new_index += new_len;
+            op
+        })
+        .collect()
+}
+
 /// The edits from `old` to `new`, line by line: Myers' search between the lines both start and
 /// end with, or one replacement of all of them where the search would take more than `cap` lines
 /// times edits.
@@ -118,7 +161,7 @@ fn ops(old: &[&str], new: &[&str], cap: usize) -> Vec<DiffOp> {
     let (old_len, new_len) = (old.len() - head - tail, new.len() - head - tail);
     let (old_mid, new_mid) = (&old[head..head + old_len], &new[head..head + new_len]);
     if edits_within(old_mid, new_mid, cap / (old_len + new_len).max(1)) {
-        return capture_diff_slices(Algorithm::Myers, old, new);
+        return reindexed(capture_diff_slices(Algorithm::Myers, old, new));
     }
     let mut ops = Vec::with_capacity(3);
     if head > 0 {
@@ -157,9 +200,125 @@ fn push_lines(out: &mut String, tag: char, lines: &[&str]) {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
     use similar::DiffOp;
 
     use super::{edits_within, ops, unified};
+
+    /// The start and count in a hunk header's `START,COUNT` or `START`, the start from zero. With
+    /// no lines, START is the line before the place, so it is not one too high.
+    fn range(text: &str) -> (usize, usize) {
+        let number = |n: &str| n.parse::<usize>().expect("a number");
+        match text.split_once(',') {
+            Some((start, "0")) => (number(start), 0),
+            Some((start, count)) => (number(start) - 1, number(count)),
+            None => (number(text) - 1, 1),
+        }
+    }
+
+    /// `diff` applied to `old`, with no search and no leniency: each hunk must start where its
+    /// header says on both sides, hold as many lines as it says, and match the old lines.
+    fn apply(old: &str, diff: &str) -> String {
+        let old: Vec<&str> = old.split_inclusive('\n').collect();
+        let mut lines = diff.split_inclusive('\n').skip(2).peekable();
+        let (mut out, mut at): (Vec<&str>, usize) = (Vec::new(), 0);
+        while let Some(header) = lines.next() {
+            let ranges = header
+                .strip_prefix("@@ -")
+                .and_then(|h| h.strip_suffix(" @@\n"))
+                .and_then(|h| h.split_once(" +"))
+                .unwrap_or_else(|| panic!("not a hunk header: {header:?}"));
+            let ((old_start, old_count), (new_start, new_count)) =
+                (range(ranges.0), range(ranges.1));
+            out.extend(&old[at..old_start]);
+            at = old_start;
+            assert_eq!(out.len(), new_start, "new start in {header}{diff}");
+            while let Some(line) = lines.next_if(|line| !line.starts_with('@')) {
+                let mut text = &line[1..];
+                if lines.next_if(|next| next.starts_with('\\')).is_some() {
+                    text = text.strip_suffix('\n').expect("a line before the marker");
+                }
+                if !line.starts_with('+') {
+                    assert_eq!(old[at], text, "old line in {header}{diff}");
+                    at += 1;
+                }
+                if !line.starts_with('-') {
+                    out.push(text);
+                }
+            }
+            assert_eq!(at - old_start, old_count, "old count in {header}{diff}");
+            assert_eq!(
+                out.len() - new_start,
+                new_count,
+                "new count in {header}{diff}"
+            );
+        }
+        out.extend(&old[at..]);
+        out.concat()
+    }
+
+    /// `patch` and `git apply` trust a header's counts and drop the lines past them.
+    #[test]
+    fn every_hunk_header_matches_its_body() {
+        let lead = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+        for (old, new, header) in [
+            // A changed line that then equals its neighbour, at the start of a file.
+            ("a\nA\nb\n", "A\nA\nB\n", "@@ -1,3 +1,3 @@"),
+            // CRLF, with an ending changed between two that stay.
+            ("x\r\n\n\r\n", "x\r\n\r\n\r\n", "@@ -1,3 +1,3 @@"),
+            // No lines on one side.
+            ("", "a\nb\n", "@@ -0,0 +1,2 @@"),
+            ("a\nb\n", "", "@@ -1,2 +0,0 @@"),
+            // No final newline, on either side or both.
+            ("a\nA\nb", "A\nA\nB", "@@ -1,3 +1,3 @@"),
+            ("a\na", "a\na\n", "@@ -1,2 +1,2 @@"),
+            ("a\na\n", "a\na", "@@ -1,2 +1,2 @@"),
+            // A line dropped or added among its copies.
+            ("a\na\na\n", "a\na\n", "@@ -1,3 +1,2 @@"),
+            ("a\na\n", "a\na\na\n", "@@ -1,2 +1,3 @@"),
+        ] {
+            let diff = unified("f", old, new).0;
+            assert_eq!(diff.lines().nth(2), Some(header), "{old:?} -> {new:?}");
+            assert_eq!(apply(old, &diff), new, "{old:?} -> {new:?}");
+            // The same edit in a second hunk, after one that adds a line.
+            let (old, new) = (format!("{lead}{old}"), format!("0\n{lead}{new}"));
+            let diff = unified("f", &old, &new).0;
+            assert_eq!(apply(&old, &diff), new, "{old:?} -> {new:?}");
+        }
+    }
+
+    /// A text of a few distinct lines, so that most repeat, sometimes with no final newline.
+    fn repeating_text() -> impl Strategy<Value = String> {
+        let line = prop::sample::select(vec!["a\n", "a\r\n", "b\n", "\n", "\r\n"]);
+        let last = prop::sample::select(vec!["", "a", "b"]);
+        (prop::collection::vec(line, 0..24), last).prop_map(|(lines, last)| lines.concat() + last)
+    }
+
+    /// JSON Lines records, some formatted already, so that formatting one makes a copy of another.
+    fn records() -> impl Strategy<Value = String> {
+        let record = prop::sample::select(vec!["{\"a\":1}\n", "{\"a\": 1}\n", "{\"b\":2}\n", "\n"]);
+        prop::collection::vec(record, 1..24).prop_map(|records| records.concat())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+
+        #[test]
+        fn a_diff_applies_by_its_headers_alone(old in repeating_text(), new in repeating_text()) {
+            let diff = unified("f", &old, &new).0;
+            prop_assert_eq!(apply(&old, &diff), new);
+        }
+
+        /// The text `jsonvet fmt` writes, from its own diff.
+        #[test]
+        fn a_diff_of_formatted_records_applies(old in records()) {
+            let config = jsonvet::Config::new(jsonvet::Dialect::JsonLines);
+            if let Ok(new) = jsonvet::format(&old, &config, &jsonvet::FormatOptions::default()) {
+                let diff = unified("f", &old, &new).0;
+                prop_assert_eq!(apply(&old, &diff), new);
+            }
+        }
+    }
 
     #[test]
     fn same_text_gives_nothing() {
@@ -188,6 +347,15 @@ mod tests {
                 "a.json: the diff changes line endings, which it cannot show",
             ]
         );
+        // The mark alone, with and without a final newline.
+        for (old, new) in [("\u{feff}[1]\n", "[1]\n"), ("\u{feff}[1]", "[1]")] {
+            let (_, notes) = unified("a.json", old, new);
+            assert_eq!(
+                notes,
+                ["a.json: the diff removes a byte order mark, which it cannot show"],
+                "{old:?}"
+            );
+        }
         let (_, notes) = unified("a.json", "[1,]\n", "[1]\n");
         assert_eq!(notes, Vec::<String>::new());
     }
