@@ -121,7 +121,7 @@ Other workflows:
   each byte and skips a 16-byte block, and the Unicode predicates. Line separator detection
   covers byte slices through eight bytes.
 - **Mutation testing.** `just mutants` takes over an hour on one CI runner, so `mutants.yml` runs
-  it weekly in 64 shards, 15 at a time; its `shards` input reruns only the ones you list. It fails
+  it weekly in 80 shards, 15 at a time; its `shards` input reruns only the ones you list. It fails
   when a mutant survives that `.cargo/mutants.toml` does not list. List one there only when it
   changes no behaviour, and say why. On a pull request, `mutants-diff.yml` runs it on the changed
   lines only, in one shard per 25 mutants, at most eight; locally, `git diff origin/main... > pr.diff && cargo mutants
