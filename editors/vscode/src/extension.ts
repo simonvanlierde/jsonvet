@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { ConfigurationTarget, commands, type ExtensionContext, window, workspace } from "vscode";
+import { ConfigurationTarget, commands, type ExtensionContext, extensions, window, workspace } from "vscode";
 import { LanguageClient, type ServerOptions } from "vscode-languageclient/node";
 import {
   afterAnswer,
@@ -17,6 +17,16 @@ import {
 
 let client: LanguageClient | undefined;
 let restarting: Promise<void> | undefined;
+
+/// Whether VS Code's own JSON validation reports problems. The setting alone does not say: with the
+/// built-in extension disabled or not shipped, nothing registers its default, and a value the user
+/// set stays.
+function builtInValidates(): boolean {
+  return (
+    extensions.getExtension("vscode.json-language-features") !== undefined &&
+    workspace.getConfiguration("json").get<boolean>("validate.enable", true)
+  );
+}
 
 export async function activate(context: ExtensionContext): Promise<void> {
   const bundled = join(context.extensionPath, "bin", process.platform === "win32" ? "jsonvet.exe" : "jsonvet");
@@ -44,8 +54,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     },
     middleware: {
       handleDiagnostics(uri, diagnostics, next) {
-        const builtIn = workspace.getConfiguration("json").get<boolean>("validate.enable", true);
-        next(uri, withoutBuiltIn(languageIdOf(workspace.textDocuments, uri), builtIn, diagnostics));
+        next(uri, withoutBuiltIn(languageIdOf(workspace.textDocuments, uri), builtInValidates(), diagnostics));
       },
     },
   });
@@ -68,6 +77,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     })();
   };
   context.subscriptions.push(
+    // Enabling the built-in extension fires this too, as it registers the setting's default.
     workspace.onDidChangeConfiguration((change) => {
       if (change.affectsConfiguration("json.validate.enable") || change.affectsConfiguration("jsonvet.maxProblems")) {
         settingsChanged = true;
@@ -119,12 +129,9 @@ export async function deactivate(): Promise<void> {
 // turns off its SchemaStore schema checks. Without a folder open there is no workspace to set it
 // in. Closing the message without a choice asks again next time.
 async function askAboutBuiltInValidation(context: ExtensionContext): Promise<void> {
-  const json = workspace.getConfiguration("json");
   const asked = "askedAboutBuiltInValidation";
-  const builtIn = json.get<boolean>("validate.enable", true);
-  if (
-    !shouldAskAboutBuiltIn(Boolean(workspace.workspaceFolders), builtIn, Boolean(context.workspaceState.get(asked)))
-  ) {
+  const answered = Boolean(context.workspaceState.get(asked));
+  if (!shouldAskAboutBuiltIn(Boolean(workspace.workspaceFolders), builtInValidates(), answered)) {
     return;
   }
   const turnOff = "Turn it off";
@@ -141,6 +148,6 @@ async function askAboutBuiltInValidation(context: ExtensionContext): Promise<voi
   }
   await context.workspaceState.update(asked, true);
   if (disable) {
-    await json.update("validate.enable", false, ConfigurationTarget.Workspace);
+    await workspace.getConfiguration("json").update("validate.enable", false, ConfigurationTarget.Workspace);
   }
 }

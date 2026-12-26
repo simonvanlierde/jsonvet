@@ -40,7 +40,8 @@ Completion and hover are not split this way. In a JSON or JSONC file whose `$sch
 schema, VS Code completes and hovers from it too, so a suggestion or a description can show twice.
 `json.validate.enable` does not turn those off. To keep only jsonvet's, disable the built-in
 JSON Language Features extension (search `@builtin json` in the Extensions view). That also turns
-off VS Code's JSON validation, schema checks and formatter.
+off VS Code's JSON validation, schema checks and formatter, and jsonvet then shows its own syntax
+errors and duplicate keys, whatever `json.validate.enable` says.
 
 The two do not agree on trailing commas in JSONC. jsonvet's `jsonc` rejects them, VS Code only
 warns, and it allows them without a warning in files whose schema permits them, such as

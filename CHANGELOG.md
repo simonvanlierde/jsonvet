@@ -106,6 +106,10 @@ breaking public contract.
   name. A run downloads at most 32, the cache drops entries not downloaded for four weeks, `:443`
   matches a prefix without a port, `..;`, `%25` and `%00` never match, and a path-relative
   redirect is refused as such ([Remote schemas](docs/usage.md#remote-schemas)).
+- The VS Code extension shows syntax errors and duplicate keys in JSON and JSONC files when the
+  built-in JSON Language Features extension is disabled or missing. Since 3.4.0 it left them to
+  VS Code even then, so nothing reported a broken file
+  ([VS Code](editors/vscode/README.md#vs-codes-own-json-validation)).
 
 ### Security
 
