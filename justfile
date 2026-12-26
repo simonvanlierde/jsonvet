@@ -101,7 +101,7 @@ matrix-check:
 fuzz TARGET:
     cd fuzz && cargo +nightly fuzz run -O {{ TARGET }} -- -max_total_time=1200 -print_final_stats=1
 
-# mutants.yml splits it into 64 shards. The 8 GiB cap, as in mutants.yml, makes a mutant that
+# mutants.yml splits it into 80 shards. The 8 GiB cap, as in mutants.yml, makes a mutant that
 # allocates without end fail its test instead of taking the machine's memory. macOS refuses the
 # cap, so the run goes on without it there.
 [doc("Mutation testing over the crates in one go (over an hour; mutants.yml shards it).")]
