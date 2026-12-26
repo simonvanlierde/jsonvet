@@ -28,7 +28,7 @@ folder, so it was already meant for those files. The bench cases stayed within Ï
 ## Confirmation
 
 `each_file_takes_the_nearest_config_file` and `a_walk_takes_each_folders_nearest_exclude` in
-`crates/jsonvet-cli/tests/cli.rs`.
+`crates/jsonvet-cli/tests/it/cli.rs`.
 
 ## Revisit if
 

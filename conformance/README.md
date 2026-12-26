@@ -81,8 +81,8 @@ Some choices a reader should know about:
    holds a block comment, so it counts as invalid JSON (json5/json5-tests#4).
 3. `extra/<dialect>/expect.tsv`, for the cases in `extra/`: the verdict and the spec rule behind it.
 4. jsonvet's reviewed corpus snapshot,
-   `crates/jsonvet-cli/tests/snapshots/corpus__corpus.snap`, where a file whose only errors are
-   duplicate keys counts as valid.
+   `crates/jsonvet-cli/tests/it/snapshots/it__corpus__corpus.snap`, where a file whose only errors
+   are duplicate keys counts as valid.
 
 The spec wins over jsonvet: where they differ, jsonvet's column shows a disagreement like any other.
 

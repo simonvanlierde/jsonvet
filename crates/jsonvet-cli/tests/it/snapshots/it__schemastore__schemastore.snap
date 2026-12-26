@@ -1,5 +1,5 @@
 ---
-source: crates/jsonvet-cli/tests/schemastore.rs
+source: crates/jsonvet-cli/tests/it/schemastore.rs
 assertion_line: 73
 expression: out
 ---

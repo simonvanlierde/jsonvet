@@ -93,12 +93,13 @@ Other workflows:
   `.gitattributes` and the hooks leave it alone. Do not let an editor reformat those files, or
   those with `\uXXXX` escapes in tests and snapshots.
 - **SchemaStore.** `tests/schemastore/` holds real schemas with the files SchemaStore's own tests
-  accept and reject, and `crates/jsonvet-cli/tests/schemastore.rs` checks that jsonvet agrees.
+  accept and reject, and `crates/jsonvet-cli/tests/it/schemastore.rs` checks that jsonvet agrees.
   Refresh them with `uv run scripts/schemastore-fixtures.py <a SchemaStore clone>`, and add
   jsonvet's own cases under a schema's `extra/`.
 - **File lists.** A new default extension or file name in the library (`Dialect::EXTENSIONS`,
   `Dialect::FILE_NAMES`) goes into both hooks in `.pre-commit-hooks.yaml`, `scripts/action.sh`,
-  and the README's file list and dialect table, or `crates/jsonvet-cli/tests/file_lists.rs` fails.
+  and the README's file list and dialect table, or `crates/jsonvet-cli/tests/it/file_lists.rs`
+  fails.
 - **New rules and dialects.** A rule goes in `Rule::ALL` (`crates/jsonvet/src/rule.rs`), with a
   `rule.<id>.explanation` in `crates/jsonvet-cli/src/messages.rs` and the same words in a
   `### <id>` section of `docs/usage.md`, or `every_rule_has_help_that_its_docs_section_holds`
@@ -115,7 +116,7 @@ Other workflows:
   `diff_json5`: read its skip list before you call a divergence a jsonvet bug.
 - **Language server.** `cargo nextest run -p jsonvet-cli lsp` runs the in-process tests. The stdio
   test is `lsp_checks_a_document_over_stdio_and_exits_0_after_shutdown` in
-  `crates/jsonvet-cli/tests/cli.rs`.
+  `crates/jsonvet-cli/tests/it/cli.rs`.
 - **Kani proofs.** With [Kani](https://model-checking.github.io/kani/install-guide.html) set up,
   run `cargo kani -p jsonvet`. The harnesses check the digit scan, how a string scan classifies
   each byte and skips a 16-byte block, and the Unicode predicates. Line separator detection

@@ -1,7 +1,7 @@
 //! File policy as printed by inspection and as applied by a real check.
 #![allow(clippy::expect_used, reason = "a broken test setup should fail loudly")]
 
-mod common;
+use crate::common;
 
 use common::{jsonvet_command, output, workdir};
 use std::path::Path;

@@ -11,7 +11,7 @@ use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 
-mod common;
+use crate::common;
 
 #[test]
 fn corpus() {

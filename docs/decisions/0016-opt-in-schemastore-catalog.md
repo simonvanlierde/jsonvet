@@ -46,7 +46,7 @@ cached catalog also means a run can differ from one day to the next, until the c
 
 ## Confirmation
 
-The tests in `crates/jsonvet-cli/tests/catalog.rs`, and the `packaging` CI job, which builds the
+The tests in `crates/jsonvet-cli/tests/it/catalog.rs`, and the `packaging` CI job, which builds the
 wheels.
 
 ## Revisit if

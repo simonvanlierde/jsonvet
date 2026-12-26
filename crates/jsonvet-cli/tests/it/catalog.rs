@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-mod common;
+use crate::common;
 
 const CATALOG: &str = "https://www.schemastore.org/api/json/catalog.json";
 const SCHEMA: &str = "https://www.schemastore.org/jsonvet-test.json";
