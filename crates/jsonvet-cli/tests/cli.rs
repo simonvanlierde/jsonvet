@@ -4669,7 +4669,7 @@ mod file_reads {
         )
         .expect("move");
         assert_eq!(run(&dir.join("a"), &user, &["x.json"]).0, 1);
-        // One byte past 16 MB is too large; the unit tests in lib.rs check exactly 16 MB, which
+        // One byte past 16 MB is too large; the unit tests in walk.rs check exactly 16 MB, which
         // a debug build takes seconds to parse. Sparse files, so the test writes nothing.
         let big = dir.join("big");
         fs::create_dir_all(&big).expect("create dir");

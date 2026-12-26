@@ -13,6 +13,7 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde_json::Value;
 
 use crate::glob::normalize;
+use crate::read::read_small;
 use crate::schema::{
     Schema,
     select::{DownloadSource, Loaded, Parsed, Schemas, names_local, parse_declared},
@@ -716,7 +717,7 @@ fn cached(cache: &Path, url: &str, max: u64) -> Result<Option<(String, u64)>, St
         return Ok(None);
     }
     // JSON string escaping can expand the body sixfold. read_small also refuses non-files.
-    let text = crate::read_small(&path, max * 6 + 4096).map_err(|error| error.to_string())?;
+    let text = read_small(&path, max * 6 + 4096).map_err(|error| error.to_string())?;
     let value: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
     let body = value
         .get("body")
