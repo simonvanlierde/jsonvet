@@ -7,18 +7,19 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 
 let imports = 0;
+const noBuiltIn = { getExtension: () => undefined };
 
 // Imports a fresh copy of the real extension with these VS Code API and language client stand-ins.
 async function withExtension(modules, run) {
   imports += 1;
   const id = imports;
-  const mocks = Object.assign(globalThis, { jsonvetTestModules: modules });
+  const mocks = Object.assign(globalThis, { jsonvetTestModules: { extensions: noBuiltIn, ...modules } });
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
       // The id makes each data: URL new, so the module is evaluated again with these stand-ins.
       const source =
         specifier === "vscode"
-          ? `export const {workspace, window = {}, commands = {}} = globalThis.jsonvetTestModules; export const ConfigurationTarget = {}; // ${id}`
+          ? `export const {workspace, window = {}, commands = {}, extensions} = globalThis.jsonvetTestModules; export const ConfigurationTarget = {}; // ${id}`
           : specifier === "vscode-languageclient/node"
             ? `export const {LanguageClient} = globalThis.jsonvetTestModules; // ${id}`
             : undefined;
@@ -239,4 +240,116 @@ test("runs jsonvet.path when set, else the bundled jsonvet, else jsonvet from PA
     rmSync(extensionPath, { recursive: true });
   }
   assert.deepEqual(commands, [bundled, "/opt/jsonvet", "jsonvet"]);
+});
+
+// Runs the extension with one open file per language. `editor` holds the state a test changes:
+// whether the built-in JSON extension is there, and the user's json.validate.enable.
+async function withOpenFiles(editor, run) {
+  const languages = ["json", "jsonc", "jwcc", "json5", "jsonl"];
+  const listeners = [];
+  const questions = [];
+  let restarts = 0;
+  let middleware;
+  const workspace = {
+    getConfiguration: (section) => ({
+      get(key, fallback) {
+        if (section !== "json" || key !== "validate.enable") {
+          return fallback;
+        }
+        // As in VS Code: the default is registered only while the built-in extension is there.
+        return editor.setting ?? (editor.builtIn ? true : fallback);
+      },
+    }),
+    onDidChangeConfiguration: (notify) => {
+      listeners.push(notify);
+      return { dispose: () => undefined };
+    },
+    workspaceFolders: [{}],
+    textDocuments: languages.map((languageId) => ({ uri: `file:///a.${languageId}`, languageId })),
+  };
+  const extensions = {
+    getExtension: (id) => (id === "vscode.json-language-features" && editor.builtIn ? { id } : undefined),
+  };
+  const window = {
+    showInformationMessage: async (message) => {
+      questions.push(message);
+    },
+  };
+  class LanguageClient {
+    constructor(_id, _name, _server, options) {
+      this.options = options;
+      middleware = options.middleware;
+    }
+    async start() {
+      this.options.initializationOptions();
+    }
+    async restart() {
+      restarts += 1;
+      this.options.initializationOptions();
+    }
+  }
+  await withExtension({ workspace, window, extensions, LanguageClient }, async (extension) => {
+    await extension.activate({
+      extensionPath: "/missing",
+      subscriptions: [],
+      workspaceState: { get: () => undefined },
+    });
+    await run({
+      questions,
+      restarts: () => restarts,
+      // VS Code sends the settings event for both: the built-in extension registers the default.
+      async change(next) {
+        Object.assign(editor, next);
+        for (const notify of listeners) {
+          notify({ affectsConfiguration: (section) => section === "json.validate.enable" });
+        }
+        await setImmediate();
+      },
+      // The languages in which a syntax error and a duplicate key both reach the user.
+      complete: () =>
+        languages.filter((languageId) => {
+          let shown = [];
+          middleware.handleDiagnostics(
+            `file:///a.${languageId}`,
+            [{ code: "syntax" }, { code: "duplicate-key" }],
+            (_uri, kept) => {
+              shown = kept;
+            },
+          );
+          return shown.length === 2;
+        }),
+    });
+  });
+}
+
+const everyLanguage = ["json", "jsonc", "jwcc", "json5", "jsonl"];
+const notBuiltIn = ["jwcc", "json5", "jsonl"];
+
+for (const [name, editor, complete, asks] of [
+  ["disabled or not shipped", { builtIn: false }, everyLanguage, 0],
+  ["disabled, json.validate.enable still set to true", { builtIn: false, setting: true }, everyLanguage, 0],
+  ["on by default", { builtIn: true }, notBuiltIn, 1],
+  ["on, json.validate.enable set to true", { builtIn: true, setting: true }, notBuiltIn, 1],
+  ["on, json.validate.enable set to false", { builtIn: true, setting: false }, everyLanguage, 0],
+]) {
+  test(`leaves syntax errors to VS Code only when it reports them: built-in JSON extension ${name}`, async () => {
+    await withOpenFiles(editor, (state) => {
+      assert.deepEqual(state.complete(), complete);
+      assert.equal(state.questions.length, asks);
+    });
+  });
+}
+
+test("checks again when the built-in JSON extension or its setting changes", async () => {
+  await withOpenFiles({ builtIn: false, setting: true }, async (state) => {
+    await state.change({ builtIn: true });
+    assert.equal(state.restarts(), 1);
+    assert.deepEqual(state.complete(), notBuiltIn);
+    await state.change({ setting: false });
+    assert.equal(state.restarts(), 2);
+    assert.deepEqual(state.complete(), everyLanguage);
+    await state.change({ setting: true });
+    assert.equal(state.restarts(), 3);
+    assert.deepEqual(state.complete(), notBuiltIn);
+  });
 });
