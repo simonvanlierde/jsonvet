@@ -78,6 +78,9 @@ breaking public contract.
 
 ### Fixed
 
+- In the playground, Format and Fix no longer freeze Chrome and Safari on a text of thousands of
+  lines. Ctrl+Z after them brings back the selection too, and redo no longer empties the editor in
+  Chrome.
 - `jsonvet fmt` reads every config file before it writes any file. An error in one config file
   used to stop the run with exit 2 only after the other files had been rewritten, and nothing
   named them ([Configuration file](docs/usage.md#configuration-file)).

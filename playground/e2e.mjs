@@ -248,6 +248,26 @@ const tests = {
     assert.ok(touched > 0 && touched <= 10, `${touched} nodes touched`);
   },
 
+  async "Format sets a large text at once and Ctrl+Z brings the old one back"(page) {
+    // 8,000 lines, 390 kB. The markup must stay text, and the last newline must stay one newline.
+    const item = '"<img src=x onerror=alert(1)> &amp; é"';
+    const text = `[\n${Array(8000).fill(item).join(",\n")}]`;
+    const input = page.locator("#input");
+    const took = await input.evaluate((el, text) => {
+      el.value = text;
+      el.dispatchEvent(new Event("input"));
+      el.setSelectionRange(10, 20);
+      const start = performance.now();
+      document.getElementById("format").click();
+      return performance.now() - start;
+    }, text);
+    assert.ok((await input.inputValue()) === `[\n${Array(8000).fill(`  ${item}`).join(",\n")}\n]\n`, "formatted text");
+    assert.ok(took < 10_000, `Format took ${Math.round(took)} ms`);
+    await input.press("Control+z");
+    assert.ok((await input.inputValue()) === text, "text after undo");
+    assert.deepEqual(await input.evaluate((el) => [el.selectionStart, el.selectionEnd]), [10, 20]);
+  },
+
   async "a trailing comma's note applies its own fix"(page) {
     await page.locator('[data-dialect="json"]').check({ force: true });
     await page.fill("#input", "[1,]");
