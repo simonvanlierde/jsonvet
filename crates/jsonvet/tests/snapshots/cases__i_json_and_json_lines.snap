@@ -3,8 +3,8 @@ source: crates/jsonvet/tests/cases.rs
 expression: "snapshot(&[(IJson,\n\"[9007199254740991, 9007199254740992, -9007199254740993, 1e400, 1.5]\"),\n(Json, \"[9007199254740992, 1e400]\"),\n(IJson, r#\"[\"\\ud800\", \"\\ud83d\\ude00\", \"\\ufdd0\", \"﷐\"]\"#),\n(IJson, r#\"[\"\\uffff\", \"\\ud83f\\udfff\", \"\\u00e8\", \"\\ufffd\"]\"#),\n(IJson, \"\\u{FEFF}{}\"), (Json, \"\\u{FEFF}{}\"), (JsonLines, \"\"),\n(JsonLines, \"{\\\"a\\\": 1}\\n[2]\\n3\\n\"), (JsonLines, \"{\\\"a\\\": 1}\\n[2]\"),\n(JsonLines, \"{\\\"a\\\": 1}\\n\\n[2]\\n\"), (JsonLines, \"{\\\"a\\\": 1}\\n   \\n\"),\n(JsonLines, \"{\\\"a\\\":\\n1}\\n\"), (JsonLines, \"1 2\\n\"),\n(JsonLines, \"{\\\"a\\\": 1, \\\"a\\\": 2}\\r\\n[3]\\r\\n\"), (JsonLines, \"\\u{FEFF}{}\\n\"),\n(JsonLines, \"[1,\\r2]\\n\"), (JsonLines, \"1\\r\"), (JsonLines, \"1\\r\\n\\r\\n\"),])"
 ---
 i-json "[9007199254740991, 9007199254740992, -9007199254740993, 1e400, 1.5]"
-       1:20 error[invalid-number] integer beyond ±(2^53 − 1) cannot be represented exactly
-       1:38 error[invalid-number] integer beyond ±(2^53 − 1) cannot be represented exactly
+       1:20 error[invalid-number] integer beyond ±(2^53 − 1), the I-JSON limit for exact integers
+       1:38 error[invalid-number] integer beyond ±(2^53 − 1), the I-JSON limit for exact integers
        1:57 error[invalid-number] number overflows a double
 json "[9007199254740992, 1e400]"
        ok

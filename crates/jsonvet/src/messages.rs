@@ -12,7 +12,7 @@ pub(crate) const NUMBER_OVERFLOWS: Message =
     ("invalid-number.overflows", "number overflows a double");
 pub(crate) const NUMBER_INEXACT: Message = (
     "invalid-number.inexact",
-    "integer beyond ±(2^53 − 1) cannot be represented exactly",
+    "integer beyond ±(2^53 − 1), the I-JSON limit for exact integers",
 );
 pub(crate) const LONE_SURROGATE: Message = (
     "invalid-code-point.surrogate",

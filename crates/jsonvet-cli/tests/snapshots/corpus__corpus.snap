@@ -9,7 +9,7 @@ i-json/duplicate-key.json -> 1
 i-json/lone-surrogate.json -> 1
     i-json/lone-surrogate.json:1:3: error[invalid-code-point] lone surrogate U+D800
 i-json/unsafe-integer.json -> 1
-    i-json/unsafe-integer.json:1:7: error[invalid-number] integer beyond ±(2^53 − 1) cannot be represented exactly
+    i-json/unsafe-integer.json:1:7: error[invalid-number] integer beyond ±(2^53 − 1), the I-JSON limit for exact integers
 json/bare-infinity.json -> 1
     json/bare-infinity.json:1:7: error[syntax] NaN and Infinity are not allowed in json; the json5 dialect allows this
 json/bom.json -> 0

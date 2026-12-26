@@ -86,7 +86,7 @@ expression: "serde_json::to_string_pretty(&sarif).expect(\"JSON\")"
                 "text": "up to 100 syntax errors in the file."
               },
               "help": {
-                "text": "The file is not valid in its dialect: a missing or extra comma, a comment in strict JSON, an unclosed string. jsonvet reports up to 100 syntax errors per file. After the first, it looks only for more syntax errors and can stop early if it cannot reliably continue. If trailing commas are the only syntax errors, --fix can remove them.\n\n  Bad (json):  {\"a\": 1,}\n  Good (json): {\"a\": 1}"
+                "text": "The file is not valid in its dialect: a missing or extra comma, a comment in strict JSON, an unclosed string. jsonvet reports up to 100 syntax errors per file. After the first, it looks only for more syntax errors and can stop early if it cannot reliably continue. If trailing commas are the only syntax errors, --fix can remove them. Always an error.\n\n  Bad (json):  {\"a\": 1,}\n  Good (json): {\"a\": 1}"
               },
               "helpUri": "https://simonvanlierde.com/jsonvet/docs/usage.html#syntax",
               "id": "syntax",
@@ -138,7 +138,7 @@ expression: "serde_json::to_string_pretty(&sarif).expect(\"JSON\")"
                 "text": "a byte order mark at the start of the file."
               },
               "help": {
-                "text": "RFC 8259 says JSON text must not start with a byte order mark (U+FEFF), and many parsers fail on one. Save the file as UTF-8 without a BOM. --fix removes it.\n\n  Bad:  <U+FEFF>{\"a\": 1}\n  Good: {\"a\": 1}"
+                "text": "RFC 8259 says programs must not add a byte order mark (U+FEFF) to JSON they send over a network. It lets parsers ignore one, but many fail on it, and JSON Lines does not allow one. Save the file as UTF-8 without a BOM. --fix removes it.\n\n  Bad:  <U+FEFF>{\"a\": 1}\n  Good: {\"a\": 1}"
               },
               "helpUri": "https://simonvanlierde.com/jsonvet/docs/usage.html#byte-order-mark",
               "id": "byte-order-mark",
@@ -151,7 +151,7 @@ expression: "serde_json::to_string_pretty(&sarif).expect(\"JSON\")"
                 "text": "a JSON Lines file that does not end with a newline."
               },
               "help": {
-                "text": "JSON Lines ends every record with a newline. Without one, the next record appended joins the last line and breaks it. --fix adds it.\n\n  Bad (jsonl):  {\"a\": 1}<end of file>\n  Good (jsonl): {\"a\": 1}<newline>"
+                "text": "JSON Lines strongly recommends a newline after the last value, but does not require it. Without one, the next record appended joins the last line and breaks it. --fix adds it.\n\n  Bad (jsonl):  {\"a\": 1}<end of file>\n  Good (jsonl): {\"a\": 1}<newline>"
               },
               "helpUri": "https://simonvanlierde.com/jsonvet/docs/usage.html#missing-final-newline",
               "id": "missing-final-newline",
@@ -203,7 +203,7 @@ expression: "serde_json::to_string_pretty(&sarif).expect(\"JSON\")"
                 "text": "a value the file's JSON Schema rejects."
               },
               "help": {
-                "text": "A value the file's JSON Schema rejects, such as a missing required key or a string where the schema wants a number. The schema comes from --schema, a schemas entry or the file's $schema (a local path or an allowed URL). With --schema-catalog, SchemaStore is the fallback. If a SchemaStore schema or a schema at an allowed URL cannot be used, a note explains why the file was checked without it. Always an error: --error, --warn, --ignore and settings files do not take this rule."
+                "text": "A value the file's JSON Schema rejects, such as a missing required key or a string where the schema wants a number. The schema comes from --schema, a schemas entry or the file's $schema (a local path or an allowed URL). With --schema-catalog, SchemaStore is the fallback. If a SchemaStore schema or a schema at an allowed URL cannot be used, a note explains why the file was checked without it. Always an error: --error, --warn, --ignore and settings files do not take this rule.\n\n  Schema: {\"properties\": {\"port\": {\"type\": \"number\"}}}\n  Bad:    {\"port\": \"8080\"}\n  Good:   {\"port\": 8080}"
               },
               "helpUri": "https://simonvanlierde.com/jsonvet/docs/usage.html#schema",
               "id": "schema",

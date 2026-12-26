@@ -153,6 +153,8 @@ const ENGLISH: &[(&str, &str)] = &[
         "local $schema {path} is missing, an error with --require-schema-files",
     ),
     ("help", crate::args::HELP),
+    ("help.fmt", crate::args::FMT_HELP),
+    ("help.lsp", crate::args::LSP_HELP),
     ("related.first-at", "first at {line}:{column}"),
     ("related.opened-at", "opened at {line}:{column}"),
     ("related.started-at", "started at {line}:{column}"),
@@ -206,7 +208,7 @@ const ENGLISH: &[(&str, &str)] = &[
         "error.lsp-option",
         "`jsonvet lsp` takes only `--stdio`, `--help` and `--version`, not `{option}`",
     ),
-    ("error.unknown-option", "unknown option `{option}`"),
+    ("error.unknown-option", "unknown option `{option}`{hint}"),
     ("error.not-utf8", "not valid UTF-8: {value}"),
     (
         "error.unknown-dialect",
@@ -518,8 +520,8 @@ const ENGLISH: &[(&str, &str)] = &[
         "The file is not valid in its dialect: a missing or extra comma, a comment in strict \
          JSON, an unclosed string. jsonvet reports up to 100 syntax errors per file. After the \
          first, it looks only for more syntax errors and can stop early if it cannot reliably \
-         continue. If trailing commas are the only syntax errors, --fix can remove them.\n\n  \
-         Bad (json):  {\"a\": 1,}\n  Good (json): {\"a\": 1}",
+         continue. If trailing commas are the only syntax errors, --fix can remove them. Always an \
+         error.\n\n  Bad (json):  {\"a\": 1,}\n  Good (json): {\"a\": 1}",
     ),
     (
         "rule.duplicate-key.explanation",
@@ -545,14 +547,16 @@ const ENGLISH: &[(&str, &str)] = &[
     ),
     (
         "rule.byte-order-mark.explanation",
-        "RFC 8259 says JSON text must not start with a byte order mark (U+FEFF), and many \
-         parsers fail on one. Save the file as UTF-8 without a BOM. --fix removes it.\n\n  Bad:  \
+        "RFC 8259 says programs must not add a byte order mark (U+FEFF) to JSON they send over \
+         a network. It lets parsers ignore one, but many fail on it, and JSON Lines does not \
+         allow one. Save the file as UTF-8 without a BOM. --fix removes it.\n\n  Bad:  \
          <U+FEFF>{\"a\": 1}\n  Good: {\"a\": 1}",
     ),
     (
         "rule.missing-final-newline.explanation",
-        "JSON Lines ends every record with a newline. Without one, the next record appended \
-         joins the last line and breaks it. --fix adds it.\n\n  Bad (jsonl):  {\"a\": 1}<end of file>\n  \
+        "JSON Lines strongly recommends a newline after the last value, but does not require \
+         it. Without one, the next record appended joins the last line and breaks it. \
+         --fix adds it.\n\n  Bad (jsonl):  {\"a\": 1}<end of file>\n  \
          Good (jsonl): {\"a\": 1}<newline>",
     ),
     (
@@ -583,7 +587,9 @@ const ENGLISH: &[(&str, &str)] = &[
          or the file's $schema (a local path or an allowed URL). With --schema-catalog, \
          SchemaStore is the fallback. If a SchemaStore schema or a schema at an allowed URL \
          cannot be used, a note explains why the file was checked without it. Always an error: \
-         --error, --warn, --ignore and settings files do not take this rule.",
+         --error, --warn, --ignore and settings files do not take this rule.\n\n  Schema: \
+         {\"properties\": {\"port\": {\"type\": \"number\"}}}\n  Bad:    {\"port\": \
+         \"8080\"}\n  Good:   {\"port\": 8080}",
     ),
     (
         "rule.unreadable.explanation",
@@ -856,6 +862,7 @@ mod tests {
             "error.",
             "explain",
             "fmt.",
+            "help.",
             "hint.",
             "inspect.",
             "list.",

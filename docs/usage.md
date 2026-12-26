@@ -321,9 +321,10 @@ Good (i-json): {"a": "\ud83d\ude00"}
 
 ### byte-order-mark
 
-RFC 8259 says JSON text must not start with a byte order mark (U+FEFF), and many parsers fail on
-one. Save the file as UTF-8 without a BOM. `--fix` removes it. An error in `jsonl`, a warning in
-`json` and `i-json`, off otherwise.
+RFC 8259 says programs must not add a byte order mark (U+FEFF) to JSON they send over a network.
+It lets parsers ignore one, but many fail on it, and JSON Lines does not allow one. Save the file
+as UTF-8 without a BOM. `--fix` removes it. An error in `jsonl`, a warning in `json` and
+`i-json`, off otherwise.
 
 ```text
 Bad:  <U+FEFF>{"a": 1}
@@ -332,8 +333,9 @@ Good: {"a": 1}
 
 ### missing-final-newline
 
-JSON Lines ends every record with a newline. Without one, the next record appended joins the last
-line and breaks it. `--fix` adds it. A warning in `jsonl`, off otherwise.
+JSON Lines strongly recommends a newline after the last value, but does not require it. Without
+one, the next record appended joins the last line and breaks it. `--fix` adds it. A warning in
+`jsonl`, off otherwise.
 
 ```text
 Bad (jsonl):  {"a": 1}<end of file>
@@ -419,6 +421,12 @@ schema wants a number. The schema comes from `--schema`, a `schemas` entry or th
 SchemaStore is the fallback. If a SchemaStore schema or a schema at an allowed URL cannot be
 used, a note explains why the file was checked without it.
 Always an error: `--error`, `--warn`, `--ignore` and settings files do not take this rule.
+
+```text
+Schema: {"properties": {"port": {"type": "number"}}}
+Bad:    {"port": "8080"}
+Good:   {"port": 8080}
+```
 
 See [Remote schemas](#remote-schemas) to allow document `$schema` downloads.
 
