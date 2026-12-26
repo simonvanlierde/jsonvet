@@ -148,6 +148,8 @@ test("the sections moved off the reference keep their anchors there, each linkin
   const usage = html["docs/usage.html"];
   for (const [page, anchors] of Object.entries(moved))
     for (const anchor of anchors) {
+      assert.match(usage, new RegExp(`<p id="${anchor}"[^>]* data-pagefind-ignore`), "out of the search");
+      assert.ok(!usage.includes(`href="#${anchor}"`), "out of the contents list");
       assert.ok(ids(usage).has(anchor), `usage.html#${anchor}`);
       assert.ok(ids(html[`docs/${page}`]).has(anchor), `${page}#${anchor}`);
       assert.ok(usage.includes(`href="${BASE}docs/${page}#${anchor}"`), `usage.html links ${page}#${anchor}`);

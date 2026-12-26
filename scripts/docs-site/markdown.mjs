@@ -1,10 +1,12 @@
 // Satteri Markdown plugins for the docs, which apply to the files of docs/ only:
 // - docLinks: a link goes to the site's page, or to GitHub, as in lib.mjs, and the h1 is dropped,
-//   as the page's title is Starlight's.
+//   as the page's title is Starlight's. The heading of a section that is only "Moved to" a page
+//   keeps its id for old links, as a paragraph: the contents list and the search read headings.
 // - docBoxes: a wide table or code block scrolls on its own, in a box a keyboard can reach, named
 //   by the heading above it, so each landmark name is unique on the page.
 import { relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { slug } from "github-slugger";
 import { ROOT, rewrite, sources, submodules } from "./lib.mjs";
 
 const pages = new Set(sources());
@@ -23,10 +25,18 @@ export const docLinks = ({ fileURL }) => {
   const go = (node, ctx) => {
     ctx.setProperty(node, "url", rewrite(node.url, src, pages, subs));
   };
-  const h1 = (node, ctx) => {
-    if (node.depth === 1) ctx.removeNode(node);
+  const heading = (node, ctx) => {
+    if (node.depth === 1) return ctx.removeNode(node);
+    const next = ctx.parent(node).children[ctx.indexOf(node) + 1];
+    if (!next || !/^Moved to /.test(ctx.textContent(next))) return;
+    const hidden = { dataPagefindIgnore: "" };
+    ctx.setProperty(node, "data", {
+      hName: "p",
+      hProperties: { id: slug(ctx.textContent(node)), className: ["moved"], ...hidden },
+    });
+    ctx.setProperty(next, "data", { hProperties: hidden });
   };
-  return { name: "doc-links", link: go, definition: go, heading: h1 };
+  return { name: "doc-links", link: go, definition: go, heading };
 };
 
 export const docBoxes = ({ fileURL }) => {
