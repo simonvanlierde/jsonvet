@@ -29,14 +29,15 @@ On 1,100 config files, they took 7.4 ms and 56 ms.
 See the [benchmark method and other results](https://github.com/simonvanlierde/jsonvet/blob/main/docs/design.md#speed).
 If you use the old hook, see [how to switch](#coming-from-check-json5).
 
-- **Six dialects, one parser.** The filename sets the default. Plain `.json` uses JSON5.
-  For strict JSON, use `--dialect json:package.json`.
+- **Six dialects, one parser.** The filename sets the default. Plain `.json` files are read as
+  JSON5, so comments and trailing commas pass. For a file whose reader rejects them, such as
+  `package.json`, use `--dialect json:package.json`.
 - **Fixes.** `--fix` repairs what has a safe fix, such as a stray byte order mark.
 - **Formatting that keeps comments.** `jsonvet fmt` lays out all six dialects
   and leaves your comments where they are.
 - **JSON Schema with positions.** Each schema error points at its value's line and column.
-  Default runs stay offline; `--schema-catalog` opts into SchemaStore downloads, and
-  `remote-schemas` in your own config file into `$schema` URL downloads.
+  Default runs stay offline. `--schema-catalog` downloads schemas from SchemaStore, and
+  `remote-schemas` in your own config file lets jsonvet download the `$schema` URLs you allow.
 - **Fits CI.** A pre-commit or prek hook, a GitHub Action, a command or a Rust library.
   The CLI writes text, SARIF, JSON, JSON Lines, or GitLab Code Quality reports.
 
@@ -82,8 +83,9 @@ steps:
 
 The step fails when a file has an error. The default text output also emits annotations, subject
 to GitHub's display limits. On a runner with `gh`, the Action checks the wheel's attestation
-before installing it by default. See the inputs and verification conditions in the
-[CI docs](https://github.com/simonvanlierde/jsonvet/blob/main/docs/ci.md#github-action).
+before installing it by default. The
+[CI page](https://github.com/simonvanlierde/jsonvet/blob/main/docs/ci.md#github-action)
+lists the inputs and says when it skips that check.
 
 To check formatting too, append these steps to the job's `steps` list.
 
@@ -145,18 +147,14 @@ The API is on [docs.rs](https://docs.rs/jsonvet).
 
 ## Dialects
 
-| Dialect  | Adds to JSON                                                                 | Default for                                                          |
-| -------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `json`   | nothing ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259))                  | none; choose it with `--dialect json`                       |
-| `i-json` | stricter content ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493))         | none                                                                 |
-| `jsonc`  | `//` and `/* */` comments                                                    | `.jsonc`, `.code-workspace`, `.code-snippets`                        |
-| `jwcc`   | comments and trailing commas ([HuJSON](https://github.com/tailscale/hujson)) | `.hujson`, `.jwcc`                                                   |
-| `json5`  | the [JSON5 1.0.0](https://spec.json5.org/) grammar                            | `.json`, `.json5`, `.geojson`, `.jsonld`, `.webmanifest`, `.babelrc` |
-| `jsonl`  | one JSON value per line ([JSON Lines](https://jsonlines.org/))               | `.jsonl`, `.ndjson`                                                  |
+The dialects are `json`, `i-json` (stricter JSON), `jsonc` (comments), `jwcc` (HuJSON: comments and
+trailing commas), `json5` and `jsonl` (JSON Lines). The
+[dialect table](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#dialects) says
+what each accepts and which files it is the default for.
 
-Any other extension is checked as JSON5. `.json` defaults to JSON5 because most `.json` files that
-fail as JSON are config files with comments. A first-line [JSONC modeline](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#jsonc-modelines)
-selects JSONC. To check a file as strict JSON, use `--dialect json:package.json`.
+`.json` defaults to JSON5 because most `.json` files that fail as JSON are config files with
+comments. A first-line [JSONC modeline](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#jsonc-modelines)
+selects JSONC.
 
 See the [JSON5 suite](https://github.com/simonvanlierde/jsonvet/blob/main/crates/jsonvet/tests/conformance.rs)
 and [scored JSON5 cases](https://simonvanlierde.com/jsonvet/docs/conformance.html#json5).
@@ -169,7 +167,7 @@ include I-JSON.
 | ----------------------- | ----------------------------------------------------------------- | ------------------------------------------------ |
 | `syntax`                | up to 100 syntax errors in the file                                | error                                            |
 | `duplicate-key`         | a key repeated in one object, with both positions and its path    | error                                            |
-| `invalid-number`        | a number a double cannot hold, or an integer past ±(2⁵³ − 1)      | error in `i-json`, off elsewhere                 |
+| `invalid-number`        | a number past a double's range, or a plain integer past ±(2⁵³ − 1) | error in `i-json`, off elsewhere                 |
 | `invalid-code-point`    | a lone surrogate or a noncharacter in a string                    | error in `i-json`, off elsewhere                 |
 | `byte-order-mark`       | a byte order mark at the start of the file                        | warning in `json` and `i-json`, error in `jsonl` |
 | `missing-final-newline` | a JSON Lines file that does not end with a newline                | warning in `jsonl`                               |
@@ -196,7 +194,7 @@ per-file-rules = [{ files = "legacy/*.json", duplicate-key = "ignore" }]
 
 # Checked in order; the last matching entry wins.
 dialects = [
-  { files = ".vscode/*.json", dialect = "jsonc" },
+  { files = ".vscode/*.json", dialect = "jwcc" }, # comments and trailing commas
   { files = "package.json", dialect = "json" },
 ]
 
@@ -222,7 +220,8 @@ and [how globs match](https://github.com/simonvanlierde/jsonvet/blob/main/docs/u
 
 ## JSON Schema
 
-`--schema FILE` checks each file against one JSON Schema, and reports each error at its value:
+`--schema FILE` checks each file against one JSON Schema (draft 4, 6, 7, 2019-09 or 2020-12), and
+reports each error at its value:
 
 ```text
 $ jsonvet --schema server.schema.json server.json5
@@ -240,26 +239,30 @@ schemas = [{ files = "config/server.json5", schema = "schemas/server.schema.json
 { $schema: "../schemas/server.schema.json", port: 8080 }
 ```
 
-Such a schema must stay inside the project. A `$schema` URL is downloaded only when your own
-config file lists it under [`remote-schemas`](https://github.com/simonvanlierde/jsonvet/blob/main/docs/schemas.md#remote-schemas); otherwise it is skipped. Every `$ref` must
-point inside the schema file. `--schema-catalog` enables SchemaStore lookup by file name when
-no local schema applies, with downloads cached for seven days. Schema errors are always errors. The rules for
-schema paths and the limits are in the
-[JSON Schema docs](https://github.com/simonvanlierde/jsonvet/blob/main/docs/schemas.md#json-schema-limits).
+Such a schema must stay inside the project. jsonvet downloads a `$schema` URL only when your own
+config file allows it under
+[`remote-schemas`](https://github.com/simonvanlierde/jsonvet/blob/main/docs/schemas.md#remote-schemas),
+and skips it otherwise. Every `$ref` must point inside the schema file. When no other schema
+applies, `--schema-catalog` looks one up in SchemaStore by file name and caches it for seven days.
+Schema errors are always errors. The
+[JSON Schema page](https://github.com/simonvanlierde/jsonvet/blob/main/docs/schemas.md#json-schema-limits)
+has the rules for schema paths and the limits.
 
 ## Coming from check-json5
 
-From 4.0 the package, command and hook ID are `jsonvet`. Files such as `.jsonc` and `.hujson`
-now get their own dialects, which can fail a file that passed. The
+From 4.0 the package, command and hook ID are `jsonvet`. Files pass or fail as they did with
+1.4.1, apart from a few edge cases and one change: a `.jsonc` file can now fail, because trailing
+commas, single quotes and unquoted keys are rejected there. The
 [migration guide](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#coming-from-check-json5)
-has the hook, flag and dialect changes.
+lists the other file types this affects, and shows the old and new hook.
 
 ## How it is tested
 
 The tests run on Linux, macOS and Windows, with fuzzing, mutation testing and a comparison with
 check-json5 1.4.1. The [conformance report](https://simonvanlierde.com/jsonvet/docs/conformance.html)
-runs the same files against 18 other parsers in four languages. Its 27 runs include jsonvet and
-the duplicate-key variants. Use the [interactive matrix](https://simonvanlierde.com/jsonvet/docs/matrix.html)
+runs the same files against 18 other parsers in four languages. Its 27 runs are
+those 18, jsonvet in five dialects, and a second run of jsonvet and three Python parsers with
+duplicate-key detection on. Use the [interactive matrix](https://simonvanlierde.com/jsonvet/docs/matrix.html)
 to see what each parser did on an individual file.
 
 ## Development

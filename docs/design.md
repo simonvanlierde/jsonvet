@@ -92,8 +92,8 @@ One that adds a dependency or a slower build must also be worth that cost
 
 ## Dialects
 
-One parser covers six dialects. What each accepts is in the [reference](usage.md#dialects).
-Three choices behind them:
+One parser covers six dialects. The [reference](usage.md#dialects) says what each accepts.
+The reasons for three choices:
 
 - `.json` defaults to JSON5, as in 1.4.
 - JSON5 also ends lines at U+2028 and U+2029, because its spec counts them as line terminators.

@@ -1,8 +1,10 @@
 
 # jsonvet reference
 
-Look up command options, file types, rules, configuration, and report formats.
-To get started, see [how to install jsonvet](../README.md#quick-start).
+Look up command options, file types, rules, configuration, and text and JSON output.
+[CI](ci.md) has the GitHub Action, SARIF and GitLab reports, and [JSON Schema](schemas.md) has
+the schema sources and limits. To get started, see
+[how to install jsonvet](../README.md#quick-start).
 
 ## Options
 
@@ -16,7 +18,8 @@ To get started, see [how to install jsonvet](../README.md#quick-start).
   nothing.
 - `--format text|sarif|json|jsonl|gitlab` writes text lines by default, or a
   [SARIF 2.1.0](ci.md#sarif), JSON, [JSON Lines](#json-lines) or
-  [GitLab Code Quality](ci.md#gitlab-code-quality) report.
+  [GitLab Code Quality](ci.md#gitlab-code-quality) report. A tool that reads each file's result and
+  the exit code should parse [`jsonl`](#json-lines). For code scanning, use `sarif`.
   `--color auto|always|never` controls color in text output. See [Output](#output).
 - `--schema FILE` checks against that JSON Schema in place of schemas from settings or a file's
   `$schema`. `--schema-catalog` enables HTTPS SchemaStore lookup by file name as a fallback.
@@ -121,18 +124,9 @@ patch -p0 < fixes.diff
   usage error. `--format` other than `text`, `--max-warnings` and `--inspect` are usage errors
   with `--diff`.
 
-In a pre-commit or prek hook, add `args: [--fix]`. The hook changes the files and fails that
-run, so you review the change and commit again. In an existing config, add the repository entry
-under `repos` or update the hook you already use.
-
-```yaml
-repos:
-  - repo: https://github.com/simonvanlierde/jsonvet
-    rev: v4.1.1
-    hooks:
-      - id: jsonvet
-        args: [--fix]
-```
+In a pre-commit or prek hook, add `args: [--fix]` under
+[`- id: jsonvet`](../README.md#pre-commit-or-prek-hook). The hook changes the files and fails that
+run, so you review the change and commit again.
 
 ## Folders
 
@@ -591,6 +585,55 @@ jsonvet --format jsonl . | jq -c 'select(.type == "file" and .error_count > 0) |
 - [json-output.schema.json](json-output.schema.json) describes a record under `$defs/record`. A
   test checks real output against it.
 
+## Coming from check-json5
+
+From 4.0 the package, command and hook ID are `jsonvet`. Existing `check-json5` releases stay on
+PyPI. In pre-commit or prek, change this hook:
+
+```yaml
+repos:
+  - repo: https://github.com/simonvanlierde/check-json5
+    rev: v1.4.1 # the old hook
+    hooks:
+      - id: check-json5
+        args: [--strict, package.json]
+```
+
+to this:
+
+```yaml
+repos:
+  - repo: https://github.com/simonvanlierde/jsonvet
+    rev: v4.1.1
+    hooks:
+      - id: jsonvet
+        args: [--dialect, 'json:package.json']
+```
+
+- `--strict GLOB` is now `--dialect json:GLOB`. `--strict '!GLOB'` is now `--dialect 'auto:GLOB'`,
+  which restores automatic detection for those files.
+- Keep `files:` if you set it to check other files than the hook does by default. Without it, the
+  hook checks the names in the [dialect table](#dialects), which now include `.jsonl` and `.ndjson`.
+
+jsonvet gives the same pass or fail as 1.4.1, apart from a few
+[edge cases](design.md#known-differences-from-14) and one change that can fail a file that passed:
+
+- `.jsonc`, `.code-workspace` and `.code-snippets` files are now checked as JSONC. Trailing commas,
+  single quotes and unquoted keys are rejected there. The same goes for a `.json` file whose first
+  line is a [JSONC modeline](#jsonc-modelines).
+- `.hujson` and `.jwcc` files are now checked as JWCC, which allows trailing commas but not single
+  quotes or unquoted keys.
+
+To check `.jsonc` files as JSON5 again, pass the dialect in the hook's arguments:
+
+```yaml
+- id: jsonvet
+  args: [--dialect, 'json5:*.jsonc']
+```
+
+See [the contract with 1.4](design.md#the-contract-with-14) for differences in diagnostics and
+file detection.
+
 ## GitHub Action
 
 Moved to [CI](ci.md#github-action).
@@ -626,29 +669,3 @@ Moved to [JSON Schema](schemas.md#remote-schemas).
 ## JSON Schema limits
 
 Moved to [JSON Schema](schemas.md#json-schema-limits).
-
-## Coming from check-json5
-
-From 4.0 the package, command and hook ID are `jsonvet`. Existing `check-json5` releases stay on
-PyPI.
-
-- In pre-commit or prek, use the repository and revision from the
-  [hook quick start](../README.md#pre-commit-or-prek-hook). Change `id: check-json5` to `id: jsonvet`.
-- Replace `--strict GLOB` with `--dialect json:GLOB`. For example, use
-  `args: [--dialect, 'json:package.json']` in a hook.
-- Replace `--strict '!GLOB'` with `--dialect 'auto:GLOB'`. For example, use
-  `args: [--dialect, 'auto:fixtures/*.json']` to restore automatic detection for those files.
-
-jsonvet gives the same pass or fail as 1.4.1, apart from a few
-[edge cases](design.md#known-differences-from-14). One change can fail a file that passed:
-`.jsonc`, `.code-workspace` and `.code-snippets` files are now checked as JSONC, and `.hujson`
-and `.jwcc` files as JWCC. To keep the old JSON5 check for `.jsonc` files, pass a dialect in the
-hook's arguments:
-
-```yaml
-- id: jsonvet
-  args: [--dialect, 'json5:*.jsonc']
-```
-
-See [the contract with 1.4](design.md#the-contract-with-14) for differences in diagnostics and
-file detection.

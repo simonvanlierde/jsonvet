@@ -98,7 +98,8 @@ Other workflows:
   jsonvet's own cases under a schema's `extra/`.
 - **File lists.** A new default extension or file name in the library (`Dialect::EXTENSIONS`,
   `Dialect::FILE_NAMES`) goes into both hooks in `.pre-commit-hooks.yaml`, `scripts/action.sh`,
-  and the README's file list and dialect table, or `crates/jsonvet-cli/tests/file_lists.rs` fails.
+  the README's file list and the dialect table in `docs/usage.md`, or
+  `crates/jsonvet-cli/tests/file_lists.rs` fails.
 - **New rules and dialects.** A rule goes in `Rule::ALL` (`crates/jsonvet/src/rule.rs`), with a
   `rule.<id>.explanation` in `crates/jsonvet-cli/src/messages.rs` and the same words in a
   `### <id>` section of `docs/usage.md`, or `every_rule_has_help_that_its_docs_section_holds`

@@ -129,7 +129,7 @@ fn dialect_table(doc: &str) -> BTreeSet<(String, String)> {
 }
 
 #[test]
-fn the_dialect_tables_give_each_default_files_dialect() {
+fn the_dialect_table_gives_each_default_files_dialect() {
     let expected: BTreeSet<(String, String)> = Dialect::EXTENSIONS
         .iter()
         .map(|(ext, dialect)| (dialect.name().to_owned(), format!(".{ext}")))
@@ -139,7 +139,5 @@ fn the_dialect_tables_give_each_default_files_dialect() {
                 .map(|(name, dialect)| (dialect.name().to_owned(), (*name).to_owned())),
         )
         .collect();
-    for doc in ["README.md", "docs/usage.md"] {
-        assert_eq!(dialect_table(&repo_file(doc)), expected, "{doc}");
-    }
+    assert_eq!(dialect_table(&repo_file("docs/usage.md")), expected);
 }
