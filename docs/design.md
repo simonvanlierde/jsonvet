@@ -284,6 +284,12 @@ cargo through `cargo auditable`, and fails the build when a wheel's binary lacks
 (`scripts/check-auditable.py`). The Windows binaries have none: maturin cannot run a shell script
 as cargo there, and the SBOM covers them.
 
+`scripts/third-party-notices.py` writes `THIRD-PARTY-NOTICES.txt`, the licence texts of what each
+artifact holds: the crates in the binary (in the wheels, the archives and `bin/` of the platform
+extensions), the npm packages in the extension's bundle, and the crates in the playground's wasm.
+It reads the sources cargo and pnpm already fetched, at the locked versions. A wheel, archive or
+extension without the file fails CI and the release. The Rust standard library is not in it.
+
 ## Social card
 
 `playground/og.png` (1200x630) is rendered from `docs/og-card.html`, not drawn by hand. Edit the

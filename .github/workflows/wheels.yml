@@ -60,6 +60,14 @@ jobs:
           mkdir .auditable
           cp "$(command -v cargo-auditable)" .auditable/
           echo "CARGO=$GITHUB_WORKSPACE/scripts/cargo-auditable" >> "$GITHUB_ENV"
+      # maturin puts the file in the wheel's dist-info/licenses and does not mind when it is missing;
+      # scripts/release-archives.py fails on a wheel without it.
+      - name: Write the third-party notices
+        shell: bash
+        run: |
+          python=python3
+          [[ "$RUNNER_OS" == Windows ]] && python=python
+          "$python" scripts/third-party-notices.py cargo jsonvet-cli crates/jsonvet-cli/THIRD-PARTY-NOTICES.txt
       # No cache: an entry written from any branch is restorable here, which would put
       # attacker-controlled bytes into a wheel this workflow publishes.
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0

@@ -146,6 +146,9 @@ mutants.out*/
 # Build cache of the conformance drivers
 /conformance/.work/
 
+# Written by scripts/third-party-notices.py
+THIRD-PARTY-NOTICES.txt
+
 # The playground's wasm-bindgen output, built by .github/workflows/pages.yml
 /playground/pkg/
 preview-out/

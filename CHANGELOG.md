@@ -45,6 +45,9 @@ breaking public contract.
   moves with it, and the comments before the first key and after the last stay where they are.
   `--fix` and range formatting do not sort ([sort-keys](docs/format.md#sort-keys)).
 - [Editors](docs/editors.md#zed) shows how to set up Zed.
+- The release archives, the wheels, the VS Code extension and the playground hold
+  `THIRD-PARTY-NOTICES.txt`, with the licence texts and copyright lines of the crates and npm
+  packages in them.
 
 ### Changed
 

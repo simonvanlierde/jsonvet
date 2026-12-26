@@ -80,7 +80,7 @@ msrv:
 
 # Package the VS Code extension as editors/vscode/jsonvet-<version>.vsix. Nothing is published.
 vsix:
-    cd editors/vscode && rm -rf bin && cp ../../LICENSE-MIT ../../LICENSE-APACHE ../../CHANGELOG.md . && pnpm install --frozen-lockfile && pnpm run build && pnpm exec vsce package --no-dependencies --skip-license --allow-unused-files-pattern
+    cd editors/vscode && rm -rf bin && cp ../../LICENSE-MIT ../../LICENSE-APACHE ../../CHANGELOG.md . && pnpm install --frozen-lockfile && pnpm run build && python3 ../../scripts/third-party-notices.py npm out/meta.json THIRD-PARTY-NOTICES.txt && pnpm exec vsce package --no-dependencies --skip-license --allow-unused-files-pattern
 
 # Re-run the conformance matrix (needs docker), then render docs/conformance.md.
 matrix:
@@ -209,6 +209,7 @@ playground PORT="8000":
     cargo build --locked -p jsonvet-wasm --target wasm32-unknown-unknown --profile wasm
     wasm-bindgen --target web --no-typescript --out-dir playground/pkg \
         {{ target }}/wasm32-unknown-unknown/wasm/jsonvet_wasm.wasm
+    python3 scripts/third-party-notices.py cargo jsonvet-wasm playground/pkg/THIRD-PARTY-NOTICES.txt
     node playground/smoke.mjs
     pnpm --dir scripts/docs-site run build
     node playground/serve.mjs {{ PORT }}

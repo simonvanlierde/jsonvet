@@ -5,6 +5,9 @@
 #
 # Usage: scripts/vsix-platforms.sh DIR
 #
+# bin/ also gets the archive's THIRD-PARTY-NOTICES.txt, which covers the binary; the one beside the bundle
+# covers the npm packages.
+#
 # The registries serve each editor its platform's package. On linux-armhf and web, Open VSX serves
 # the universal package from `just vsix`, which runs jsonvet from PATH; the Marketplace gets only
 # the platform packages (release.yml says why).
@@ -32,10 +35,10 @@ for pair in "${platforms[@]}"; do
   rm -rf bin
   mkdir bin
   if [[ $target == *windows* ]]; then
-    unzip -q "$dir/jsonvet-$target.zip" jsonvet.exe -d bin
+    unzip -q "$dir/jsonvet-$target.zip" jsonvet.exe THIRD-PARTY-NOTICES.txt -d bin
   else
     # -m: the archive's mtime is 0, which the .vsix's zip format cannot hold, so it lands as 2098.
-    tar -xmzf "$dir/jsonvet-$target.tar.gz" -C bin jsonvet
+    tar -xmzf "$dir/jsonvet-$target.tar.gz" -C bin jsonvet THIRD-PARTY-NOTICES.txt
   fi
   pnpm exec vsce package --no-dependencies --skip-license --allow-unused-files-pattern --target "$platform"
 done

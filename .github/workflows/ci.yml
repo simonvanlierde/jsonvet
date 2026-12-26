@@ -120,8 +120,8 @@ jobs:
       # vsce skips a missing file in `files` without an error, so check the copies landed. It
       # stores the changelog in lower case, which the Marketplace shows on its Changelog tab.
       # `unzip -t` fails on a name the archive lacks; `unzip -l` exits 0.
-      - name: Check the VSIX holds the changelog and licences
-        run: unzip -tq jsonvet-*.vsix extension/changelog.md extension/LICENSE-MIT extension/LICENSE-APACHE
+      - name: Check the VSIX holds the changelog, licences and third-party notices
+        run: unzip -tq jsonvet-*.vsix extension/changelog.md extension/LICENSE-MIT extension/LICENSE-APACHE extension/THIRD-PARTY-NOTICES.txt
       - run: pnpm --dir ../../scripts/docs-site install --frozen-lockfile
       - run: pnpm --dir ../../scripts/docs-site test
 

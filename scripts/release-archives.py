@@ -7,7 +7,7 @@ Usage: uv run scripts/release-archives.py WHEEL_DIR OUT_DIR
 
 The wheels already hold the binary (maturin bindings = "bin"), so the archives ship the same bytes
 that PyPI does. Each archive is named jsonvet-<Rust target>.tar.gz, or .zip on Windows, and holds
-the binary and both license files at its root. The archive and binary names match
+the binary, both license files and the wheel's third-party notices at its root. The archive and binary names match
 `[package.metadata.binstall]` in crates/jsonvet-cli/Cargo.toml.
 """
 
@@ -18,6 +18,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+NOTICES = "THIRD-PARTY-NOTICES.txt"
 
 # Wheel platform tag (one part of it) and architecture -> Rust target. Musl first: it is the more
 # specific match.
@@ -51,6 +53,16 @@ def binary_of(wheel: Path, name: str) -> bytes:
             if root.endswith(".data") and path == f"scripts/{name}":
                 return whl.read(entry)
     msg = f"{wheel.name}: no {name} in its scripts folder"
+    raise ValueError(msg)
+
+
+def notices_of(wheel: Path) -> bytes:
+    """Read the third-party notices from the wheel's dist-info."""
+    with zipfile.ZipFile(wheel) as whl:
+        for entry in whl.namelist():
+            if entry.endswith(f".dist-info/licenses/{NOTICES}"):
+                return whl.read(entry)
+    msg = f"{wheel.name}: no {NOTICES}"
     raise ValueError(msg)
 
 
@@ -89,7 +101,7 @@ def main() -> int:
             print(f"{wheel.name} and {done[target]} are both for {target}")
             return 1
         done[target] = wheel.name
-        print(pack(out, target, wheel, licenses))
+        print(pack(out, target, wheel, {**licenses, NOTICES: notices_of(wheel)}))
     missing = {target for _, _, target in TARGETS} - done.keys()
     if missing:
         print(f"no wheel for {', '.join(sorted(missing))}")

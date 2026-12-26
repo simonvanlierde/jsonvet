@@ -14,6 +14,7 @@ on:
       - "playground/**"
       - "docs/**"
       - "scripts/docs-site/**"
+      - scripts/third-party-notices.py
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/pages.yml
@@ -26,6 +27,7 @@ on:
       - "playground/**"
       - "docs/**"
       - "scripts/docs-site/**"
+      - scripts/third-party-notices.py
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/pages.yml
@@ -86,6 +88,7 @@ jobs:
       - run: >-
           wasm-bindgen --target web --no-typescript --out-dir playground/pkg
           target/wasm32-unknown-unknown/wasm/jsonvet_wasm.wasm
+      - run: python3 scripts/third-party-notices.py cargo jsonvet-wasm playground/pkg/THIRD-PARTY-NOTICES.txt
       # install-action has no binaryen, so this is the release archive, checked against its hash.
       - name: Shrink the wasm with wasm-opt
         env:
@@ -105,7 +108,9 @@ jobs:
       # The site: the docs pages, with the playground (and its wasm, built above) copied in. The
       # docs files carry a content hash in their names, so only the playground's need the commit.
       - name: Build the site
-        run: pnpm --dir scripts/docs-site run build
+        run: |
+          pnpm --dir scripts/docs-site run build
+          test -s site/pkg/THIRD-PARTY-NOTICES.txt
       # The page loads main.mjs, theme.js, its styles and (through main.mjs) the wasm glue and the
       # wasm with the commit in the URL, so a cached file from the last deploy never meets a new one.
       - name: Stamp the commit on the page's files

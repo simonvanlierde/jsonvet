@@ -22,6 +22,7 @@ on:
       - scripts/smoke-archive.sh
       - scripts/cargo-auditable
       - scripts/check-auditable.py
+      - scripts/third-party-notices.py
 
 permissions:
   contents: read
