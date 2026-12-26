@@ -1,18 +1,36 @@
 # JSON Schema
 
-Check files against a JSON Schema: from `--schema`, a config file, a file's `$schema` or
-the SchemaStore catalog. For the options and rules, see the [reference](usage.md).
+Check files against a JSON Schema. For the options and rules, see the [reference](usage.md).
+
+```text
+$ jsonvet --schema server.schema.json server.json
+server.json:2:11: error[schema] "80" is not of type "integer" (at $.port)
+```
+
+jsonvet checks a file against the first of these that applies:
+
+1. the schema `--schema` names
+2. the last matching `schemas` entry in the file's config file
+3. the file's own `$schema`: a local path, or a URL under a [`remote-schemas`](#remote-schemas) prefix
+4. with `--schema-catalog`, the first match in the [SchemaStore catalog](#schemastore-catalog)
+
+A `$schema` URL under no `remote-schemas` prefix is skipped without a note. If a URL under a prefix
+cannot be downloaded, as when offline, jsonvet uses its cached copy. Without one, it checks the file
+without a schema and prints a note. The exit code does not change in either case.
+
+The schema's own `$schema` picks the draft: 4, 6, 7, 2019-09 or 2020-12. Without one, jsonvet uses
+2020-12. Drafts 4, 6 and 7 check `format` values such as `date-time` and `uri`. 2019-09 and
+2020-12 ignore `format`.
 
 ## SchemaStore catalog
 
-`jsonvet --schema-catalog bower.json` enables HTTPS downloads from SchemaStore. The language
-server does not use this catalog. Checks without the flag and the language server stay offline
-unless you opt into [document `$schema` downloads](#remote-schemas).
+`jsonvet --schema-catalog bower.json` looks up a schema for the file by its name in SchemaStore
+and downloads it over HTTPS. The language server does not use the catalog. Checks without the flag
+and the language server stay offline unless you allow [`$schema` downloads](#remote-schemas).
 
-`--schema` takes precedence, then a matching `schemas` entry in the configuration, then a
-document's local `$schema` declaration. The catalog is the fallback. A local declaration
-keeps precedence even if its file is missing, and so does a `$schema` URL under a
-[`remote-schemas`](#remote-schemas) prefix. Other document `$schema` URLs are never fetched.
+The catalog comes last. A file with a local `$schema` path does not use it, even if the schema
+file is missing, and nor does a file with a `$schema` URL under a
+[`remote-schemas`](#remote-schemas) prefix. Other `$schema` URLs are never fetched.
 Catalog patterns are read as SchemaStore writes them (minimatch style): without `/` they match
 file names at any depth, others match the normalized path. `*` and `?` stop at `/`, `**/` matches
 any number of directories including none, and `{a,b}` and `[a-z]` work. Matching is
@@ -26,10 +44,10 @@ downloaded schemas. A matched schema that cannot be used does not stop the run. 
 checked without a schema, and a note names the reason: on stderr in text output, and in
 `notes` in JSON output. Each such schema gets one note, which names the first file it matched.
 Other files are checked as usual. The note leaves the exit code alone: 0, or 1 if other files
-have errors. A schema from `--schema` or the configuration that cannot be used stops the run
-(exit 2), and so does a catalog schema that takes the run past its 1,000 patterns (see
-[JSON Schema limits](#json-schema-limits)). A local `$schema` file that cannot be used is a
-schema error (exit 1).
+have errors. The one exception is a catalog schema that takes the run past its 1,000 patterns: that
+stops the run (exit 2). [JSON Schema limits](#json-schema-limits) says what happens for the other
+schema sources.
+
 For example, the current `package.json` schema references `prettierrc.json` and cannot be used
 through the catalog. Supply a self-contained schema with `--schema` for such files.
 No document text or local paths are sent to SchemaStore.
@@ -95,26 +113,25 @@ The language server checks against the cached copy, if it can use it, without wa
 download. It refreshes missing, stale or unusable copies one at a time, with up to eight URLs
 waiting.
 If the queue is full, the server retries when the next download finishes, as long as an open
-file still needs the schema. It checks its current allowlist before each download and logs
-failures. It tries a URL again a week after its last try, or after a settings file, a local schema
-or a workspace folder changes, but not before. It downloads at most 32 schemas per session, not
+file still needs the schema. It checks its current `remote-schemas` prefixes before each download and logs
+failures. It tries a URL again a week after its last try, or sooner if a settings file, a local
+schema or a workspace folder changes. It downloads at most 32 schemas per session, not
 counting failed downloads, and logs once when it reaches that limit.
 After a successful download, it rechecks only open files that select that URL.
 
 ## JSON Schema limits
 
-These limits apply to every schema: from `--schema`, a config file, a file's `$schema` or the catalog. Why each one
-exists is in [design.md](design.md#--schema).
+These limits apply to every schema, whatever named it. [design.md](design.md#--schema) gives the
+reason for each.
 
-- **Which schema.** `--schema` applies to every file. Without it, a file takes the schema of the
-  last matching `schemas` entry in its config file. Without one, jsonvet looks for `$schema` in
-  the file's top-level object. A local path is relative to the file's folder. A URL must match a
-  [`remote-schemas`](#remote-schemas) prefix. A fragment, as in `s.json#`, is dropped. A
-  `$schema` in JSON Lines or a `$schema` path to a missing file is skipped. For a missing file,
-  a note on stderr names the path once, however many files name it, and the exit code is
-  unchanged. A schema under `node_modules` may not be installed in CI. With
-  `--require-schema-files`, each such file has a schema error at the `$schema` value instead,
-  so a typo fails the run (exit 1). A `$schema` file that exists but cannot be read or used is
+- **A file's `$schema`.** jsonvet reads it in the file's top-level object. A local path is relative
+  to the file's folder. A fragment, as in `s.json#`, is dropped. A `$schema` in JSON Lines is
+  skipped.
+- **Missing schema.** A `$schema` path to a missing file is skipped too, since a schema under
+  `node_modules` may not be installed in CI. A note on stderr names the path once, however many
+  files name it, and the exit code is unchanged. With `--require-schema-files`, each such file has
+  a schema error at the `$schema` value instead, so a typo fails the run (exit 1).
+- **Unusable schema.** A `$schema` file that exists but cannot be read or used is
   a schema error at the `$schema` value. A schema named by `--schema` or a config file that is
   missing or cannot be used is a usage error (exit 2).
 - **Inside the project.** A local schema named by `$schema` or by a config file the search finds must
@@ -166,17 +183,16 @@ exists is in [design.md](design.md#--schema).
   from its own start.
 - **Regexes.** A pattern with a back-reference or lookaround may backtrack 5,000 times per string.
   A string or key that needs more, where the pattern decides the result, is an error saying the
-  pattern could not be checked. A document that also has an error either way reports only that
-  one. A schema with more than 1,000 different patterns, or a pattern that takes more than 2 MB
+  pattern could not be checked. If the document fails whether or not the pattern matches, only
+  that other error is reported. A schema with more than 1,000 different patterns, or a pattern that takes more than 2 MB
   compiled, cannot be used. The schemas one run reads may also hold no more than 1,000 patterns
   between them, each schema's different patterns counted on their own. The schema that goes past
   that is a usage error (exit 2) wherever it was named, and the run stops. The largest pattern in
   SchemaStore takes 715 KB, its schema has 457 patterns, and SchemaStore's 43 schemas with the
   most patterns hold 994 between them.
-- **The schema file.** It may be in any dialect. Its `$schema` picks the draft, from draft 4 to
-  2020-12. If jsonvet cannot read or use the schema, the [source of the schema](#json-schema-limits)
-  determines how jsonvet reports the error. A schema is unusable in these cases:
-  - a `$ref` to another file, or to nothing in the file, even one nothing uses. A `$ref` resolves
+- **The schema file.** It may be in any dialect. What jsonvet does with a schema it cannot use depends on what named it, as **Unusable
+  schema** above says. A schema is unusable in these cases:
+  - a `$ref` to another file, or to a place the file does not have, even if nothing uses that `$ref`. A `$ref` resolves
     as jsonschema resolves it, against the base the `$id`s above it set;
   - nesting deeper than 128 levels, where each `$ref` followed counts as a level;
   - more than 5,000,000 objects and arrays with each `$ref` replaced by what it points at, every
