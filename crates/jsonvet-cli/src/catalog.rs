@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::glob::normalize;
 use crate::schema::{
     Schema,
-    select::{DownloadSource, Loaded, Schemas},
+    select::{DownloadSource, Loaded, Parsed, Schemas, names_local, parse_declared},
 };
 use crate::settings::Settings;
 use crate::{messages, output};
@@ -141,27 +141,29 @@ pub(crate) enum CachedMatch {
 impl Catalog {
     /// `chunk` with a downloaded schema for each readable file that has no schema yet: the one
     /// its `$schema` URL names under a `remote-schemas` prefix, else, with the catalog on and no
-    /// local `$schema`, the catalog's.
-    pub(crate) fn select(
+    /// local `$schema`, the catalog's. Each comes with the parse selection made of its file,
+    /// which the check of a file left without a schema reuses.
+    pub(crate) fn select<'t>(
         &mut self,
         chunk: &[crate::schema::select::Job],
-        texts: &[(Result<String, String>, bool)],
+        texts: &'t [(Result<String, String>, bool)],
         shown: &impl Fn(&std::ffi::OsStr) -> std::ffi::OsString,
         schemas: &Schemas,
-    ) -> Result<Vec<crate::schema::select::Job>, String> {
-        let mut selected = chunk.to_vec();
-        for (((settings, schema), file), (text, _)) in selected.iter_mut().zip(texts) {
+    ) -> Result<Vec<(crate::schema::select::Job, Option<Parsed<'t>>)>, String> {
+        let mut selected: Vec<_> = chunk.iter().map(|job| (job.clone(), None)).collect();
+        for ((((settings, schema), file), parsed), (text, _)) in selected.iter_mut().zip(texts) {
             if schema.is_none()
                 && let Ok(text) = text
             {
                 let name = shown(file).to_string_lossy().into_owned();
-                let remote = self.remote_url(&name, text, settings);
+                *parsed = parse_declared(&name, text, settings, !self.remote.is_empty());
+                let remote = (parsed.as_ref())
+                    .and_then(|(_, own)| own.url.clone())
+                    .filter(|url| remote_allowed(&self.remote, url).is_ok());
                 let found = if let Some(url) = remote {
                     let loaded = self.remote_schema(&url, schemas);
                     Some((url, loaded, "remote.unusable"))
-                } else if self.index
-                    && !crate::schema::select::names_local_schema(&name, text, settings)
-                {
+                } else if self.index && !names_local(text, parsed.as_ref()) {
                     // A catalog index that cannot be loaded stops the run.
                     let found = self
                         .schema(&name, schemas)
@@ -192,18 +194,13 @@ impl Catalog {
                     }
                     found => found.and_then(|(_, loaded, _)| loaded.ok()),
                 };
+                if schema.is_some() {
+                    // A schema check parses the file its own way, so this parse is of no use.
+                    *parsed = None;
+                }
             }
         }
         Ok(selected)
-    }
-
-    /// The `$schema` URL of the file `name` if a `remote-schemas` prefix allows it.
-    fn remote_url(&self, name: &str, text: &str, settings: &Settings) -> Option<String> {
-        if self.remote.is_empty() {
-            return None;
-        }
-        crate::schema::select::schema_url(name, text, settings)
-            .filter(|url| remote_allowed(&self.remote, url).is_ok())
     }
 
     /// The schema at `url`, cached or downloaded, under the `remote-schemas` prefixes.
@@ -1431,20 +1428,24 @@ mod tests {
     #[test]
     fn local_schema_declarations_override_catalog_including_missing_paths() {
         let settings = Settings::default();
-        assert!(crate::schema::select::names_local_schema(
+        let names_local_schema =
+            |name, text| names_local(text, parse_declared(name, text, &settings, false).as_ref());
+        assert!(names_local_schema(
             "package.json",
-            r#"{"$schema":"missing.json"}"#,
-            &settings
+            r#"{"$schema":"missing.json"}"#
         ));
-        assert!(!crate::schema::select::names_local_schema(
+        assert!(!names_local_schema(
             "package.json",
-            r#"{"$schema":"https://example.org/schema"}"#,
-            &settings
+            r#"{"$schema":"https://example.org/schema"}"#
         ));
-        assert!(!crate::schema::select::names_local_schema(
+        // Only the top-level `$schema` counts.
+        assert!(!names_local_schema(
+            "package.json",
+            r#"{"a":{"$schema":"local.json"}}"#
+        ));
+        assert!(!names_local_schema(
             "rows.jsonl",
-            r#"{"$schema":"local.json"}"#,
-            &settings
+            r#"{"$schema":"local.json"}"#
         ));
     }
 
