@@ -12,9 +12,10 @@ use crate::args::STDIN;
 use crate::editorconfig;
 use crate::messages;
 use crate::output::printable;
+use crate::read::{read, read_stdin};
 use crate::settings::{FormatSettings, Resolver};
 use crate::write::write_atomically;
-use crate::{lock, parallel, read, read_stdin};
+use crate::{lock, parallel};
 
 /// The config's setting, or the editorconfig's where it has none; the other way round for the
 /// user's own config, which yields to the editorconfig.

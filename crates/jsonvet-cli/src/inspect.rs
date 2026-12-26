@@ -9,17 +9,18 @@ use ignore::gitignore::Gitignore;
 use jsonvet::Dialect;
 
 use crate::args::Args;
+use crate::read::read;
 use crate::schema::select::{
     ConfiguredSchema, OwnPolicy, configured_schema, own_policy, schema_url,
 };
+use crate::walk::{WalkTarget, walk};
 use crate::{
-    Resolver, WalkTarget,
+    Resolver,
     catalog::{CachedMatch, Catalog, remote_allowed, shown_url},
     lock, messages,
     output::printable,
-    print, read,
+    print,
     settings::{self, Settings},
-    walk,
 };
 
 pub(crate) fn run(file: &OsStr, mut args: Args, out: impl Write) -> Result<u8, String> {

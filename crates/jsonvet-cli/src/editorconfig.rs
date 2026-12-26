@@ -10,6 +10,8 @@ use ec4rs::property::{IndentSize, IndentStyle, MaxLineLen, TabWidth};
 use ec4rs::{ConfigParser, Properties, PropertiesSource, Section};
 use jsonvet::Indent;
 
+use crate::read::{MAX_CONFIG_BYTES, read_small};
+
 /// What `.editorconfig` files say about one file's layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Style {
@@ -36,7 +38,7 @@ impl Cache {
             return file;
         }
         // Read outside the lock; two threads reading the same folder at once is harmless.
-        let file = crate::read_small(&dir.join(".editorconfig"), crate::MAX_CONFIG_BYTES)
+        let file = read_small(&dir.join(".editorconfig"), MAX_CONFIG_BYTES)
             .ok()
             .map(|text| Arc::new(parse(&text)));
         lock().insert(dir.to_owned(), file.clone());

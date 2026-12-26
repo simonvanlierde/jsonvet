@@ -17,6 +17,7 @@ use crate::catalog::RemotePrefix;
 use crate::glob::{self, Glob, Target};
 use crate::messages;
 use crate::output::printable;
+use crate::read::{MAX_CONFIG_BYTES, read_small};
 
 /// A dialect for files matching a pattern, or for every file when the pattern is `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -727,7 +728,7 @@ fn config_in(dir: &Path) -> Option<PathBuf> {
     let pyproject = dir.join("pyproject.toml");
     // One that is not a regular file is skipped, as a `jsonvet.toml` is; one that is too large
     // is left for `load` to report.
-    match crate::read_small(&pyproject, crate::MAX_CONFIG_BYTES) {
+    match read_small(&pyproject, MAX_CONFIG_BYTES) {
         Ok(text) => has_jsonvet_table(&text).then_some(pyproject),
         Err(e) if e.kind() == std::io::ErrorKind::Other => pyproject.is_file().then_some(pyproject),
         Err(_) => None,
@@ -758,7 +759,7 @@ fn has_jsonvet_table(text: &str) -> bool {
 pub(crate) fn load(path: &Path, root: Option<&Path>) -> Result<Settings, String> {
     // A key or value from the file shows escaped, so it cannot start a line of its own on stderr.
     let in_file = |e: &dyn std::fmt::Display| printable(&format!("{}: {e}", path.display()));
-    let text = crate::read_small(path, crate::MAX_CONFIG_BYTES).map_err(|e| in_file(&e))?;
+    let text = read_small(path, MAX_CONFIG_BYTES).map_err(|e| in_file(&e))?;
     // A symlink can lead to any file on the machine, such as a secret that a pull request links
     // to, so an error in one names the place only, never a key or value from it.
     let linked = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());

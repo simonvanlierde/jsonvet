@@ -25,6 +25,7 @@ use jsonvet::{Config, Dialect, Event, Report, Rule, Severity};
 use serde_json::{Map, Value};
 
 use crate::messages;
+use crate::read::{MAX_SCHEMA_BYTES, read_small};
 use crate::settings::Settings;
 use fold::Fold;
 use limits::{MAX_SCHEMA_DEPTH, PATTERN_BYTES, Reach, registry};
@@ -669,7 +670,7 @@ impl Schema {
         admit: impl FnOnce(usize) -> Result<(), String>,
     ) -> Result<Schema, String> {
         let name = path.to_string_lossy();
-        let text = crate::read_small(path, crate::MAX_SCHEMA_BYTES)
+        let text = read_small(path, MAX_SCHEMA_BYTES)
             .map_err(|e| messages::fill("schema.unreadable", &[("path", &name), ("error", &e)]))?;
         Self::load_text(path, &text, settings, quiet, admit)
     }
