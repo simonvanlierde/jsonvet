@@ -434,7 +434,7 @@ impl Schemas {
 /// A file's top-level `$schema` declaration, found as the parser emits events. Only the
 /// declaration is kept, so no event has to outlive its callback.
 #[derive(Default)]
-struct OwnSchema {
+pub(crate) struct OwnSchema {
     /// How many levels under the top-level object the events are, once it opens.
     depth: Option<usize>,
     /// Whether the next event is the value of the top-level `$schema`.
@@ -444,16 +444,32 @@ struct OwnSchema {
     /// What that `$schema` names.
     found: Option<(usize, String)>,
     /// That `$schema` if it is a URL, without its fragment, for `remote-schemas`.
-    url: Option<String>,
+    pub(crate) url: Option<String>,
 }
 
-/// Whether a document declares a local schema, which takes precedence over the catalog.
-pub(crate) fn names_local_schema(name: &str, text: &str, settings: &Settings) -> bool {
+/// A document parsed for its top-level `$schema`, kept so [`check_own_schema`] need not parse it
+/// again.
+pub(crate) type Parsed<'t> = (jsonvet::Report<'t>, OwnSchema);
+
+/// Whether `parsed`, the parse of `text`, declares a local schema, which takes precedence over
+/// the catalog.
+pub(crate) fn names_local(text: &str, parsed: Option<&Parsed<'_>>) -> bool {
+    parsed.is_some_and(|(_, own)| own.found.is_some()) && may_name_a_path(text)
+}
+
+/// The parse of a document that may declare a `$schema`, for a local path, or for a URL as well
+/// with `urls`. JSON Lines holds many documents, so none applies.
+pub(crate) fn parse_declared<'t>(
+    name: &str,
+    text: &'t str,
+    settings: &Settings,
+    urls: bool,
+) -> Option<Parsed<'t>> {
     let config = settings.config_for(name, text);
-    if config.dialect() == Dialect::JsonLines || !may_name_a_path(text) {
-        return false;
-    }
-    parse_own(text, &config).1.found.is_some()
+    // `may_name_a_path` is true for every escape that may spell the key.
+    let named =
+        may_name_a_path(text) || urls && memmem::find(text.as_bytes(), b"$schema").is_some();
+    (config.dialect() != Dialect::JsonLines && named).then(|| parse_own(text, &config))
 }
 
 /// The URL a document's top-level `$schema` names, if any, without its fragment. JSON Lines holds
@@ -468,15 +484,10 @@ pub(crate) fn editor_schema_url(name: &str, text: &str, settings: &Settings) -> 
 }
 
 fn declared_url(name: &str, text: &str, settings: &Settings, editor: bool) -> Option<String> {
-    let config = settings.config_for(name, text);
-    // `may_name_a_path` is true for every escape that may spell the key.
-    let named = memmem::find(text.as_bytes(), b"$schema").is_some() || may_name_a_path(text);
-    if config.dialect() == Dialect::JsonLines || !named {
-        return None;
-    }
-    let (report, own) = parse_own(text, &config);
+    let (report, own) = parse_declared(name, text, settings, true)?;
     if editor && !own.done && has_syntax_error(&report) {
-        let (_, declared) = jsonvet::editor_schema(text, config.dialect())?;
+        let dialect = settings.config_for(name, text).dialect();
+        let (_, declared) = jsonvet::editor_schema(text, dialect)?;
         return remote_url(&declared);
     }
     own.url
@@ -632,7 +643,11 @@ fn is_url(text: &str) -> bool {
 /// project, as `root` gives it, and its errors quote nothing from it (ADR 0012). One that does not
 /// exist is skipped and noted by [`Schemas::missing_notes`]. One outside the project or that cannot
 /// be used is an error at the `$schema` value, and so is a missing one with `require_files`. JSON Lines holds many documents, so no one
-/// `$schema` applies.
+/// `$schema` applies. `parsed` is the file's parse from [`parse_declared`], if it has one.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the catalog's selection parse comes along with the file it was made of"
+)]
 pub(crate) fn check_own_schema<'t>(
     name: &str,
     text: &'t str,
@@ -641,6 +656,7 @@ pub(crate) fn check_own_schema<'t>(
     root: &impl Fn(&Path) -> PathBuf,
     load: &impl Fn(&Path) -> Loaded,
     parts: usize,
+    parsed: Option<Parsed<'t>>,
 ) -> (Checked<'t>, Option<SelectedSchema>) {
     let config = settings.config_for(name, text);
     if config.dialect() == Dialect::JsonLines {
@@ -648,7 +664,7 @@ pub(crate) fn check_own_schema<'t>(
     }
     // With the file's own depth limit, so a file with no usable `$schema` gets the report a
     // plain check gives, without a second parse.
-    let (report, own) = parse_own(text, &config);
+    let (report, own) = parsed.unwrap_or_else(|| parse_own(text, &config));
     let syntax_error = has_syntax_error(&report);
     let found = if !syntax_error {
         own.found
@@ -766,6 +782,7 @@ mod tests {
                 &|_| dir.clone(),
                 &|_| panic!("an incomplete document must not load this schema"),
                 1,
+                None,
             )
         };
         let ((report, findings), selected) =
@@ -944,6 +961,7 @@ mod tests {
             &root,
             &|path| load(path, true),
             1,
+            None,
         );
         assert_eq!(report.problems().len(), 1);
         assert_eq!(report.problems()[0].rule(), jsonvet::Rule::DuplicateKey);

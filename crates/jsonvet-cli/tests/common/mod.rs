@@ -7,8 +7,9 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
@@ -65,6 +66,56 @@ pub(crate) fn clean_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
 /// The jsonvet binary as a [`clean_command`].
 pub(crate) fn jsonvet_command() -> Command {
     clean_command(env!("CARGO_BIN_EXE_jsonvet"))
+}
+
+/// Exit code, stdout and stderr (each must be UTF-8) of a finished run. A run ended by a signal
+/// fails with what it printed.
+pub(crate) fn parts(out: Output) -> (i32, String, String) {
+    let Some(code) = out.status.code() else {
+        panic!(
+            "no exit code: {}\nstdout:\n{}\nstderr:\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    (
+        code,
+        String::from_utf8(out.stdout).expect("UTF-8 output"),
+        String::from_utf8(out.stderr).expect("UTF-8 errors"),
+    )
+}
+
+/// Run `command` with `input` on its standard input (`None`: an empty one); return its
+/// [`parts`].
+pub(crate) fn output(command: &mut Command, input: Option<&str>) -> (i32, String, String) {
+    let Some(input) = input else {
+        return parts(command.output().expect("run jsonvet"));
+    };
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run jsonvet");
+    let mut stdin = child.stdin.take().expect("a stdin pipe");
+    // A run that never reads standard input may exit before the write, which then fails with a
+    // broken pipe; the exit code and output still say what happened.
+    if let Err(e) = stdin.write_all(input.as_bytes()) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "write stdin: {e}");
+    }
+    drop(stdin);
+    parts(child.wait_with_output().expect("wait for jsonvet"))
+}
+
+/// Run [`jsonvet_command`] in `dir` with `args`; return its [`parts`].
+pub(crate) fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
+    output(jsonvet_command().args(args).current_dir(dir), None)
+}
+
+/// [`run`] with `input` on standard input.
+pub(crate) fn run_stdin(dir: &Path, args: &[&str], input: &str) -> (i32, String, String) {
+    output(jsonvet_command().args(args).current_dir(dir), Some(input))
 }
 
 /// Held by each memory test from before it builds its files: the global allocator counts the
@@ -161,7 +212,6 @@ pub(crate) fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
 /// Apply the unified `diff` in `dir` with `patch -p0`, as a reader of `--diff` would.
 #[cfg(unix)]
 pub(crate) fn patch(dir: &Path, diff: &str) {
-    use std::io::Write as _;
     let mut child = Command::new("patch")
         .args(["-p0", "-s"])
         .current_dir(dir)

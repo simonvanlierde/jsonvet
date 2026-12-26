@@ -201,4 +201,7 @@ exclude_re = [
   "lsp/assistance\\.rs:\\d+:21: replace > with (==|>=) in completions$",
   # A non-string enum literal never begins with a quote and cannot match a quoted prefix.
   "lsp/assistance\\.rs:\\d+:21: replace match guard source\\.starts_with.* with false in completions$",
+  # Speed only: the extra documents parsed carry no top-level `$schema` path, so names_local and
+  # own.url are unchanged, and the check reuses or drops the parse.
+  "schema/select\\.rs:\\d+:39: replace && with \\|\\| in parse_declared$",
 ]
