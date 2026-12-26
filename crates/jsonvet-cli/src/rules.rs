@@ -45,27 +45,30 @@ pub(crate) fn defaults(id: &str) -> String {
             .map(ToString::to_string)
             .collect()
     };
+    let separator = messages::text("list.separator");
     let mut parts = Vec::new();
     for severity in [Severity::Error, Severity::Warning, Severity::Off] {
         let dialects = in_each(severity);
         if dialects.len() == Dialect::ALL.len() {
             return severity.to_string();
         }
-        if !dialects.is_empty() {
+        if let Some((last, others)) = dialects.split_last() {
             parts.push(if severity == Severity::Off {
                 messages::text("defaults.off-otherwise").to_owned()
             } else {
+                let mut names = others.join(separator);
+                if !others.is_empty() {
+                    names.push_str(messages::text("defaults.and"));
+                }
+                names.push_str(last);
                 messages::fill(
                     "defaults.in",
-                    &[
-                        ("severity", &severity),
-                        ("dialects", &dialects.join(messages::text("defaults.and"))),
-                    ],
+                    &[("severity", &severity), ("dialects", &names)],
                 )
             });
         }
     }
-    parts.join(messages::text("list.separator"))
+    parts.join(separator)
 }
 
 /// What `--list-rules` prints: each rule's id and default severity, then its description.
@@ -159,6 +162,24 @@ mod tests {
             defaults("byte-order-mark"),
             "error in jsonl, warning in json and i-json, off otherwise"
         );
+        assert_eq!(
+            defaults("unused-suppression"),
+            "warning in jsonc, jwcc and json5, off otherwise"
+        );
+    }
+
+    /// `--help` promises an example where one helps: every rule but `unreadable`, which is not
+    /// about the text of a file.
+    #[test]
+    fn explanations_give_an_example_and_name_the_fixed_rules() {
+        for id in ids().filter(|id| *id != "unreadable") {
+            let text = explanation(id);
+            assert!(text.contains("\n  Bad"), "{id}");
+            assert!(text.contains("\n  Good"), "{id}");
+        }
+        for id in ["syntax", "schema"] {
+            assert!(explanation(id).contains("Always an error"), "{id}");
+        }
     }
 
     #[test]

@@ -17,6 +17,9 @@ Usage: jsonvet [OPTIONS] [FILE]...
        jsonvet fmt [--check | --diff] [OPTIONS] [FILE]...
        jsonvet lsp
 
+fmt and lsp must be the first argument: after an option they are file names. Their own --help
+lists the options they take.
+
 A FILE of - reads standard input. A directory stands for the files under it with an extension
 or name jsonvet checks by default. jsonvet skips hidden files there, and the files that
 .gitignore, .ignore and the exclude setting name. A file named on the command line is always
@@ -71,7 +74,7 @@ Options:
                                 Does not write files or fetch schemas.
                                 Use --inspect=FILE if a file is named --inspect.
       --list-rules              List the rules, with their default severities, and exit.
-      --explain RULE            Explain RULE, with an example, and exit.
+      --explain RULE            Explain RULE, with an example where one helps, and exit.
   -h, --help                    Print this help.
   -V, --version                 Print the version.
 
@@ -108,6 +111,64 @@ Examples:
   jsonvet --fix --format json config.json    Fix what is safe, then report the rest as JSON.
   jsonvet --schema app.schema.json app.json  Check app.json against a JSON Schema.
   jsonvet --inspect app.json                 Show how a check would treat app.json.";
+
+/// What `jsonvet fmt --help` prints.
+pub(crate) const FMT_HELP: &str = "\
+Format JSON, I-JSON, JSONC, JWCC (HuJSON), JSON5 and JSON Lines files in place, and keep their
+comments.
+
+Usage: jsonvet fmt [OPTIONS] [FILE]...
+
+fmt must be the first argument. A FILE of - reads standard input and writes to standard output.
+A directory stands for the files under it that a check would pick.
+
+Options:
+      --check                   Write nothing, list the files that would change, and exit 1 if
+                                there are any.
+      --diff                    The same, with a unified diff of each change, not the name.
+      --dialect DIALECT[:GLOB]  Read files matching GLOB (every file, without one) as DIALECT:
+                                json, i-json, jsonc, jwcc, json5, jsonl, or auto. Repeatable;
+                                the last match wins.
+      --stdin-filename PATH     Name standard input PATH in the output, and pick its dialect
+                                and settings by PATH. With no FILE, format standard input.
+      --config FILE             Read settings from FILE instead of searching for one.
+      --no-config               Skip project and personal settings, but not .editorconfig.
+  -h, --help                    Print this help.
+  -V, --version                 Print the version.
+
+Indentation, line width and the other settings go under [format] in jsonvet.toml, or in
+.editorconfig: docs/format.md in the repository.
+
+Exit status: 0 when every file is formatted or was rewritten, 1 when a file has a syntax error,
+cannot be read or written, or would change with --check or --diff, 2 for a usage error.
+
+Examples:
+  jsonvet fmt .                              Format every JSON file under the current folder.
+  jsonvet fmt --check .                      List the files that are not formatted.";
+
+/// What `jsonvet lsp --help` prints.
+pub(crate) const LSP_HELP: &str = "\
+Run a language server on standard input and output, for editors: problems as you type, the safe
+fixes, formatting, and schema completion and hover.
+
+Usage: jsonvet lsp [--stdio]
+
+lsp must be the first argument. Editors start this command themselves: docs/editors.md in the
+repository shows how to set one up. Settings come from the files a check reads.
+
+Options:
+      --stdio                   Use standard input and output, as the server always does. Some
+                                editors pass it.
+  -h, --help                    Print this help.
+  -V, --version                 Print the version.";
+
+/// The long options a help text lists, without their dashes: each starts a line, where the text
+/// that explains them is indented further.
+fn options(help: &'static str) -> impl Iterator<Item = &'static str> {
+    help.lines()
+        .filter(|line| line.starts_with("      --") || line.starts_with("  -"))
+        .filter_map(|line| line.split_once("--")?.1.split(' ').next())
+}
 
 /// Where settings come from besides the command line.
 #[derive(Debug, PartialEq, Eq)]
@@ -151,7 +212,7 @@ pub(crate) enum Command {
     Help,
     Version,
     ListRules,
-    /// `--explain`'s text for the rule.
+    /// Text to print: `--explain`'s for the rule, or the help of `fmt` or `lsp`.
     Explain(String),
     /// `jsonvet lsp`: the language server.
     Lsp,
@@ -356,11 +417,14 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
                 let (file, separator) = option_file(option);
                 let file = with_option_rest(&mut parser, file, separator);
                 match file.to_str() {
+                    Some("-h" | "--help") if fmt => {
+                        return Ok(Command::Explain(messages::text("help.fmt").to_owned()));
+                    }
                     Some("-h" | "--help") => return Ok(Command::Help),
                     Some("-V" | "--version") => return Ok(Command::Version),
                     _ => {}
                 }
-                files.push(on_disk(file)?);
+                files.push(on_disk(file, if fmt { FMT_HELP } else { HELP })?);
             }
         }
     }
@@ -427,7 +491,9 @@ fn check(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
 fn lsp(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     match args.find(|arg| arg != "--stdio") {
         None => Ok(Command::Lsp),
-        Some(arg) if arg == "-h" || arg == "--help" => Ok(Command::Help),
+        Some(arg) if arg == "-h" || arg == "--help" => {
+            Ok(Command::Explain(messages::text("help.lsp").to_owned()))
+        }
         Some(arg) if arg == "-V" || arg == "--version" => Ok(Command::Version),
         Some(arg) => Err(messages::fill(
             "error.lsp-option",
@@ -495,16 +561,22 @@ fn exists(path: impl AsRef<std::path::Path>) -> bool {
 }
 
 /// An argument jsonvet has no option for: a file if one has that name, or else a mistyped
-/// option, such as `--strcit` or `-q`.
-fn on_disk(file: OsString) -> Result<OsString, String> {
+/// option, such as `--strcit` or `-q`. The error suggests the closest option in `help`.
+fn on_disk(file: OsString, help: &'static str) -> Result<OsString, String> {
     if exists(&file) {
-        Ok(file)
-    } else {
-        Err(messages::fill(
-            "error.unknown-option",
-            &[("option", &file.to_string_lossy())],
-        ))
+        return Ok(file);
     }
+    let option = file.to_string_lossy();
+    let name = option.trim_start_matches('-');
+    let name = name.split_once('=').map_or(name, |(name, _)| name);
+    // Compared without the dashes, which would make a short name such as `--x` close to `--fix`.
+    let hint = jsonvet::closest(name, options(help))
+        .map(|close| messages::fill("hint.did-you-mean", &[("name", &format!("--{close}"))]))
+        .unwrap_or_default();
+    Err(messages::fill(
+        "error.unknown-option",
+        &[("option", &option), ("hint", &hint)],
+    ))
 }
 
 fn value(parser: &mut lexopt::Parser) -> Result<String, String> {
@@ -536,7 +608,9 @@ fn with_option_rest(parser: &mut lexopt::Parser, mut file: OsString, separator: 
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{Command, ConfigSource, Format, HELP, RulePattern, parse};
+    use super::{
+        Command, ConfigSource, FMT_HELP, Format, HELP, LSP_HELP, RulePattern, options, parse,
+    };
     use jsonvet::{Dialect, Rule, Severity};
 
     #[test]
@@ -610,7 +684,6 @@ mod tests {
         // tests/cli.rs covers that case.
         for unknown in [
             "--strcit",
-            "--help=x",
             "--x.json",
             "-q",
             "-dash.json",
@@ -633,13 +706,69 @@ mod tests {
     }
 
     #[test]
+    fn a_mistyped_option_suggests_the_closest_one_that_applies() {
+        let error = |args: &[&str]| parse(args.iter().map(Into::into)).err();
+        for (args, given, meant) in [
+            (&["--formt", "json"][..], "--formt", "--format"),
+            (&["--dailect=json"], "--dailect=json", "--dialect"),
+            (&["--fxi"], "--fxi", "--fix"),
+            (&["--Fix"], "--Fix", "--fix"),
+            (&["-help"], "-help", "--help"),
+            (&["--help=x"], "--help=x", "--help"),
+            (&["fmt", "--chekc"], "--chekc", "--check"),
+            (&["fmt", "--dif"], "--dif", "--diff"),
+        ] {
+            assert_eq!(
+                error(args),
+                Some(format!(
+                    "unknown option `{given}` (did you mean `{meant}`?)"
+                ))
+            );
+        }
+        // Not an option that the command would refuse.
+        for args in [&["--chekc"][..], &["fmt", "--formt"], &["--x"]] {
+            let option = args.last().expect("an option");
+            assert_eq!(error(args), Some(format!("unknown option `{option}`")));
+        }
+    }
+
+    /// `fmt --help` lists `--check` and the check's options that `fmt` does not refuse, and
+    /// `lsp --help` the ones its error names.
+    #[test]
+    fn subcommand_help_lists_the_options_each_takes() {
+        let help = |args: &[&str]| match parse(args.iter().map(Into::into)) {
+            Ok(Command::Explain(text)) => text,
+            other => panic!("expected help text, got {other:?}"),
+        };
+        for flag in ["-h", "--help"] {
+            assert_eq!(help(&["fmt", flag]), FMT_HELP);
+            assert_eq!(help(&["lsp", flag]), LSP_HELP);
+        }
+        let mut fmt: BTreeSet<&str> = options(HELP).collect();
+        for name in super::CHECK_ONLY {
+            assert!(fmt.remove(name), "--{name} is not in the help");
+        }
+        // These print the rules of a check, whatever comes before them.
+        for name in ["list-rules", "explain"] {
+            assert!(fmt.remove(name));
+        }
+        fmt.insert("check");
+        assert_eq!(options(FMT_HELP).collect::<BTreeSet<_>>(), fmt);
+        assert_eq!(
+            options(LSP_HELP).collect::<Vec<_>>(),
+            ["stdio", "help", "version"]
+        );
+        for text in [FMT_HELP, LSP_HELP] {
+            let wide: Vec<&str> = text.lines().filter(|l| l.chars().count() > 96).collect();
+            assert!(wide.is_empty(), "help lines over 96 columns: {wide:?}");
+        }
+    }
+
+    #[test]
     fn lsp_takes_only_stdio() {
         let parsed = |args: &[&str]| parse(args.iter().map(Into::into));
         assert!(matches!(parsed(&["lsp"]), Ok(Command::Lsp)));
         assert!(matches!(parsed(&["lsp", "--stdio"]), Ok(Command::Lsp)));
-        for help in ["-h", "--help"] {
-            assert!(matches!(parsed(&["lsp", help]), Ok(Command::Help)));
-        }
         for version in ["-V", "--version"] {
             assert!(matches!(
                 parsed(&["lsp", "--stdio", version]),

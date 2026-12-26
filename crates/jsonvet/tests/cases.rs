@@ -456,7 +456,7 @@ fn hex_numbers_overflow_exactly_where_a_double_does() {
     };
     let overflow = Some("number overflows a double".to_owned());
     let unsafe_integer =
-        Some("integer beyond ±(2^53 − 1) cannot be represented exactly".to_owned());
+        Some("integer beyond ±(2^53 − 1), the I-JSON limit for exact integers".to_owned());
     assert_eq!(
         message(format!("{}C{}", "F".repeat(13), "0".repeat(242))),
         overflow
@@ -480,7 +480,7 @@ fn decimal_numbers_overflow_exactly_where_a_double_does() {
     };
     let overflow = Some("number overflows a double".to_owned());
     let unsafe_integer =
-        Some("integer beyond ±(2^53 − 1) cannot be represented exactly".to_owned());
+        Some("integer beyond ±(2^53 − 1), the I-JSON limit for exact integers".to_owned());
     // No exponent: only the digit count makes these too big for a double.
     assert_eq!(message("9".repeat(309)), overflow);
     assert_eq!(message(format!("-{}", "9".repeat(309))), overflow);

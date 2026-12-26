@@ -70,6 +70,15 @@ breaking public contract.
 - A run over many small files is 2.4% faster: the results of the files checked in parallel are put
   in order in place, without a sort.
 
+- `jsonvet fmt --help` and `jsonvet lsp --help` print a short help of their own, with only the
+  options each takes. They printed the whole help for a check, with 12 options `fmt` refuses.
+  `jsonvet --help` says that `fmt` and `lsp` must be the first argument.
+- An unknown option gets a suggestion, as an unknown rule or dialect does:
+  ``unknown option `--formt` (did you mean `--format`?)``.
+- The `invalid-number` message for a large integer is now "integer beyond ±(2^53 − 1), the I-JSON
+  limit for exact integers". It said the integer "cannot be represented exactly", which is wrong
+  for some, such as 2^53.
+
 ### Removed
 
 - The Python bindings, which were built from source only and never published. To check text
@@ -84,6 +93,12 @@ breaking public contract.
 - `--fix` and `jsonvet fmt` refuse a file you cannot write, such as mode 0464 owned by you, with
   "the file is read-only". Only a file no one could write was refused; the rename replaced the
   rest ([Options](docs/format.md#options)).
+- `--explain` and the rule help in SARIF give the right reason for two rules. JSON Lines
+  recommends a newline after the last value and does not require it (`missing-final-newline`).
+  RFC 8259 tells programs not to add a byte order mark to JSON they send and lets parsers ignore
+  one (`byte-order-mark`). What the rules report is unchanged.
+- `--explain schema` gives an example, `--explain syntax` says the rule is always an error, and
+  three or more dialects are listed as "jsonc, jwcc and json5".
 - The unknown-key error for a config file lists `remote-schemas` among the keys it expects.
 - Key sorting leaves an object in its order if sorting it could move a suppression away from the
   problem it hides or make it hide a different one. The rest of the file is still formatted and
