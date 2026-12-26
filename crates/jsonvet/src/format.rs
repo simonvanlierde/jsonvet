@@ -422,61 +422,6 @@ fn suppressed(
     list
 }
 
-#[cfg(test)]
-mod tests {
-    use super::suppressed;
-    use crate::parse::check_ending;
-    use crate::{Config, Dialect, FormatOptions, Rule, Severity, format};
-
-    fn numbers() -> Config {
-        Config::new(Dialect::Json5).rule(Rule::InvalidNumber, Severity::Error)
-    }
-
-    fn formats(text: &str) -> bool {
-        format(text, &numbers(), &FormatOptions::default()).is_ok()
-    }
-
-    #[test]
-    fn a_reflow_that_keeps_what_each_suppression_hides_is_formatted() {
-        assert!(formats(
-            "{\"a\":1,\n// jsonvet-ignore invalid-number\n\"b\":1e999}"
-        ));
-        // A suppression that hides nothing may cover other tokens after formatting.
-        assert!(formats("[1,\n// jsonvet-ignore duplicate-key\n2, 3]"));
-    }
-
-    #[test]
-    fn added_commas_do_not_shift_the_hidden_tokens() {
-        // Normalizing puts a trailing comma in the array, before the hidden duplicate.
-        let text = "{x: [1111, 2222, 3333, 4444, 5555],\n// jsonvet-ignore duplicate-key\nx: 2}";
-        let options = FormatOptions {
-            width: 20,
-            normalize_json5: true,
-            ..FormatOptions::default()
-        };
-        let out = format(text, &Config::new(Dialect::Json5), &options).expect("formatted");
-        assert!(out.contains("5555,\n  ],"), "{out}");
-    }
-
-    #[test]
-    fn equal_counts_with_other_hidden_tokens_differ() {
-        let list = |text| {
-            let (_, _, hidden) = check_ending(text, &numbers());
-            suppressed(text, Dialect::Json5, &hidden, false)
-        };
-        // Each token's number counts the tokens up to it, from 1 at the `[`.
-        let number = "invalid-number";
-        assert_eq!(
-            list("[\n// jsonvet-ignore invalid-number\n1e999,\n2e999\n]"),
-            [(2, number, Some(0))]
-        );
-        assert_eq!(
-            list("[\n1e999,\n// jsonvet-ignore invalid-number\n2e999\n]"),
-            [(3, number, Some(0))]
-        );
-    }
-}
-
 /// The most text the 32-bit offsets, with one bit kept for rewritten strings, can point into.
 const MAX_TEXT: usize = 512 << 20;
 
@@ -1738,5 +1683,60 @@ impl Writer<'_> {
             }
         }
         self.value(t, m.value, value_depth, suffix);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::suppressed;
+    use crate::parse::check_ending;
+    use crate::{Config, Dialect, FormatOptions, Rule, Severity, format};
+
+    fn numbers() -> Config {
+        Config::new(Dialect::Json5).rule(Rule::InvalidNumber, Severity::Error)
+    }
+
+    fn formats(text: &str) -> bool {
+        format(text, &numbers(), &FormatOptions::default()).is_ok()
+    }
+
+    #[test]
+    fn a_reflow_that_keeps_what_each_suppression_hides_is_formatted() {
+        assert!(formats(
+            "{\"a\":1,\n// jsonvet-ignore invalid-number\n\"b\":1e999}"
+        ));
+        // A suppression that hides nothing may cover other tokens after formatting.
+        assert!(formats("[1,\n// jsonvet-ignore duplicate-key\n2, 3]"));
+    }
+
+    #[test]
+    fn added_commas_do_not_shift_the_hidden_tokens() {
+        // Normalizing puts a trailing comma in the array, before the hidden duplicate.
+        let text = "{x: [1111, 2222, 3333, 4444, 5555],\n// jsonvet-ignore duplicate-key\nx: 2}";
+        let options = FormatOptions {
+            width: 20,
+            normalize_json5: true,
+            ..FormatOptions::default()
+        };
+        let out = format(text, &Config::new(Dialect::Json5), &options).expect("formatted");
+        assert!(out.contains("5555,\n  ],"), "{out}");
+    }
+
+    #[test]
+    fn equal_counts_with_other_hidden_tokens_differ() {
+        let list = |text| {
+            let (_, _, hidden) = check_ending(text, &numbers());
+            suppressed(text, Dialect::Json5, &hidden, false)
+        };
+        // Each token's number counts the tokens up to it, from 1 at the `[`.
+        let number = "invalid-number";
+        assert_eq!(
+            list("[\n// jsonvet-ignore invalid-number\n1e999,\n2e999\n]"),
+            [(2, number, Some(0))]
+        );
+        assert_eq!(
+            list("[\n1e999,\n// jsonvet-ignore invalid-number\n2e999\n]"),
+            [(3, number, Some(0))]
+        );
     }
 }
