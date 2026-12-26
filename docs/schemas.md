@@ -169,6 +169,8 @@ reason for each.
   past a double's range have no JSON Schema value, so a document that holds one is reported once
   and not checked. So is an object with two keys that differ only in lone surrogates, since both
   become U+FFFD.
+  Integers beyond 64 bits are compared as doubles, so `uniqueItems` can call two different ones
+  equal, such as 18446744073709551616 and 18446744073709551617.
 - **Memory.** jsonvet holds one document's values at a time: 2 to 16 times its size, the most for
   a file of small numbers. A JSON Lines file holds one line's values, or one per thread, and each line
   with errors adds about 700 bytes. When only `items` checks a top-level array's elements, or only
