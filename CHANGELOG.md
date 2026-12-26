@@ -36,7 +36,7 @@ breaking public contract.
 - `remote-schemas` in your own config file lists HTTPS URL prefixes a file's `$schema` may be
   downloaded from, for the CLI and the language server. A project's config file cannot set it,
   external `$ref`s stay unsupported, and the language server downloads in the background
-  ([Remote schemas](docs/usage.md#remote-schemas), ADR 0023, #374).
+  ([Remote schemas](docs/schemas.md#remote-schemas), ADR 0023, #374).
 - `jsonvet lsp` completes property names and enum values from local schemas as you type. Hover
   over a property name to see its title and description. Both work offline
   ([Editors](docs/editors.md)).
@@ -69,6 +69,10 @@ breaking public contract.
   9% and twitter.json 11%; other dialects are unchanged.
 - A run over many small files is 2.4% faster: the results of the files checked in parallel are put
   in order in place, without a sort.
+- The reference is now three pages. The GitHub Action, changed files, Trunk, SARIF and GitLab
+  moved to [CI](docs/ci.md), and the SchemaStore catalog, remote schemas and JSON Schema limits
+  to [JSON Schema](docs/schemas.md). Old links to `usage.html` still work: each moved heading
+  links to its new page.
 
 ### Removed
 
@@ -101,11 +105,11 @@ breaking public contract.
   `?` no longer match `/`, so `**/manifests/?/*/*.yaml` no longer picks a schema for a file
   deeper than the pattern. `{a,b}` alternates, and `**` inside a name, as in `bucket/**.json`,
   means `*`. Patterns without `/` still match the file name at any depth, and the first matching
-  entry still wins ([SchemaStore catalog](docs/usage.md#schemastore-catalog)).
+  entry still wins ([SchemaStore catalog](docs/schemas.md#schemastore-catalog)).
 - Remote schemas: notes, reports and logs show a schema URL without its query, fragment or user
   name. A run downloads at most 32, the cache drops entries not downloaded for four weeks, `:443`
   matches a prefix without a port, `..;`, `%25` and `%00` never match, and a path-relative
-  redirect is refused as such ([Remote schemas](docs/usage.md#remote-schemas)).
+  redirect is refused as such ([Remote schemas](docs/schemas.md#remote-schemas)).
 
 ### Security
 
@@ -125,7 +129,7 @@ breaking public contract.
 - The language server tries a remote schema download again a week after its last try, or after
   a settings file, a local schema or a workspace folder changes. It tried each URL once per session, so a download
   that failed while offline stayed failed until the editor restarted
-  ([Remote schemas](docs/usage.md#remote-schemas)).
+  ([Remote schemas](docs/schemas.md#remote-schemas)).
 
 ## [4.1.1] - 2026-12-01
 

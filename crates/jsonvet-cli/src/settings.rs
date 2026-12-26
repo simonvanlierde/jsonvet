@@ -896,6 +896,16 @@ pub(crate) const KEYS: [&str; 8] = [
     "remote-schemas",
 ];
 
+/// The keys a `[format]` table or a `per-file-format` entry may hold, besides `files`.
+const FORMAT_KEYS: [&str; 6] = [
+    "indent",
+    "width",
+    "normalize-json5",
+    "bracket-spacing",
+    "fill-numbers",
+    "sort-keys",
+];
+
 /// The `remote-schemas` array at offset `here`, as [`crate::catalog::remote_prefix`] gives each
 /// URL. A project's config file may not hold one: a cloned project must not make jsonvet contact
 /// a host of its choosing.
@@ -1059,17 +1069,7 @@ fn format_table<'t>(
             ("width", _) => return Err(wrong("config.format-width")),
             ("normalize-json5", _) => return Err(wrong("config.format-normalize")),
             (name, _) => {
-                let hint = messages::did_you_mean(
-                    name,
-                    [
-                        "indent",
-                        "width",
-                        "normalize-json5",
-                        "bracket-spacing",
-                        "fill-numbers",
-                        "sort-keys",
-                    ],
-                );
+                let hint = messages::did_you_mean(name, FORMAT_KEYS);
                 return Err(at(
                     key.span().start,
                     &messages::fill(
@@ -1169,8 +1169,38 @@ fn entry_strings<'e>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Glob, Resolver, Settings, absolute, confined, lexical};
+    use super::{FORMAT_KEYS, Glob, KEYS, Resolver, Settings, absolute, confined, lexical};
     use crate::args::ConfigSource;
+
+    /// The text of a doc's section, from its `## ` heading to the next one.
+    fn section(doc: &str, heading: &str) -> String {
+        let doc = doc.replace("\r\n", "\n");
+        let (_, rest) = doc.split_once(&format!("\n{heading}\n")).expect(heading);
+        rest.split("\n## ").next().unwrap_or_default().to_owned()
+    }
+
+    /// A key a config file takes is documented: each top-level key as a bullet of usage.md's
+    /// "Configuration file", each `[format]` key in format.md's "Settings" example.
+    #[test]
+    fn every_config_key_is_documented() {
+        let usage = section(
+            include_str!("../../../docs/usage.md"),
+            "## Configuration file",
+        );
+        for key in KEYS {
+            assert!(
+                usage.contains(&format!("\n- `{key}` ")),
+                "{key} in usage.md"
+            );
+        }
+        let format = section(include_str!("../../../docs/format.md"), "## Settings");
+        for key in FORMAT_KEYS {
+            assert!(
+                format.contains(&format!("\n{key} = ")),
+                "{key} in format.md"
+            );
+        }
+    }
 
     #[test]
     fn lexical_folds_dot_dot_by_name_and_keeps_it_above_a_relative_start() {

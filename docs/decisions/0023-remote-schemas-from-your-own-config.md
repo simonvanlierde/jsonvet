@@ -47,7 +47,7 @@ The language server never waits for the network. It uses a single background wor
 bounded queue to refresh missing or stale copies. The worker checks the current allowlist before
 each download. A full queue lets checks continue using what is cached. When a download finishes,
 the worker can take URLs that open files still need. Successful downloads recheck only the open
-files that selected that URL. See [remote schemas](../usage.md#remote-schemas) for the limits.
+files that selected that URL. See [remote schemas](../schemas.md#remote-schemas) for the limits.
 
 ## Consequences
 

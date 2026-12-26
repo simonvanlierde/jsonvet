@@ -29,10 +29,10 @@ env:
 jobs:
   # Whether a pull request changes code: any file outside the docs, the editors, the playground,
   # the conformance matrix and the project's prose. The tests read README.md, docs/usage.md,
-  # docs/format.md, docs/json-output.schema.json and playground/settings.mjs, so those count as
-  # code. A pull request without code runs only `lint` and `vscode`. The gated jobs run unless
-  # `code` is 'false', so a scheduled or manual run (which skips this job) and a failed run of this
-  # job run everything.
+  # docs/ci.md, docs/format.md, docs/json-output.schema.json and playground/settings.mjs, so
+  # those count as code. A pull request without code runs only `lint` and `vscode`. The gated
+  # jobs run unless `code` is 'false', so a scheduled or manual run (which skips this job) and a
+  # failed run of this job run everything.
   changes:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -49,7 +49,7 @@ jobs:
           # --no-renames: a file moved into an excluded folder must still list its old path.
           git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/files"
           cat "$RUNNER_TEMP/files"
-          if grep -Eqx 'README\.md|docs/(usage|format)\.md|docs/json-output\.schema\.json|playground/settings\.mjs' "$RUNNER_TEMP/files" ||
+          if grep -Eqx 'README\.md|docs/(usage|ci|format)\.md|docs/json-output\.schema\.json|playground/settings\.mjs' "$RUNNER_TEMP/files" ||
             grep -Evqx '(docs|editors|playground|conformance|scripts/docs-site|\.github/ISSUE_TEMPLATE)/.*|[A-Z_]+\.md|\.github/pull_request_template\.md|CITATION\.cff|codemeta\.json|citesync\.toml|wrangler\.preview\.jsonc' "$RUNNER_TEMP/files"; then
             echo code=true >> "$GITHUB_OUTPUT"
           else

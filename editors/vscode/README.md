@@ -22,7 +22,7 @@ adds them for `.json5`, `.jwcc` and `.hujson` files, without syntax highlighting
 Complete property names and enum values, or hover over a property name for its title and
 description, in JSON, JSONC, JWCC and JSON5. These features use the same schemas as jsonvet's
 diagnostics, and work offline unless your own config file lists
-[`remote-schemas`](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#remote-schemas).
+[`remote-schemas`](https://github.com/simonvanlierde/jsonvet/blob/main/docs/schemas.md#remote-schemas).
 
 A change to a `jsonvet.toml` or `pyproject.toml` checks every open file again.
 
@@ -34,7 +34,7 @@ it and shows jsonvet's other problems beside it, so none shows twice. VS Code al
 Schemas it knows, such as those it downloads from SchemaStore for `package.json` and
 `tsconfig.json`; jsonvet checks the local schemas a file's `$schema` or `jsonvet.toml` names, and
 downloads a `$schema` URL only when your own config file lists it under
-[`remote-schemas`](https://github.com/simonvanlierde/jsonvet/blob/main/docs/usage.md#remote-schemas). JSON5 and JSON Lines files get all of jsonvet's problems.
+[`remote-schemas`](https://github.com/simonvanlierde/jsonvet/blob/main/docs/schemas.md#remote-schemas). JSON5 and JSON Lines files get all of jsonvet's problems.
 
 Completion and hover are not split this way. In a JSON or JSONC file whose `$schema` names a local
 schema, VS Code completes and hovers from it too, so a suggestion or a description can show twice.

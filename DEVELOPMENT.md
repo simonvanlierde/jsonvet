@@ -98,7 +98,8 @@ Other workflows:
   jsonvet's own cases under a schema's `extra/`.
 - **File lists.** A new default extension or file name in the library (`Dialect::EXTENSIONS`,
   `Dialect::FILE_NAMES`) goes into both hooks in `.pre-commit-hooks.yaml`, `scripts/action.sh`,
-  and the README's file list and dialect table, or `crates/jsonvet-cli/tests/file_lists.rs` fails.
+  the README's file list and the dialect table in `docs/usage.md`, or
+  `crates/jsonvet-cli/tests/file_lists.rs` fails.
 - **New rules and dialects.** A rule goes in `Rule::ALL` (`crates/jsonvet/src/rule.rs`), with a
   `rule.<id>.explanation` in `crates/jsonvet-cli/src/messages.rs` and the same words in a
   `### <id>` section of `docs/usage.md`, or `every_rule_has_help_that_its_docs_section_holds`
@@ -202,7 +203,7 @@ A release changes the version in these places, in one commit on a branch:
 3. the pin in `setup.py`
 4. `version` in `editors/vscode/package.json`
 5. `rev: vX.Y.Z` in the hook examples in `README.md`, `docs/usage.md` and `docs/format.md`, and the
-   `jsonvet@X.Y.Z` Trunk pin in `docs/usage.md`
+   `jsonvet@X.Y.Z` Trunk pin in `docs/ci.md`
 6. in `CHANGELOG.md`, the Unreleased entries moved under a new `## [X.Y.Z] - date` heading, and
    the compare links at the bottom
 

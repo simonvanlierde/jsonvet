@@ -57,7 +57,7 @@ Options:
       --schema FILE             Check each file against the JSON Schema in FILE, reported
                                 under the rule schema. Overrides the schemas setting and a
                                 file's local $schema or $schema URL.
-                                Limits: docs/usage.md in the repository.
+                                Limits: docs/schemas.md in the repository.
       --schema-catalog          Enable HTTPS SchemaStore lookup by file name as a fallback.
                                 Cached downloads stay fresh for seven days.
       --require-schema-files    Report a local $schema that names no file as a schema error

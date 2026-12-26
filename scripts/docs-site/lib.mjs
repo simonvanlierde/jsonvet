@@ -25,6 +25,8 @@ export const MATRIX = "docs/conformance.json";
 export const GROUPS = ["Start", "Reference", "Evidence", "Project"];
 export const NAV = [
   ["docs/usage.md", "Usage", "Reference"],
+  ["docs/ci.md", "CI", "Reference"],
+  ["docs/schemas.md", "JSON Schema", "Reference"],
   ["docs/format.md", "Formatting", "Reference"],
   ["docs/editors.md", "Editors", "Reference"],
   ["docs/conformance.md", "Conformance report", "Evidence"],

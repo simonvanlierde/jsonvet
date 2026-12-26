@@ -4,11 +4,12 @@ import Search from "virtual:starlight/components/Search";
 import { chrome, DOCS, QUICK_START, ruleIds } from "../../lib.mjs";
 const [before, after] = chrome("header.html").split("<!--search-->");
 const reference = DOCS + "usage.html";
+const ci = DOCS + "ci.html";
 const directResults = [
   ["install jsonvet", { href: QUICK_START, label: "Install jsonvet" }],
-  ["sarif", { href: reference + "#sarif", label: "SARIF output and code scanning" }],
-  ["gitlab", { href: reference + "#gitlab-code-quality", label: "GitLab Code Quality" }],
-  ["gitlab code quality", { href: reference + "#gitlab-code-quality", label: "GitLab Code Quality" }],
+  ["sarif", { href: ci + "#sarif", label: "SARIF output and code scanning" }],
+  ["gitlab", { href: ci + "#gitlab-code-quality", label: "GitLab Code Quality" }],
+  ["gitlab code quality", { href: ci + "#gitlab-code-quality", label: "GitLab Code Quality" }],
   ...ruleIds().map((rule) => [rule, { href: `${reference}#${encodeURIComponent(rule)}`, label: `Rule reference: ${rule}` }]),
 ];
 ---

@@ -30,14 +30,14 @@ at a time ([design.md](docs/design.md#--schema)).
 
 - jsonschema collects every error of one validation call before jsonvet sees any. So a schema
   that puts an `anyOf` around `additionalProperties` can take gigabytes on a document with many
-  failing values ([sizes](docs/usage.md#json-schema-limits)). Closing it needs a way in
+  failing values ([sizes](docs/schemas.md#json-schema-limits)). Closing it needs a way in
   jsonschema to stop early.
 - A string too costly to match against a pattern under an `allOf`, beside many strings that fail
   that pattern, costs more than the input explains, and the cost grows faster than the input.
   One beside 1,600,000 failing strings (a 9.6 MB file) took 62 s and 7.5 GB, against 6.3 s and
   1.35 GB without it.
 - Compiling a schema's patterns is capped per pattern, per schema and per run
-  ([caps](docs/usage.md#json-schema-limits)), but what the caps allow is still far more than a
+  ([caps](docs/schemas.md#json-schema-limits)), but what the caps allow is still far more than a
   schema's size explains. 1,000 patterns just under 2 MB compiled, in a 32 KB schema, take 3.5 s
   and 1.4 GB on a file that passes. A failing document, or one lookahead among the patterns, makes
   jsonvet compile them a second time to check it a member at a time: 7.5 s and 2.7 GB, or 11 s
@@ -114,4 +114,4 @@ installed binary: `cargo audit bin $(command -v jsonvet)` (`cargo install cargo-
 
 The GitHub Action checks that the wheel it downloads has provenance from `release.yml` on a
 version tag, and stops if verification fails. It does not pin the exact source tag as the command
-above does. See the [Action reference](docs/usage.md#github-action) for when it skips verification.
+above does. See the [Action reference](docs/ci.md#github-action) for when it skips verification.

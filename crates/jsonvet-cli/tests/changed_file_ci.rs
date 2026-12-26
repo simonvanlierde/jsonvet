@@ -180,7 +180,7 @@ fn local_git_vars() -> String {
 }
 
 fn recipe() -> &'static str {
-    let docs = include_str!("../../../docs/usage.md");
+    let docs = include_str!("../../../docs/ci.md");
     let (_, section) = docs
         .split_once("## Check only changed files in CI\n")
         .expect("changed-file recipe heading");

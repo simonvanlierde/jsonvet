@@ -18,8 +18,8 @@ pub(crate) const UNREADABLE: &str = "unreadable";
 /// A value the file's schema rejects. A CLI rule: the library knows no schemas.
 pub(crate) const SCHEMA: &str = "schema";
 
-/// GitHub code scanning keeps only the top 5,000 results of a run with more than 25,000, and
-/// rejects a run past 1,000,000. The rest are counted in a tool notification instead.
+/// GitHub code scanning rejects a run with more than 25,000 results. The rest are counted in a tool
+/// notification instead.
 pub(crate) const MAX_RESULTS: usize = 25_000;
 
 /// What the tool notification and stderr say about results past [`MAX_RESULTS`].

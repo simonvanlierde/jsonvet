@@ -13,7 +13,7 @@ input and output.
   names and enum values as you type. Hover over a property name to see its schema's title and
   description. Both use the same schema as diagnostics, with `jsonvet.toml` taking
   precedence over the file's `$schema`. They work offline and do not fetch schemas or references,
-  unless your own config file lists [`remote-schemas`](usage.md#remote-schemas) prefixes. Then
+  unless your own config file lists [`remote-schemas`](schemas.md#remote-schemas) prefixes. Then
   the server downloads a `$schema` URL under them in the background and checks the open files
   again when the download ends.
 - **Quick fixes** for the problems that have a safe fix, as `--fix` makes it

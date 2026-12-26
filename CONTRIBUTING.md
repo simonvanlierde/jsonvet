@@ -21,7 +21,7 @@ A pull request over 500 changed lines (generated files excluded) gets a CI warni
 refactor into its own pull request.
 
 Put each detail of the docs in one place and link to it: the README to get started,
-`docs/usage.md` for the reference, `docs/design.md` for why, and
+`docs/usage.md`, `docs/ci.md` and `docs/schemas.md` for the reference, `docs/design.md` for why, and
 [docs/decisions/](docs/decisions/README.md) for the choices behind it.
 
 ## Choosing dependencies

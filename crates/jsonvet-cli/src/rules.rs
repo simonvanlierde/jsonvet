@@ -125,6 +125,22 @@ pub(crate) fn unknown(id: &str) -> String {
 mod tests {
     use super::{defaults, explain, explanation, ids, unknown};
 
+    /// The README's rule table lists every rule, in order, and nothing else.
+    #[test]
+    fn the_readme_rule_table_lists_every_rule() {
+        let readme = include_str!("../../../README.md").replace("\r\n", "\n");
+        let (_, table) = readme
+            .split_once("\n## Rules\n\n")
+            .expect("the Rules section");
+        let listed: Vec<&str> = table
+            .lines()
+            .take_while(|line| line.starts_with('|'))
+            .skip(2)
+            .filter_map(|row| row.split('`').nth(1))
+            .collect();
+        assert_eq!(listed, ids().collect::<Vec<_>>());
+    }
+
     /// Each paragraph of a rule's explanation, words only, is in its section of usage.md,
     /// which may add a sentence on the default.
     #[test]
