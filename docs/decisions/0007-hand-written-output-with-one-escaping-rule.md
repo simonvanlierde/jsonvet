@@ -30,7 +30,7 @@ come, as JSON diagnostics are.
 ## Confirmation
 
 `each_output_path_escapes_names_and_messages`, `usage_errors_show_control_characters_escaped` and
-`sarif_keeps_other_brackets` in `crates/jsonvet-cli/tests/cli.rs`, and the unit tests in
+`sarif_keeps_other_brackets` in `crates/jsonvet-cli/tests/it/cli.rs`, and the unit tests in
 `output.rs`.
 
 ## Revisit if

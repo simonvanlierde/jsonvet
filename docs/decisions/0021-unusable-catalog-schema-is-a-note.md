@@ -44,7 +44,7 @@ the exit code does not see it.
 
 ## Confirmation
 
-The tests in `crates/jsonvet-cli/tests/catalog.rs`:
+The tests in `crates/jsonvet-cli/tests/it/catalog.rs`:
 `an_unusable_catalog_schema_does_not_stop_the_other_files`,
 `matched_unsupported_origin_is_a_note_and_the_file_is_checked_without_a_schema`,
 `a_catalog_that_cannot_be_loaded_stops_the_run` and

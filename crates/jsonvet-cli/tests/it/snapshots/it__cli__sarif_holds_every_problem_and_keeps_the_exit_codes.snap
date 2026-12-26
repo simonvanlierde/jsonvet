@@ -1,5 +1,5 @@
 ---
-source: crates/jsonvet-cli/tests/cli.rs
+source: crates/jsonvet-cli/tests/it/cli.rs
 expression: "serde_json::to_string_pretty(&sarif).expect(\"JSON\")"
 ---
 {

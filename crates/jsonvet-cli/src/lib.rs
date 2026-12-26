@@ -89,7 +89,7 @@ fn on_big_stack<T: Send + 'static>(f: fn() -> T) -> T {
 }
 
 fn run_here() -> ExitCode {
-    // NOTE: a hidden trigger for tests/cli.rs, so the panic hook runs without a real bug. Debug
+    // NOTE: a hidden trigger for tests/it/cli.rs, so the panic hook runs without a real bug. Debug
     // builds only, so release binaries cannot be made to panic on purpose.
     #[cfg(debug_assertions)]
     assert!(
@@ -2223,7 +2223,7 @@ mod tests {
         use super::{Format, Look, Terminal, look};
         let terminal = |tty, color| Terminal { tty, color };
         // Off a terminal, `color_forced_off_a_terminal_keeps_one_line_per_problem` in
-        // tests/cli.rs covers each case end to end.
+        // tests/it/cli.rs covers each case end to end.
         let frames = |color| Look {
             frames: true,
             color,

@@ -7,7 +7,7 @@ use std::process::Output;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-mod common;
+use crate::common;
 
 const SCHEMA: &str = "https://schemas.example.com/server.json";
 const OWN_CONFIG: &str = "remote-schemas = [\"https://schemas.example.com/\"]\n";

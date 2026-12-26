@@ -49,7 +49,7 @@ and its `exit_code` is the process's; a failed write to standard output can leav
 
 ## Confirmation
 
-`json_lines_stream_records_and_end_with_a_summary` in `crates/jsonvet-cli/tests/cli.rs`, which
+`json_lines_stream_records_and_end_with_a_summary` in `crates/jsonvet-cli/tests/it/cli.rs`, which
 also checks each line against `$defs/record` in `docs/json-output.schema.json`, and the unit tests
 in `json.rs`.
 

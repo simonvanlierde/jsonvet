@@ -67,7 +67,7 @@ its user name, query or fragment.
 
 ## Confirmation
 
-The tests in `crates/jsonvet-cli/tests/remote.rs` and the `remote_` tests in
+The tests in `crates/jsonvet-cli/tests/it/remote.rs` and the `remote_` tests in
 `crates/jsonvet-cli/src/catalog.rs`.
 
 ## Revisit if

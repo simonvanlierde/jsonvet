@@ -1,5 +1,5 @@
 ---
-source: crates/jsonvet-cli/tests/corpus.rs
+source: crates/jsonvet-cli/tests/it/corpus.rs
 expression: out
 ---
 i-json/bom.json -> 0

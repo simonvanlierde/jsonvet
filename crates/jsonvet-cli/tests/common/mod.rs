@@ -1,4 +1,4 @@
-//! Helpers shared by the CLI integration tests, each of which is its own binary.
+//! Helpers shared by the CLI integration tests: tests/it and the binaries beside it.
 #![allow(
     dead_code,
     clippy::expect_used,

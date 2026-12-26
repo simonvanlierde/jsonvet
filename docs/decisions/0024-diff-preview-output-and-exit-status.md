@@ -55,7 +55,7 @@ nothing. A diff past the cap is correct but larger than it could be.
 ## Confirmation
 
 `diff_applies_to_the_bytes_fix_writes` and `fmt_diff_applies_to_the_bytes_fmt_writes` in
-`crates/jsonvet-cli/tests/fix.rs` and `tests/fmt.rs`, which apply each diff to a copy and
+`crates/jsonvet-cli/tests/it/fix.rs` and `tests/it/fmt.rs`, which apply each diff to a copy and
 compare it with what the write path wrote, and the unit tests in `diff.rs`.
 
 ## Revisit if

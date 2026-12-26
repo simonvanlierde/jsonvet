@@ -9,7 +9,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-mod common;
+use crate::common;
 
 use common::{
     clean_command as command, run as jsonvet_stderr, run_stdin as jsonvet_stdin, workdir,

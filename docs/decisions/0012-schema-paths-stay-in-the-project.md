@@ -66,7 +66,7 @@ file's own keys and values.
 `a_schema_named_by_the_file_or_a_config_quotes_nothing_from_it_in_its_errors`,
 `a_config_file_outside_the_project_named_by_config_may_name_a_schema_beside_it`,
 `a_file_in_another_repository_takes_schemas_from_its_own_project` in
-`crates/jsonvet-cli/tests/cli.rs`'s `mod schema`,
+`crates/jsonvet-cli/tests/it/cli.rs`'s `mod schema`,
 `without_git_schemas_are_confined_to_where_the_search_stops` in its `mod file_reads`, and
 `every_spelling_of_a_schema_path_reads_it_once` in `crates/jsonvet-cli/src/lib.rs`.
 

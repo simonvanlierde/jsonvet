@@ -607,7 +607,7 @@ mod tests {
             ["-dash.json", "--y.json", "--dialect=json", "a.json"]
         );
         // An unknown `-x` or `--name`, or a known `--name=value`, is a file only when it exists;
-        // tests/cli.rs covers that case.
+        // tests/it/cli.rs covers that case.
         for unknown in [
             "--strcit",
             "--help=x",

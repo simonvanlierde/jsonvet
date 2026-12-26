@@ -33,7 +33,7 @@ A repository without `.git` that relied on a config above the working directory 
 
 `without_git_the_search_stops_at_the_working_directory`,
 `an_error_in_a_symlinked_config_file_shows_no_value_from_it` and
-`the_user_config_applies_only_without_a_project_config` in `crates/jsonvet-cli/tests/cli.rs`.
+`the_user_config_applies_only_without_a_project_config` in `crates/jsonvet-cli/tests/it/cli.rs`.
 
 ## Revisit if
 

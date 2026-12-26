@@ -50,7 +50,7 @@ including when no folder is open, stops at its own folder.
 ## Confirmation
 
 `cargo nextest run -p jsonvet-cli lsp` runs the server's tests through its message loop, and
-`lsp_checks_a_document_over_stdio_and_exits_0_after_shutdown` in `tests/cli.rs` runs the binary.
+`lsp_checks_a_document_over_stdio_and_exits_0_after_shutdown` in `tests/it/cli.rs` runs the binary.
 
 ## Revisit if
 
