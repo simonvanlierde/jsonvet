@@ -34,8 +34,8 @@ gives what formatting the file does.
 ## Consequences
 
 A message field the server reads is a string in the code, not a type: a typo is a bug no compiler
-finds, which the in-process tests in `lsp.rs` guard. Each request makes a new config resolver, and
-a schema is read again for each check. Where the client allows it, the server has it watch
+finds, which the in-process tests in `lsp/tests.rs` guard. Each request makes a new config resolver,
+and a schema is read again for each check. Where the client allows it, the server has it watch
 `jsonvet.toml`, `pyproject.toml`, the user's config file and the local schemas used by open
 documents. The schema watches change with the open documents. A change to a watched file checks
 every open document again. Changes queued behind a running check are checked once, at their
