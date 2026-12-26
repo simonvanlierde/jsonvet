@@ -140,6 +140,10 @@ echo '{}' > "$sparse/cfg/bad.json"
 )
 got=$(cd "$sparse" && list_files "" python3 && printf '%s|' "${files[@]}")
 [[ "$got" == "keep/a.json|" ]] || fail "sparse checkout: got [$got], want [keep/a.json|]"
+# One that an earlier step deleted is listed, so jsonvet reports it.
+rm "$sparse/keep/a.json"
+got=$(cd "$sparse" && list_files "" python3 && printf '%s|' "${files[@]}")
+[[ "$got" == "keep/a.json|" ]] || fail "deleted file: got [$got], want [keep/a.json|]"
 
 # A checkout another user owns, as in a container job: git refuses it unless told to trust it, and
 # the script trusts the workspace only. No setting of the repository runs a command.
@@ -154,7 +158,11 @@ for files_input in "" "deep/er/*.json"; do
 done
 [[ ! -e "$tmp/ran.log" ]] || fail "the repository's core.fsmonitor ran"
 if (cd "$ign" && GIT_TEST_ASSUME_DIFFERENT_OWNER=1 git rev-parse 2> /dev/null); then
-  echo "skipped: this git does not check who owns a checkout"
+  echo "skipped another user's checkout: $(git version) does not check who owns one"
+elif (cd "$ign" && ! GIT_TEST_ASSUME_DIFFERENT_OWNER=1 git -c safe.directory="$(pwd -P)" rev-parse 2> /dev/null); then
+  echo "skipped trusting another user's checkout: $(git version) takes no safe.directory on the command line"
+  out=$(cd "$ign" && GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GITHUB_WORKSPACE="$ign" list_files "" python3 2>&1) && fail "listed a checkout that git refuses"
+  [[ "$out" == *"needs git 2.38 or later"* ]] || fail "an old git is not named as the reason: [$out]"
 else
   export GIT_TEST_ASSUME_DIFFERENT_OWNER=1
   for files_input in "" "deep/er/*.json"; do
@@ -165,23 +173,52 @@ else
   [[ "$out" == *safe.directory* ]] || fail "git's reason for refusing a checkout is hidden: [$out]"
   out=$(cd "$ign" && GITHUB_WORKSPACE="$repo" list_files "deep/er/*.json" python3 2>&1)
   [[ "$out" == *"::warning"*safe.directory* ]] || fail "a glob lost the ignore filter without a warning: [$out]"
-  # A partial clone whose .gitignore is neither on disk nor in the object store.
-  blob=$(GIT_TEST_ASSUME_DIFFERENT_OWNER=0 git -C "$ign" rev-parse :.gitignore)
-  (
-    unset GIT_TEST_ASSUME_DIFFERENT_OWNER
-    cd "$ign" || exit 1
-    git -c core.fsmonitor=false update-index --skip-worktree .gitignore
-    rm -f .gitignore ".git/objects/${blob:0:2}/${blob:2}"
-    git config core.repositoryformatversion 1
-    git config extensions.partialClone origin
-    git config remote.origin.url ssh://host.invalid/x
-    git config remote.origin.promisor true
-    git config core.sshCommand "$tmp/ran"
-  )
-  rm -f "$tmp/ran.log"
-  (cd "$ign" && GITHUB_WORKSPACE="$ign" list_files "deep/er/*.json" python3 2> /dev/null)
-  [[ ! -e "$tmp/ran.log" ]] || fail "the repository's core.sshCommand ran: [$(cat "$tmp/ran.log")]"
   unset GIT_TEST_ASSUME_DIFFERENT_OWNER
+fi
+
+# Outside a repository, a glob has no ignore filter to lose, so there is nothing to warn about. A
+# git that succeeds may still print trace lines or a hint.
+out=$(cd "$tmp/outside" && GIT_CEILING_DIRECTORIES="$tmp" list_files "*.json" python3 2>&1)
+[[ -z "$out" ]] || fail "a glob outside a repository warned: [$out]"
+out=$(cd "$ign" && GIT_TRACE=1 list_files "deep/er/*.json" python3 2>&1)
+[[ "$out" != *::warning* ]] || fail "git's trace lines became a warning: [$out]"
+
+# A partial clone whose .gitignore is neither on disk nor in the object store: git would fetch it
+# with the repository's core.sshCommand.
+(
+  cd "$ign" || exit 1
+  blob=$(git rev-parse :.gitignore)
+  git -c core.fsmonitor=false update-index --skip-worktree .gitignore
+  rm -f .gitignore ".git/objects/${blob:0:2}/${blob:2}" "$tmp/ran.log"
+  git config core.repositoryformatversion 1
+  git config extensions.partialClone origin
+  git config remote.origin.url ssh://host.invalid/x
+  git config remote.origin.promisor true
+  git config core.sshCommand "$tmp/ran"
+)
+out=$(cd "$ign" && list_files "deep/er/*.json" python3 2>&1)
+[[ ! -e "$tmp/ran.log" ]] || fail "the repository's core.sshCommand ran: [$(cat "$tmp/ran.log")]"
+[[ "$out" == *::warning*"not allowed"* ]] || fail "a .gitignore that git could not read gave no warning: [$out]"
+
+# Files laid out as a git repository, which a pull request can commit, are not one: the index there
+# lists only the good file.
+bare="$tmp/bare"
+mkdir "$bare"
+cp -R "$repo/.git/." "$bare"
+echo '{bad' > "$bare/bad.json"
+echo '{}' > "$bare/a.json"
+git config --file "$bare/config" core.bare false
+git config --file "$bare/config" core.worktree "$bare"
+if (cd "$bare" && GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CEILING_DIRECTORIES="$tmp" git rev-parse 2> /dev/null); then
+  echo "skipped another user's bare layout: $(git version) does not check who owns one"
+else
+  (cd "$bare" && GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CEILING_DIRECTORIES="$tmp" GITHUB_WORKSPACE="$bare" list_files "" python3 2> /dev/null) &&
+    fail "trusted a workspace without a .git"
+fi
+if (cd "$bare" && GIT_CEILING_DIRECTORIES="$tmp" git -c safe.bareRepository=explicit rev-parse 2> /dev/null); then
+  echo "skipped our own bare layout: $(git version) has no safe.bareRepository"
+else
+  (cd "$bare" && GIT_CEILING_DIRECTORIES="$tmp" list_files "" python3 2> /dev/null) && fail "used the checkout's own files as its repository"
 fi
 
 # A listing that fails is an error, not an empty pass.

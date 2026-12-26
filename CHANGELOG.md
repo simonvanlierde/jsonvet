@@ -111,10 +111,12 @@ breaking public contract.
   step, so `node_modules` was checked. When git cannot say what it ignores, the step warns.
 - GitHub Action: a job with `container:`, where another user owns the checkout, works. git refused
   the checkout with "detected dubious ownership", so the default `files` failed and a glob matched
-  ignored files. The step trusts the workspace folder for its own git calls only.
-- GitHub Action: the default `files` leaves out tracked files that are not on disk, as in a sparse
-  checkout. They failed the step with "no such file". When git cannot list the files, the step
-  fails; it passed with nothing checked.
+  ignored files. The step trusts the workspace folder for its own git calls only. This needs git
+  2.38 or later, or Ubuntu 22.04's git; with an older one the step names the reason.
+- GitHub Action: the default `files` leaves out the files a sparse checkout did not write. They
+  failed the step with "no such file".
+- GitHub Action: when git cannot list the files, the step fails with exit code 2. It passed with
+  nothing checked.
 - GitHub Action: `sarif` creates the folder of its path. A missing one failed with "the sarif input
   needs jsonvet 3.0.0 or later".
 
@@ -125,8 +127,9 @@ breaking public contract.
   `SHA256SUMS`, and the archives and wheels against their SBOM attestation too. Before, only
   the archives and wheels were checked, against provenance only and not against the tag.
 - GitHub Action: on Windows, a glob in `files` no longer runs a `git.exe` at the top of the
-  checked-out repository, and the step's git calls no longer run the repository's
-  `core.fsmonitor` command.
+  checked-out repository. The step's git calls no longer fetch, or run commands that the
+  repository's git settings name. With git 2.38 or later, they no longer take files that a pull
+  request lays out like a `.git` folder for the repository.
 
 - The language server marks each quick fix as preferred and names the diagnostics it fixes, so
   VS Code's Auto Fix (`Shift+Alt+.`) applies it ([VS Code](editors/vscode/README.md#formatting)).

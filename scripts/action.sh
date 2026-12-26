@@ -42,35 +42,37 @@ resolve_spec() {
   fi
 }
 
-# Adds a setting to the git calls after it, as `git -c` does. Arguments: the key, the value.
-git_setting() {
-  local n="${GIT_CONFIG_COUNT:-0}"
-  export "GIT_CONFIG_KEY_$n=$1" "GIT_CONFIG_VALUE_$n=$2" GIT_CONFIG_COUNT=$((n + 1))
-}
-
-# Prepares the environment for this script's git calls. Call it in a subshell, so that nothing
-# else trusts the folder.
+# Sets up this script's git calls: `git_options` for all of them, and a `git` that passes them.
+# Call it in a subshell, so that nothing else trusts the folder.
 prepare_git() {
-  local workspace
-  # git runs this setting of the repository as a command when it reads the index.
-  git_setting core.fsmonitor false
+  local workspace reason
+  # git runs core.fsmonitor as a command when it reads the index. And where there is no .git, it
+  # takes a folder laid out like one, which a pull request can commit, for the repository; git
+  # before 2.38 does not know the setting that stops this.
+  git_options=(-c core.fsmonitor=false -c safe.bareRepository=explicit)
+  # In a partial clone, reading a missing object fetches it with commands the repository's settings
+  # can name, such as core.sshCommand. No allowed protocol means no fetch.
+  export GIT_ALLOW_PROTOCOL=
+  git() { command git "${git_options[@]}" "$@"; }
   # In a container job another user can own the checkout, and git then refuses it with advice to
-  # set safe.directory. The workspace is the folder the job checked out to, so trust that one.
-  if [[ -n "$GITHUB_WORKSPACE" && "$(git rev-parse 2>&1)" == *safe.directory* ]]; then
+  # set safe.directory. Trust the workspace, the folder the job checked out to, if that made a .git:
+  # a pull request cannot commit one.
+  if [[ -n "$GITHUB_WORKSPACE" && -e "$GITHUB_WORKSPACE/.git" ]] && ! reason=$(git rev-parse 2>&1) &&
+    [[ "$reason" == *safe.directory* ]]; then
     workspace=$(cd "$GITHUB_WORKSPACE" && pwd -P) || return
-    git_setting safe.directory "$workspace"
-    # In a partial clone, reading a missing object fetches it with commands the repository's
-    # settings can name, such as core.sshCommand. No allowed protocol means no fetch.
-    export GIT_ALLOW_PROTOCOL=
+    git_options+=(-c "safe.directory=$workspace")
+    if ! reason=$(git rev-parse 2>&1) && [[ "$reason" == *safe.directory* ]]; then
+      echo "::warning title=jsonvet action::another user owns the checkout, and $(git version) is too old for this step to trust it: that needs git 2.38 or later" >&2
+    fi
   fi
 }
 
-# Prints the index entries of the default list, each ending in NUL: the same file names as the
-# pre-commit hook's `files` pattern. A pathspec `*` also matches `/`, so `*.json` finds files at
-# any depth.
+# Prints the index entries of the default list, each with its `ls-files -t` tag and ending in NUL:
+# the same file names as the pre-commit hook's `files` pattern. A pathspec `*` also matches `/`, so
+# `*.json` finds files at any depth.
 tracked_files() (
   prepare_git
-  git ls-files -z -s -- '*.json' '*.jsonc' '*.json5' '*.geojson' \
+  git ls-files -z -s -t -- '*.json' '*.jsonc' '*.json5' '*.geojson' \
     '*.jsonld' '*.hujson' '*.jwcc' '*.code-workspace' '*.code-snippets' \
     '*.webmanifest' '*.jsonl' '*.ndjson' '.babelrc' '*/.babelrc'
 )
@@ -125,18 +127,19 @@ def expand(done, parts):
 
 def run_git(*args, stdin=b"", codes=(0,)):
     try:
-        done = subprocess.run([git, *args], input=stdin, capture_output=True)
+        done = subprocess.run([*git, *args], input=stdin, capture_output=True)
         code, reason, output = done.returncode, os.fsdecode(done.stderr), done.stdout
     except OSError as error:
         code, reason, output = None, str(error), None
-    # Outside a git work tree nothing is ignored, and that is no problem to report.
-    if (reason or code not in codes) and "not a git repository" not in reason:
+    # Outside a git work tree nothing is ignored, and that is no problem to report. A fetch this
+    # script blocks leaves out a .gitignore, though git succeeds.
+    if code not in codes and "not a git repository" not in reason or "not allowed" in reason:
         print("::warning title=jsonvet action::globs in the files input may match files git "
               f"ignores: git {args[0]} said:", *reason.split(), file=sys.stderr)
     return output if code in codes else None
 
 def ignored(paths):
-    top = run_git("rev-parse", "--show-toplevel") if git and paths else None
+    top = run_git("rev-parse", "--show-toplevel") if git[0] and paths else None
     if top is None:
         return set()
     top = os.path.join(os.path.realpath(os.fsdecode(top.rstrip(b"\r\n"))), "")
@@ -161,9 +164,10 @@ def ignored(paths):
     found = set((found or b"").split(b"\0"))
     return {path for path, spec in asked.items() if spec in found}
 
-git = sys.argv[1]
+split = sys.argv.index("--")
+git = sys.argv[1:split]
 matches = []
-for pattern in sys.argv[2:]:
+for pattern in sys.argv[split + 1:]:
     # Wildcards match files only: jsonvet cannot check a folder.
     matches.append((pattern, [p for p in sorted(expand([], pattern.replace(os.sep, "/").split("/")))
                               if not (glob.has_magic(pattern) and os.path.isdir(p))]))
@@ -176,7 +180,7 @@ for pattern, matched in matches:
         if path not in seen:
             seen.add(path)
             sys.stdout.buffer.write(os.fsencode(path.replace(os.sep, "/")) + b"\0")
-' "$git" "$@"
+' "$git" "${git_options[@]}" -- "$@"
 )
 
 # Fills `files` with what to check. Arguments: the `files` input, the Python that expands globs.
@@ -204,10 +208,12 @@ list_files() {
     fi
   elif tracked_files > "$list"; then
     # Only regular files: pre-commit's `types: [text]` skips symlinks (mode 120000) and submodules
-    # (160000). A sparse checkout tracks files that are not on disk.
+    # (160000). A file that a sparse checkout left out (tag S) is not on disk. jsonvet reports any
+    # other missing file.
     while IFS= read -r -d '' line; do
       file="${line#*$'\t'}"
-      [[ "$line" == 100* && -f "$file" ]] && files+=("$file")
+      [[ "$line" == ?" 100"* ]] || continue
+      [[ "$line" == S* && ! -e "$file" ]] || files+=("$file")
     done < "$list"
   else
     error "git could not list the tracked files, as its error above says. The default file list needs a git checkout in the working directory: run actions/checkout first, or set the files input"
