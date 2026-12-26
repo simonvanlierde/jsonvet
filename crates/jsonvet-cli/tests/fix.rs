@@ -7,13 +7,11 @@
 )]
 
 use std::fs;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::path::PathBuf;
 
 mod common;
 
-use common::read;
+use common::{read, run, run_stdin};
 
 /// A [`common::workdir`] whose plain `.json` files are checked as JSON, not the JSON5 default.
 fn workdir(files: &[(&str, &str)]) -> PathBuf {
@@ -24,40 +22,6 @@ fn workdir(files: &[(&str, &str)]) -> PathBuf {
     )
     .expect("write config");
     dir
-}
-
-/// Exit code, stdout and stderr.
-fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
-    let out = common::jsonvet_command()
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("run jsonvet");
-    (
-        out.status.code().expect("an exit code"),
-        String::from_utf8(out.stdout).expect("UTF-8 output"),
-        String::from_utf8(out.stderr).expect("UTF-8 errors"),
-    )
-}
-
-fn run_stdin(dir: &Path, args: &[&str], input: &str) -> (i32, String, String) {
-    let mut child = common::jsonvet_command()
-        .args(args)
-        .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("run jsonvet");
-    let mut stdin = child.stdin.take().expect("a stdin pipe");
-    stdin.write_all(input.as_bytes()).expect("write stdin");
-    drop(stdin);
-    let out = child.wait_with_output().expect("wait for jsonvet");
-    (
-        out.status.code().expect("an exit code"),
-        String::from_utf8(out.stdout).expect("UTF-8 output"),
-        String::from_utf8(out.stderr).expect("UTF-8 errors"),
-    )
 }
 
 #[test]
@@ -366,6 +330,9 @@ fn a_run_that_fixes_nothing_prints_what_a_run_without_fix_prints() {
 #[cfg(target_os = "linux")] // macOS has no /dev/full
 #[test]
 fn a_stderr_that_cannot_be_written_exits_2_with_the_fixed_text() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
     let dir = workdir(&[]);
     for (args, input, start) in [
         (&["--fix", "-"][..], "{\"a\":1,\n\"a\":2,}", "{\"a\":1,"),

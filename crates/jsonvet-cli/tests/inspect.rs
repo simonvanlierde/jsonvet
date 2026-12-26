@@ -3,25 +3,20 @@
 
 mod common;
 
-use common::{jsonvet_command, workdir};
+use common::{jsonvet_command, output, workdir};
 use std::path::Path;
 
 fn run(dir: &Path, args: &[&str], code: i32) -> (String, String) {
-    let output = jsonvet_command()
-        .current_dir(dir)
-        .env("XDG_CACHE_HOME", dir.join("cache"))
-        .env("XDG_CONFIG_HOME", dir.join("config"))
-        .env("APPDATA", dir.join("config"))
-        .args(args)
-        .output()
-        .expect("run jsonvet");
-    let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
-    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
-    assert_eq!(
-        output.status.code(),
-        Some(code),
-        "{args:?}\n{stdout}{stderr}"
+    let (got, stdout, stderr) = output(
+        jsonvet_command()
+            .current_dir(dir)
+            .env("XDG_CACHE_HOME", dir.join("cache"))
+            .env("XDG_CONFIG_HOME", dir.join("config"))
+            .env("APPDATA", dir.join("config"))
+            .args(args),
+        None,
     );
+    assert_eq!(got, code, "{args:?}\n{stdout}{stderr}");
     (stdout, stderr)
 }
 

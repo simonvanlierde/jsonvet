@@ -3,7 +3,7 @@
 #![allow(clippy::expect_used, reason = "test setup must fail loudly")]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -67,7 +67,7 @@ fn setup(own: Option<&str>) -> PathBuf {
 }
 
 fn run(path: &Path, args: &[&str]) -> Output {
-    common::clean_env(&mut Command::new(env!("CARGO_BIN_EXE_jsonvet")))
+    common::jsonvet_command()
         .current_dir(path.join("project"))
         .env("XDG_CACHE_HOME", path.join("cache"))
         .env("XDG_CONFIG_HOME", path.join("config"))
@@ -197,7 +197,7 @@ fn a_file_in_the_user_config_folder_reads_that_config_as_the_users_own() {
     {
         std::os::unix::fs::symlink(path.join("config"), path.join("linked"))
             .expect("config folder link");
-        let result = common::clean_env(&mut Command::new(env!("CARGO_BIN_EXE_jsonvet")))
+        let result = common::jsonvet_command()
             .current_dir(path.join("linked/jsonvet"))
             .env("XDG_CACHE_HOME", path.join("cache"))
             .env("XDG_CONFIG_HOME", path.join("linked"))
@@ -337,7 +337,7 @@ struct Server {
 #[cfg(unix)]
 impl Server {
     fn start(path: &Path) -> Self {
-        let mut child = common::clean_env(&mut Command::new(env!("CARGO_BIN_EXE_jsonvet")))
+        let mut child = common::jsonvet_command()
             .arg("lsp")
             .current_dir(path.join("project"))
             .env("XDG_CACHE_HOME", path.join("cache"))
@@ -451,7 +451,7 @@ fn the_language_server_checks_against_a_cached_remote_schema() {
 #[test]
 fn a_run_without_prefixes_needs_no_cache_folder() {
     let path = setup(None);
-    let result = common::clean_env(&mut Command::new(env!("CARGO_BIN_EXE_jsonvet")))
+    let result = common::jsonvet_command()
         .current_dir(path.join("project"))
         .env("XDG_CONFIG_HOME", path.join("config"))
         .env_remove("XDG_CACHE_HOME")
