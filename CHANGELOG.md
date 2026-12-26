@@ -81,6 +81,10 @@ breaking public contract.
 - In the playground, Format and Fix no longer freeze Chrome and Safari on a text of thousands of
   lines. Ctrl+Z after them brings back the selection too, and redo no longer empties the editor in
   Chrome.
+- With forced colors, such as Windows contrast themes, the playground shows its marks on the text and
+  the severity shapes, and the docs search shows the matched word on a dark ground.
+- On a short window, such as a phone on its side or a page at 400% zoom, the docs' header scrolls
+  away instead of covering half the text.
 - `jsonvet fmt` reads every config file before it writes any file. An error in one config file
   used to stop the run with exit 2 only after the other files had been rewritten, and nothing
   named them ([Configuration file](docs/usage.md#configuration-file)).

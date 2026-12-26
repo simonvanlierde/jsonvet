@@ -150,6 +150,11 @@ mobile-starlight-toc .dropdown a { font: 13px/1.6 var(--mono); }
    phone GitHub goes first (the footer's "source" has it), then install (the menu's Start has it). */
 @media (max-width: 25rem) { .bar nav a[href^="https://github.com/simonvanlierde/jsonvet"]:last-child { display: none; } }
 @media (max-width: 22.5rem) { .bar nav a:not(:first-child) { display: none; } }
+/* On a short window, such as a page at 400% zoom, the bars would hold half of it: they scroll away. */
+@media (max-width: 49.99rem) and (max-height: 30rem) {
+  .page > header, .sl-menu-button, mobile-starlight-toc nav { position: absolute; }
+  :root { scroll-padding-top: 1.5rem; }
+}
 .colophon { margin-top: 1.5rem; padding-top: 0; border-top: 0; }
 
 /* Code without Expressive Code: the tint, scrolling on its own, in the mono. A wide table scrolls in
@@ -160,4 +165,8 @@ mobile-starlight-toc .dropdown a { font: 13px/1.6 var(--mono); }
 /* Starlight makes a table scroll itself, with no way to focus it: the box scrolls instead. */
 .scroll table { display: table; margin: 0; }
 .sl-markdown-content :is(th, td) { padding: .25rem .75rem .25rem 0; }
-@media (forced-colors: active) { .sl-markdown-content pre { border: 1px solid CanvasText; } }
+@media (forced-colors: active) {
+  .sl-markdown-content pre { border: 1px solid CanvasText; }
+  /* The browser's own `mark` colour is black in forced colours too, also on a black canvas. */
+  #starlight__search mark { color: CanvasText; }
+}
