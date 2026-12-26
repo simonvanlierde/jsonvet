@@ -83,7 +83,7 @@ def main() -> int:
     found["vscode extension"] = pep440(
         json.loads((ROOT / "editors" / "vscode" / "package.json").read_text())["version"]
     )
-    trunk = re.findall(r"jsonvet@(\S+)", (ROOT / "docs/ci.md").read_text())
+    trunk = re.findall(r"- jsonvet@(\S+)", (ROOT / "docs/ci.md").read_text())
     found["ci.md trunk pin"] = pep440(trunk[0]) if len(trunk) == 1 else None
     found.update({f"hook rev {i + 1}": pep440(rev) for i, rev in enumerate(revs)})
     print(f"{'cargo version':16} {cargo}")  # the tag's form; the rows below are PEP 440

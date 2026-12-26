@@ -1,11 +1,26 @@
 # CI
 
-Run jsonvet in GitHub Actions, GitLab CI, Trunk or any other CI, and upload its reports.
+Run jsonvet in GitHub Actions, GitLab CI or Trunk, check only the files a change touches, and
+upload SARIF or GitLab reports.
 For the options and rules, see the [reference](usage.md).
 
 ## GitHub Action
 
-All inputs are optional:
+Add these steps to a job in your workflow. The Action checks every tracked JSON file, and
+the step fails when one has an error.
+
+```yaml
+steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    with:
+      persist-credentials: false
+  - uses: simonvanlierde/jsonvet@v4
+```
+
+To check only the files a pull request touches, use
+[this recipe](#check-only-changed-files-in-ci) instead.
+
+Inputs go under `with:`, and all are optional:
 
 | Input     | What it does                                                                                |
 | --------- | ------------------------------------------------------------------------------------------- |
@@ -15,34 +30,37 @@ All inputs are optional:
 | `version` | the jsonvet version to install: `X.Y.Z` (also with a suffix such as `rc1` or `.post1`), `X.*`, `X.Y.*` or `latest` |
 | `verify`  | `true` (the default) checks the wheel's attestation before installing it; `false` skips that |
 
-In `files`, `**` matches folders at any depth on every runner, and a glob matches files only. A
-glob skips files git ignores, such as `node_modules`; name one in full to check it. The Action
-skips symlinks, and by default submodules. With the default `files`, run `actions/checkout` first. With no JSON files, the step passes with a warning. Windows limits a command line to 32,767
-characters, so with thousands of JSON files on a Windows runner, narrow `files`.
+- In `files`, `**` matches folders at any depth on every runner. A glob matches files only.
+- A glob skips symlinks and files git ignores, such as those in `node_modules`. To check one,
+  name it in full.
+- The default `files` needs `actions/checkout` first, and leaves out symlinks and submodules.
+- With no JSON files, the step passes with a warning.
+- Windows limits a command line to 32,767 characters. With thousands of JSON files on a Windows
+  runner, narrow `files`.
 
-Do not pass `--fix` in `args`. The fixes stay on the runner and are not committed. The step can
-pass, and its log and the SARIF file report the files after fixing.
+Do not pass `--fix` in `args`. The fixes stay on the runner and are not committed, but the log
+and the SARIF file report the fixed files, so the step can pass.
 
-When you set `sarif`, the report file uses SARIF. Use `--format` in `args` to set the log
-format. The log uses text by default.
+`sarif` does not change the log, which is text. To change the log, pass `--format` in `args`.
 
 By default the Action installs the release that matches its own tag. `@v4` gets the newest 4.x on
 PyPI, and `@v4.0.0` gets 4.0.0. Pinned to a commit or a branch, it installs the release named in
-that commit's `Cargo.toml`, not the code in it. Before it installs the wheel, it checks that the
-wheel came from jsonvet's `release.yml`, run for a release tag
-([how](../SECURITY.md#verifying-a-release)). On a runner without `gh`, or for a `version` that
-only releases before 3.1.0 match (`3.0.0`, `3.0.*`), it installs the wheel unchecked, with a
-notice. Set `verify: false` on GitHub Enterprise Server.
+that commit's `Cargo.toml`, not the code in it.
+
+Before it installs the wheel, the Action checks that the wheel came from jsonvet's
+`release.yml`, run for a release tag ([how](../SECURITY.md#verifying-a-release)). It installs the
+wheel unchecked, with a notice, on a runner without `gh`, and for a `version` older than 3.1.0,
+such as `3.0.0` or `3.0.*`. Set `verify: false` on GitHub Enterprise Server.
 
 ## Check only changed files in CI
 
-Use this recipe to start checking new changes when your repository already has lint errors.
-It checks each selected file in full. A new key can make jsonvet report a duplicate on an
-unchanged line.
+If your repository already has lint errors, use this recipe to check only the files a change
+touches. It checks each of those files in full, so a new key can raise a duplicate on a line you
+did not change.
 
-Save the script as `check-changed.sh`. With jsonvet on `PATH`, run
-`bash check-changed.sh "$BASE_REF"` from the root of a clean CI checkout. Set `BASE_REF` to the
-target branch or its commit SHA. Fetch enough Git history to find its merge base with `HEAD`.
+Commit this script as `check-changed.sh`. It takes the target branch or its commit SHA, and exits
+non-zero when a file it checks has an error. Run it from the root of a clean checkout, with jsonvet on
+`PATH` and enough Git history to find the merge base with `HEAD`.
 
 ```bash
 #!/usr/bin/env bash
@@ -77,12 +95,39 @@ if ((${#files[@]})); then
 fi
 ```
 
-The first pattern list triggers a full scan even if the change removed a settings file or schema.
-A change to `.gitattributes` can alter the checked-out bytes of paths Git does not list as changed.
-Add any other settings, schema paths and local schema dependencies your checks use to that list.
-The second list selects candidates by name. Skip any paths you would normally exclude before
-adding them to `files`. Explicit paths bypass the [folder walk's ignore rules](usage.md#folders).
-`xargs -0` batches the paths to fit system command-line limits. A failed batch still fails the job.
+This GitHub Actions workflow runs it on each pull request:
+
+```yaml
+name: Check changed JSON files
+on: pull_request
+
+jobs:
+  jsonvet:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # all history, for the merge base
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - run: uv tool install 'jsonvet==4.*'
+      - run: bash check-changed.sh "$BASE_REF"
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha }}
+```
+
+A change to a file on the first list checks the whole repository, even if the change deleted that
+file. `.gitattributes` is there because it can alter the checked-out bytes of files Git does not
+list as changed. Add any other settings, schema paths and local schema dependencies your checks
+use.
+
+The second list picks files by name. jsonvet checks a file you name even if `exclude` or an
+[ignore file](usage.md#folders) names it, so skip those paths before they are added to `files`.
+
+`xargs -0` splits the paths into batches that fit the system's command-line limit. A failed batch
+still fails the job.
 
 ## Trunk Code Quality
 
@@ -124,23 +169,24 @@ jsonvet --format sarif -- package.json 'settings copy.json' > jsonvet.sarif
 ```
 
 - Each problem is a result with its rule, severity, message and position. The position ends
-  (`endColumn`, and `endLine` when needed) just past the problem's text. A problem between two
-  characters, such as a missing `,`, has no end, and nor has a schema error. A file jsonvet cannot
+  (`endColumn`, and `endLine` when needed) just past the problem's text. A schema error has no end, and
+  neither has a problem between two characters, such as a missing `,`. A file jsonvet cannot
   read is a result under the rule `unreadable`.
 - Each rule includes its help text and a link to its section in the
   [reference](usage.md#rules-and-severities).
 - Runtime notices, such as a stale catalog cache, appear in tool notifications. With `--fix -`,
   notices stay inside the report on stderr.
-- GitHub keeps only 5,000 results of a run with more than 25,000. So jsonvet writes the first
-  25,000, and counts the rest in a tool notification and on stderr.
+- GitHub rejects a run with more than 25,000 results, and keeps only the 5,000 most severe of a
+  run it accepts. So jsonvet writes the first 25,000, and counts the rest in a tool notification
+  and on stderr.
 
 The exit status and `--max-warnings` work as with text, and no annotations are printed. On exit 2
 or 101 the document may be cut off, so do not upload it.
 
 ### Code scanning
 
-To upload to GitHub code scanning, run the CLI directly so the workflow can distinguish findings
-from a failed report. This workflow checks JSON files under the checkout.
+To upload to GitHub code scanning, run the CLI instead of the Action, so the workflow can tell a
+run with findings from one that failed. This workflow checks the JSON files in the checkout.
 
 ```yaml
 name: Check JSON with jsonvet
@@ -180,7 +226,7 @@ the report, with exit 0 or 1.
 ## GitLab Code Quality
 
 `--format gitlab` writes a [GitLab Code Quality report](https://docs.gitlab.com/ci/testing/code_quality/#code-quality-report-format).
-If your CI job already has jsonvet installed, add this job to `.gitlab-ci.yml`.
+Add this job to `.gitlab-ci.yml`. It needs jsonvet installed in the job's image or on the runner.
 The hidden directory keeps the report out of the file walk.
 
 ```yaml
@@ -203,11 +249,12 @@ jsonvet:
 The report is a JSON array. Errors have severity `major` and warnings have severity `minor`.
 Files must have UTF-8 paths inside the checkout, or inside the working directory when you run
 outside Git. Use `--stdin-filename` to give standard input a path GitLab can match to a file.
-Unchanged findings keep their fingerprint when their line numbers or severities change. The
-fingerprint uses the path, rule, message and occurrence number within the file.
+A finding keeps its fingerprint when its line number or severity changes. The fingerprint uses
+the path, the rule, the message without its `(first at 2:3)` part, and a count that tells
+identical findings in one file apart.
 
 A completed check exits 0 or 1 and writes the full array. Usage errors are written to standard
 error as text and can leave an empty or incomplete report. When fixing standard input, the
-report goes to standard error and the fixed text goes to standard output. In that mode, runtime
-notices such as a missing local schema or a stale catalog cache are omitted. Use `--format json`
-or `sarif` to keep those notices.
+report goes to standard error and the fixed text goes to standard output. That mode
+leaves out runtime notices, such as a missing local schema or a stale catalog cache. To keep
+them, use `--format json` or `sarif`.
