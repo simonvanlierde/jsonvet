@@ -405,10 +405,19 @@ test("exact search matches lead to the quick start or the relevant reference sec
   const [, results] = usage.match(/data-direct-results="([^"]+)"/);
   const matches = new Map(JSON.parse(results.replaceAll("&quot;", '"')));
   assert.equal(matches.get("install jsonvet").href, QUICK_START);
-  assert.ok(ids(usage).has("sarif"));
-  assert.equal(matches.get("sarif").href, `${BASE}docs/usage.html#sarif`);
-  assert.ok(ids(usage).has("gitlab-code-quality"));
-  assert.equal(matches.get("gitlab").href, `${BASE}docs/usage.html#gitlab-code-quality`);
+  for (const [term, id] of [
+    ["sarif", "sarif"],
+    ["gitlab", "gitlab-code-quality"],
+    ["trunk", "trunk-code-quality"],
+    ["github action", "github-action"],
+    ["catalog", "schemastore-catalog"],
+    ["schemastore", "schemastore-catalog"],
+    ["remote schemas", "remote-schemas"],
+    ["remote-schemas", "remote-schemas"],
+  ]) {
+    assert.ok(ids(usage).has(id), id);
+    assert.equal(matches.get(term)?.href, `${BASE}docs/usage.html#${id}`, term);
+  }
   assert.equal(matches.get("gitlab code quality").href, matches.get("gitlab").href);
   const rules = ruleIds();
   assert.ok(rules.includes("duplicate-key"));
