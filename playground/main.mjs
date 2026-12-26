@@ -53,7 +53,7 @@ const hints = {
 const near = { "first copy": "key first set at", "opened here": "opened at", "starts here": "started at" };
 // The same places in the margin, where the CLI's "first copy" would read as a term of art.
 const placeLabel = { "first copy": "key first set here" };
-const BOM_WHY = "RFC 8259 tells programs not to add a byte order mark to JSON they send, and many parsers fail on one; JSONC, JWCC and JSON5 readers accept one.";
+const BOM_WHY = "RFC 8259 bars adding a byte order mark to JSON you send; JSONC, JWCC and JSON5 readers accept one.";
 const DOCS = "/jsonvet/docs/usage.html#";
 const SAMPLE = input.value;
 const SAMPLE_NAME = "staging.json";
