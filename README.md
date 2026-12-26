@@ -85,7 +85,7 @@ The step fails when a file has an error. The default text output also emits anno
 to GitHub's display limits. On a runner with `gh`, the Action checks the wheel's attestation
 before installing it by default. The
 [CI page](https://github.com/simonvanlierde/jsonvet/blob/main/docs/ci.md#github-action)
-lists the inputs and says when it skips that check.
+lists the inputs, says when it skips that check, and shows how to check only changed files.
 
 To check formatting too, append these steps to the job's `steps` list.
 
@@ -195,6 +195,7 @@ per-file-rules = [{ files = "legacy/*.json", duplicate-key = "ignore" }]
 # Checked in order; the last matching entry wins.
 dialects = [
   { files = ".vscode/*.json", dialect = "jwcc" }, # comments and trailing commas
+  { files = "tsconfig.json", dialect = "jwcc" },
   { files = "package.json", dialect = "json" },
 ]
 

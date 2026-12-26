@@ -34,7 +34,8 @@ Inputs go under `with:`, and all are optional:
 - A glob skips symlinks and files git ignores, such as those in `node_modules`. To check one,
   name it in full.
 - The default `files` needs `actions/checkout` first, and leaves out symlinks and submodules.
-- With no JSON files, the step passes with a warning.
+- If the default `files` finds no JSON files, the step passes with a warning. A glob that matches
+  nothing fails it.
 - Windows limits a command line to 32,767 characters. With thousands of JSON files on a Windows
   runner, narrow `files`.
 
@@ -95,7 +96,7 @@ if ((${#files[@]})); then
 fi
 ```
 
-This GitHub Actions workflow runs it on each pull request:
+Save this workflow as `.github/workflows/jsonvet.yml` to run it on each pull request:
 
 ```yaml
 name: Check changed JSON files
@@ -115,11 +116,11 @@ jobs:
       - run: uv tool install 'jsonvet==4.*'
       - run: bash check-changed.sh "$BASE_REF"
         env:
-          BASE_REF: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: HEAD^1 # the target branch's side of the merge commit the checkout is on
 ```
 
-A change to a file on the first list checks the whole repository, even if the change deleted that
-file. `.gitattributes` is there because it can alter the checked-out bytes of files Git does not
+If a change touches or deletes a file on the first list, the script runs `jsonvet .` instead, which
+skips [hidden and ignored files](usage.md#folders). `.gitattributes` is there because it can alter the checked-out bytes of files Git does not
 list as changed. Add any other settings, schema paths and local schema dependencies your checks
 use.
 
@@ -250,7 +251,7 @@ The report is a JSON array. Errors have severity `major` and warnings have sever
 Files must have UTF-8 paths inside the checkout, or inside the working directory when you run
 outside Git. Use `--stdin-filename` to give standard input a path GitLab can match to a file.
 A finding keeps its fingerprint when its line number or severity changes. The fingerprint uses
-the path, the rule, the message without its `(first at 2:3)` part, and a count that tells
+the path, the rule, the message without a position such as `(first at 2:3)`, and a count that tells
 identical findings in one file apart.
 
 A completed check exits 0 or 1 and writes the full array. Usage errors are written to standard

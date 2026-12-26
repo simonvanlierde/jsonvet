@@ -14,9 +14,10 @@ jsonvet checks a file against the first of these that applies:
 3. the file's own `$schema`: a local path, or a URL under a [`remote-schemas`](#remote-schemas) prefix
 4. with `--schema-catalog`, the first match in the [SchemaStore catalog](#schemastore-catalog)
 
-A `$schema` URL under no `remote-schemas` prefix is skipped without a note. If a URL under a prefix
-cannot be downloaded, as when offline, jsonvet uses its cached copy. Without one, it checks the file
-without a schema and prints a note. The exit code does not change in either case.
+jsonvet ignores a `$schema` URL, without a note, unless you allow it in `remote-schemas`. If an
+allowed URL cannot be downloaded, as when offline, jsonvet uses its cached copy, with a warning if
+that is out of date. Without a copy, it checks the file without a schema and prints a note. Neither
+an ignored URL nor a missing copy changes the exit code.
 
 The schema's own `$schema` picks the draft: 4, 6, 7, 2019-09 or 2020-12. Without one, jsonvet uses
 2020-12. Drafts 4, 6 and 7 check `format` values such as `date-time` and `uri`. 2019-09 and

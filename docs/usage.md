@@ -611,12 +611,13 @@ repos:
 ```
 
 - `--strict GLOB` is now `--dialect json:GLOB`. `--strict '!GLOB'` is now `--dialect 'auto:GLOB'`,
-  which restores automatic detection for those files.
-- Keep `files:` if you set it to check other files than the hook does by default. Without it, the
-  hook checks the names in the [dialect table](#dialects), which now include `.jsonl` and `.ndjson`.
+  which restores automatic detection (JSON5 for `.json`). Keep the order: the last match wins.
+- Keep your `files:` line if you have one. Without it, the hook checks the names in the
+  [dialect table](#dialects), which now include `.jsonl` and `.ndjson`.
 
 jsonvet gives the same pass or fail as 1.4.1, apart from a few
-[edge cases](design.md#known-differences-from-14) and one change that can fail a file that passed:
+[edge cases](design.md#known-differences-from-14) and stricter rules for these files, which can
+fail a file that passed:
 
 - `.jsonc`, `.code-workspace` and `.code-snippets` files are now checked as JSONC. Trailing commas,
   single quotes and unquoted keys are rejected there. The same goes for a `.json` file whose first
