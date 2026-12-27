@@ -89,8 +89,8 @@ fragment, which browsers do not send to a server.
   usable without script. The matrix page is built the same way from `docs/conformance.json`, with
   its filters in CSS.
 - Large input stays usable: above 5,000 rows the gutter and highlights turn off, above 200,000
-  characters a check waits for a pause in typing, past either the other five dialects are not
-  checked, and the list shows at most 200 problems.
+  characters, or after a slow check, a check waits for a pause in typing, past either limit the
+  other five dialects are not checked, and the list shows at most 200 problems.
 - Only the theme choice is kept in local storage. There are no cookies, and requests load only
   the page's own files. "Copy share link" puts the link in the address bar (`#dialect:data`, the
   text deflated and in base64url, by `share.mjs`) and copies it; the next edit takes it out. Typing

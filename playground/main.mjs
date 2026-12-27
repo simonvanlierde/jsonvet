@@ -63,6 +63,8 @@ const MAX_ITEMS = 200;
 const MAX_ROWS = 5000;
 // Above this many characters a check waits for a pause in typing and checks only the chosen dialect.
 const BIG = 200_000;
+// So does one after a check that took longer than this many ms, or each key would wait for it.
+const SLOW = 50;
 // Past this many notes, or when they would stack past the end of the text, the margin gives way to
 // a numbered list under the proof.
 const MAX_NOTES = 30;
@@ -322,11 +324,13 @@ const lineHeight = () => parseFloat(getComputedStyle(input).lineHeight);
 
 let checkFrame;
 let checkTimer;
+// How long the last check and redraw took. Thousands of problems make it slow in a text under BIG.
+let runMs = 0;
 function schedule() {
   if (!loaded) return;
   cancelAnimationFrame(checkFrame);
   clearTimeout(checkTimer);
-  if (input.value.length > BIG) checkTimer = setTimeout(run, 300);
+  if (input.value.length > BIG || runMs > SLOW) checkTimer = setTimeout(run, 300);
   else checkFrame = requestAnimationFrame(run);
 }
 
@@ -471,8 +475,9 @@ function run() {
   $("took").hidden = false;
   mark(dialect, problems, empty);
   fixState();
-  others(text, big || text.length > BIG);
   layout();
+  runMs = performance.now() - t0;
+  others(text, big || text.length > BIG);
 }
 
 // A rule can flag text that parses.

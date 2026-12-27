@@ -203,6 +203,8 @@ const tests = {
     // Text on all four sides of the problem, so the browser's own scroll to the caret is not enough.
     const text = `${"\n".repeat(200)}[${"1, ".repeat(2000)}1 2, ${"1, ".repeat(2000)}1]${"\n".repeat(200)}`;
     await page.fill("#input", text);
+    // On a slow machine the check waits for a pause, and until then the sample's note is there.
+    await page.waitForFunction(() => document.getElementById("lines").textContent === "400 lines");
     await page.locator(".note button").evaluate((button) => button.click());
     const box = await page.locator("#input").evaluate((el) => ({
       caret: el.selectionStart,
@@ -266,6 +268,29 @@ const tests = {
     await input.press("Control+z");
     assert.ok((await input.inputValue()) === text, "text after undo");
     assert.deepEqual(await input.evaluate((el) => [el.selectionStart, el.selectionEnd]), [10, 20]);
+  },
+
+  async "after a slow check the next one waits for a pause in typing"(page) {
+    // Whether a check runs in the next frame, when the clock moves `step` ms each time it is read.
+    const atOnce = (step) =>
+      page.locator("#input").evaluate(async (el, step) => {
+        let now = 0;
+        performance.now = () => (now += step);
+        const lines = document.getElementById("lines");
+        const set = (text) => {
+          el.value = text;
+          el.dispatchEvent(new Event("input"));
+        };
+        set("1\n2");
+        while (lines.textContent !== "2 lines") await new Promise((done) => setTimeout(done, 10));
+        set("1\n2\n3");
+        await new Promise(requestAnimationFrame);
+        const checked = lines.textContent === "3 lines";
+        while (lines.textContent !== "3 lines") await new Promise((done) => setTimeout(done, 10));
+        return checked;
+      }, step);
+    assert.equal(await atOnce(60), false);
+    assert.equal(await atOnce(0), true);
   },
 
   async "a trailing comma's note applies its own fix"(page) {
