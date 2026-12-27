@@ -86,13 +86,14 @@ Rules:
   with it.
 - A large JSON Lines file is fixed whole on one thread, not split across cores as a check is.
 
-jsonvet writes a temporary file in the same folder, gives it the file's permissions, and renames
-it over the file, so a crash leaves the old text or the new one. A symlink is followed and stays
-a link. A file you cannot write is not changed and fails the run with an error, even where its
-group or others may write it. The new file keeps the mode of the old one, and its owner and group
-where the process may set them: root keeps both, and another member of the file's group keeps
-the group. Extended attributes are lost. The rename replaces the file, so other hard links to it
-keep the old content.
+jsonvet writes a temporary file in the same folder, gives it the file's permissions, and renames it
+over the file, so a crash leaves the old text or the new one. Ctrl-C or a crash can leave hidden
+temporary files named `.NAME.jsonvet-PID-N`, which are safe to delete once jsonvet has stopped. A
+symlink is followed and stays a link. A file you cannot write is not changed and fails the run with
+an error, even where its group or others may write it. The new file keeps the mode of the old one,
+and its owner and group where the process may set them: root keeps both, and another member of the
+file's group keeps the group. Extended attributes are lost. The rename replaces the file, so other
+hard links to it keep the old content.
 
 With standard input, `--fix` prints the fixed text to standard output and the problems left to
 standard error, so `jsonvet --fix --stdin-filename x.json < x.json > fixed.json` works. A text it
@@ -110,7 +111,10 @@ patch -p0 < fixes.diff
 ```
 
 `patch` refuses absolute paths, `..` and symbolic links, which `--fix` writes through: give
-`--diff` relative paths inside the directory you run `patch` in.
+`--diff` relative paths inside the directory you run `patch` in. `patch` fails on a path that
+starts with a double quote, or that holds a tab, a line break or another [character jsonvet
+escapes](design.md#output). It drops a space at the start or end of a path, so it fails or can
+change another file, the one named without the space. Use `--fix` for such files.
 
 - Each file that would change gets `--- name` and `+++ name` lines and its hunks, with three
   lines of context. A file with nothing to fix prints nothing, as does a file jsonvet leaves as it
@@ -140,6 +144,8 @@ walk works as ripgrep's does:
 - It does not follow symlinks.
 - It stops with a usage error at a `.gitignore`, `.ignore` or `info/exclude` that is not a
   regular file or holds more than 16 MB.
+- It stops with exit status 2 at a folder it cannot open, and then no file is checked. To skip
+  that folder, add it to `exclude`.
 - It lists each folder's files in sorted order.
 
 A file or folder you name is always checked, even when an ignore file or `exclude` names it. So
@@ -199,7 +205,7 @@ JSON and annotations, and exactly in SARIF.
 | ---: | --- |
 |    0 | all files passed, or there were no files |
 |    1 | a file has an error, a file cannot be read, or warnings exceed `--max-warnings` |
-|    2 | a usage error, such as an unknown option or an unusable `--schema` file, or the output cannot be written |
+|    2 | a usage error, such as an unknown option or an unusable `--schema` file, a folder that cannot be opened, or the output cannot be written |
 |  101 | a bug in jsonvet: it panicked |
 
 On a panic, jsonvet prints the message and where it happened to standard error, with a link to
@@ -527,6 +533,7 @@ jsonvet --format json config.json5 | jq -r '.diagnostics[] | "\(.file):\(.line) 
   `diagnostics` is then empty, the exit status is 2, and each entry has a `message` and a `help`
   for the next step. An error after the first diagnostic still goes to standard error as text.
 - Optional `notes` holds runtime notices, such as a missing schema, an unusable catalog schema or a stale catalog cache.
+  Each also goes to standard error, unless the report itself goes there.
   These do not change the exit status or count toward `--max-warnings`.
 - `diagnostics` holds one object per problem, in the order text output prints them. Each has:
 

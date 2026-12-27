@@ -240,14 +240,20 @@ that is formatted prints nothing, and standard input prints its diff. Standard e
 problems that stop a file, a count such as `would reformat 2 files`, and a note for each removed
 byte order mark or changed line ending, which a diff prints but no one can see. `patch` refuses
 absolute paths, `..` and symbolic links, which `fmt` writes through: give `--diff` relative paths.
+`patch` fails on a path that starts with a double quote, or that holds a tab, a line break or
+another [character jsonvet escapes](design.md#output). It drops a space at the start or end of a
+path, so it fails or can change another file, the one named without the space. Use `jsonvet fmt`
+without `--diff` for such files.
 
 Exit status: 0 when every file is formatted or was rewritten, 1 when a file has a syntax error,
-cannot be read or written, or with `--check` or `--diff` would change, and 2 for a usage error.
+cannot be read or written, or with `--check` or `--diff` would change, and 2 for a usage error or
+a folder that cannot be opened.
 
-A file is replaced through a temporary file in its folder and a rename. A symlink stays a
-symlink, and the file keeps its permissions. The rename replaces the file, so another hard link to
-it keeps the old content. A file you cannot write is not written, even where its group or others
-may write it: jsonvet says "the file is read-only" and exits 1.
+A file is replaced through a temporary file in its folder and a rename. Ctrl-C or a crash can leave
+hidden temporary files named `.NAME.jsonvet-PID-N`, which are safe to delete once jsonvet has
+stopped. A symlink stays a symlink, and the file keeps its permissions. The rename replaces the
+file, so another hard link to it keeps the old content. A file you cannot write is not written,
+even where its group or others may write it: jsonvet says "the file is read-only" and exits 1.
 
 ## Size limits
 

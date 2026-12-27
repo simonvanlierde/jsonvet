@@ -175,8 +175,8 @@ jsonvet --format sarif -- package.json 'settings copy.json' > jsonvet.sarif
   read is a result under the rule `unreadable`.
 - Each rule includes its help text and a link to its section in the
   [reference](usage.md#rules-and-severities).
-- Runtime notices, such as a stale catalog cache, appear in tool notifications. With `--fix -`,
-  notices stay inside the report on stderr.
+- Runtime notices, such as a stale catalog cache, appear in tool notifications and on stderr. With
+  `--fix -`, notices stay inside the report on stderr.
 - GitHub rejects a run with more than 25,000 results, and keeps only the 5,000 most severe of a
   run it accepts. So jsonvet writes the first 25,000, and counts the rest in a tool notification
   and on stderr.

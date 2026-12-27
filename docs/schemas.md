@@ -42,8 +42,8 @@ The first matching entry wins. Downloads and redirects support only `https://sch
 `https://www.schemastore.org` and `https://json.schemastore.org`. A matched entry on another
 origin cannot be used. External `$ref` files and URLs remain unsupported, including in
 downloaded schemas. A matched schema that cannot be used does not stop the run. That file is
-checked without a schema, and a note names the reason: on stderr in text output, and in
-`notes` in JSON output. Each such schema gets one note, which names the first file it matched.
+checked without a schema, and a note on stderr names the reason. JSON, JSON Lines and SARIF reports
+hold the note too. Each such schema gets one note, which names the first file it matched.
 Other files are checked as usual. The note leaves the exit code alone: 0, or 1 if other files
 have errors. The one exception is a catalog schema that takes the run past its 1,000 patterns: that
 stops the run (exit 2). [JSON Schema limits](#json-schema-limits) says what happens for the other
@@ -129,9 +129,10 @@ reason for each.
   to the file's folder. A fragment, as in `s.json#`, is dropped. A `$schema` in JSON Lines is
   skipped.
 - **Missing schema.** A `$schema` path to a missing file is skipped too, since a schema under
-  `node_modules` may not be installed in CI. A note on stderr names the path once, however many
-  files name it, and the exit code is unchanged. With `--require-schema-files`, each such file has
-  a schema error at the `$schema` value instead, so a typo fails the run (exit 1).
+  `node_modules` may not be installed in CI. A note on stderr, and in JSON, JSON Lines and SARIF
+  reports, names the path once, however many files name it, and the exit code is unchanged. With
+  `--require-schema-files`, each such file has a schema error at the `$schema` value instead, so a
+  typo fails the run (exit 1).
 - **Unusable schema.** A `$schema` file that exists but cannot be read or used is
   a schema error at the `$schema` value. A schema named by `--schema` or a config file that is
   missing or cannot be used is a usage error (exit 2).
