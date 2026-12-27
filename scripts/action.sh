@@ -46,21 +46,24 @@ resolve_spec() {
 # Call it in a subshell, so that nothing else trusts the folder.
 prepare_git() {
   local workspace reason
-  # git runs core.fsmonitor as a command when it reads the index. And where there is no .git, it
-  # takes a folder laid out like one, which a pull request can commit, for the repository; git
-  # before 2.38 does not know the setting that stops this.
-  git_options=(-c core.fsmonitor=false -c safe.bareRepository=explicit)
-  # In a partial clone, reading a missing object fetches it with commands the repository's settings
-  # can name, such as core.sshCommand. No allowed protocol means no fetch.
-  export GIT_ALLOW_PROTOCOL=
+  # git runs core.fsmonitor as a command when it reads the index.
+  git_options=(-c core.fsmonitor=false)
   git() { command git "${git_options[@]}" "$@"; }
-  # In a container job another user can own the checkout, and git then refuses it with advice to
-  # set safe.directory. Trust the workspace, the folder the job checked out to, if that made a .git:
-  # a pull request cannot commit one.
-  if [[ -n "$GITHUB_WORKSPACE" && -e "$GITHUB_WORKSPACE/.git" ]] && ! reason=$(git rev-parse 2>&1) &&
-    [[ "$reason" == *safe.directory* ]]; then
+  [[ -n "$GITHUB_WORKSPACE" ]] || return 0
+  if [[ ! -e "$GITHUB_WORKSPACE/.git" ]]; then
+    # git would take a workspace laid out like a .git folder, which a pull request can commit, for
+    # the repository. Naming the .git that is not there stops the search, unless the job itself
+    # says where the repository is.
+    [[ -n "$GIT_DIR" ]] || git_options+=("--git-dir=$GITHUB_WORKSPACE/.git")
+  elif ! reason=$(git rev-parse 2>&1) && [[ "$reason" == *safe.directory* ]]; then
+    # In a container job another user can own the checkout, and git then refuses it with advice to
+    # set safe.directory. Trust the workspace, the folder the job checked out to: a pull request
+    # cannot commit its .git.
     workspace=$(cd "$GITHUB_WORKSPACE" && pwd -P) || return
     git_options+=(-c "safe.directory=$workspace")
+    # In a partial clone, reading a missing object fetches it with commands the repository's
+    # settings can name, such as core.sshCommand. No allowed protocol means no fetch.
+    export GIT_ALLOW_PROTOCOL=
     if ! reason=$(git rev-parse 2>&1) && [[ "$reason" == *safe.directory* ]]; then
       echo "::warning title=jsonvet action::another user owns the checkout, and $(git version) is too old for this step to trust it: that needs git 2.38 or later" >&2
     fi
@@ -216,7 +219,7 @@ list_files() {
       [[ "$line" == S* && ! -e "$file" ]] || files+=("$file")
     done < "$list"
   else
-    error "git could not list the tracked files, as its error above says. The default file list needs a git checkout in the working directory: run actions/checkout first, or set the files input"
+    error "git could not list the tracked files, as its error above says. The default file list needs the workspace to have its own git checkout, not one in a folder above it: run actions/checkout first, or set the files input, which works without one"
     status=2
   fi
   rm -f "$list"

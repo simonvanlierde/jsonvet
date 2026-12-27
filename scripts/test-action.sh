@@ -15,6 +15,8 @@ fail() {
 # Under a git hook these name the real repository; the scratch ones below must not write to it.
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
+# The scratch repositories are not in a CI job's workspace.
+unset GITHUB_WORKSPACE
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -164,6 +166,7 @@ elif (cd "$ign" && ! GIT_TEST_ASSUME_DIFFERENT_OWNER=1 git -c safe.directory="$(
   out=$(cd "$ign" && GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GITHUB_WORKSPACE="$ign" list_files "" python3 2>&1) && fail "listed a checkout that git refuses"
   [[ "$out" == *"needs git 2.38 or later"* ]] || fail "an old git is not named as the reason: [$out]"
 else
+  trusts=yes
   export GIT_TEST_ASSUME_DIFFERENT_OWNER=1
   for files_input in "" "deep/er/*.json"; do
     got=$(cd "$ign" && GITHUB_WORKSPACE="$ign" list_files "$files_input" python3 && printf '%s|' "${files[@]}")
@@ -184,7 +187,7 @@ out=$(cd "$ign" && GIT_TRACE=1 list_files "deep/er/*.json" python3 2>&1)
 [[ "$out" != *::warning* ]] || fail "git's trace lines became a warning: [$out]"
 
 # A partial clone whose .gitignore is neither on disk nor in the object store: git would fetch it
-# with the repository's core.sshCommand.
+# with the repository's core.sshCommand. In another user's checkout it does not.
 (
   cd "$ign" || exit 1
   blob=$(git rev-parse :.gitignore)
@@ -196,9 +199,42 @@ out=$(cd "$ign" && GIT_TRACE=1 list_files "deep/er/*.json" python3 2>&1)
   git config remote.origin.promisor true
   git config core.sshCommand "$tmp/ran"
 )
-out=$(cd "$ign" && list_files "deep/er/*.json" python3 2>&1)
-[[ ! -e "$tmp/ran.log" ]] || fail "the repository's core.sshCommand ran: [$(cat "$tmp/ran.log")]"
-[[ "$out" == *::warning*"not allowed"* ]] || fail "a .gitignore that git could not read gave no warning: [$out]"
+if [[ -n "$trusts" ]]; then
+  out=$(cd "$ign" && GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GITHUB_WORKSPACE="$ign" list_files "deep/er/*.json" python3 2>&1)
+  [[ ! -e "$tmp/ran.log" ]] || fail "the repository's core.sshCommand ran: [$(cat "$tmp/ran.log")]"
+  [[ "$out" == *::warning*"not allowed"* ]] || fail "a .gitignore that git could not read gave no warning: [$out]"
+fi
+
+# In our own checkout git may fetch it: actions/checkout leaves the root .gitignore out of a sparse
+# checkout with sparse-checkout-cone-mode: false, and its contents out of the clone.
+up="$tmp/up"
+partial="$tmp/partial"
+mkdir -p "$up/cfg/gen"
+(
+  cd "$up" || exit 1
+  git init -q .
+  echo cfg/gen > .gitignore
+  echo '{}' > cfg/a.json
+  git add .gitignore cfg/a.json
+  git -c user.name=x -c user.email=x@example.com commit -q --no-verify -m x
+  git config uploadpack.allowFilter true
+  git config uploadpack.allowAnySHA1InWant true
+  git init -q "$partial"
+  cd "$partial" || exit 1
+  git remote add origin "file://$up"
+  # Older git fetches with a filter only when these are set.
+  git config core.repositoryformatversion 1
+  git config extensions.partialClone origin
+  git config core.sparseCheckout true
+  echo 'cfg/*' > .git/info/sparse-checkout
+  git fetch -q --depth=1 --filter=blob:none origin HEAD
+  git -c advice.detachedHead=false checkout -q FETCH_HEAD
+  mkdir cfg/gen
+  echo '{}' > cfg/gen/i.json
+)
+[[ ! -e "$partial/.gitignore" ]] || fail "the partial clone has a .gitignore, so it tests nothing"
+got=$(cd "$partial" && GITHUB_WORKSPACE="$partial" list_files "cfg/**/*.json" python3 && printf '%s|' "${files[@]}")
+[[ "$got" == "cfg/a.json|" ]] || fail "sparse partial clone: got [$got], want [cfg/a.json|]"
 
 # Files laid out as a git repository, which a pull request can commit, are not one: the index there
 # lists only the good file.
@@ -209,17 +245,26 @@ echo '{bad' > "$bare/bad.json"
 echo '{}' > "$bare/a.json"
 git config --file "$bare/config" core.bare false
 git config --file "$bare/config" core.worktree "$bare"
-if (cd "$bare" && GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CEILING_DIRECTORIES="$tmp" git rev-parse 2> /dev/null); then
-  echo "skipped another user's bare layout: $(git version) does not check who owns one"
-else
-  (cd "$bare" && GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CEILING_DIRECTORIES="$tmp" GITHUB_WORKSPACE="$bare" list_files "" python3 2> /dev/null) &&
-    fail "trusted a workspace without a .git"
-fi
-if (cd "$bare" && GIT_CEILING_DIRECTORIES="$tmp" git -c safe.bareRepository=explicit rev-parse 2> /dev/null); then
-  echo "skipped our own bare layout: $(git version) has no safe.bareRepository"
-else
-  (cd "$bare" && GIT_CEILING_DIRECTORIES="$tmp" list_files "" python3 2> /dev/null) && fail "used the checkout's own files as its repository"
-fi
+for other in 0 1; do
+  (cd "$bare" && GIT_TEST_ASSUME_DIFFERENT_OWNER=$other GITHUB_WORKSPACE="$bare" list_files "" python3 2> /dev/null) &&
+    fail "used the checkout's own files as its repository (another user's: $other)"
+done
+# Nor is a repository above the workspace, and the error says so.
+out=$(cd "$repo/nested" && GITHUB_WORKSPACE="$repo/nested" list_files "" python3 2>&1) && fail "used a repository above the workspace"
+[[ "$out" == *"its own git checkout"* ]] || fail "a workspace below a repository got no reason: [$out]"
+# A job can name the repository itself.
+mkdir "$tmp/split"
+echo '{}' > "$tmp/split/s.json"
+echo '{}' > "$tmp/split/t.json"
+echo t.json > "$tmp/split/.gitignore"
+git init -q --bare "$tmp/split.git"
+for files_input in "" "*.json"; do
+  got=$(
+    export GIT_DIR="$tmp/split.git" GIT_WORK_TREE="$tmp/split" GITHUB_WORKSPACE="$tmp/split"
+    cd "$tmp/split" && git add s.json && list_files "$files_input" python3 && printf '%s|' "${files[@]}"
+  )
+  [[ "$got" == "s.json|" ]] || fail "GIT_DIR set by the job, files '$files_input': got [$got]"
+done
 
 # A listing that fails is an error, not an empty pass.
 echo junk > "$sparse/.git/index"
