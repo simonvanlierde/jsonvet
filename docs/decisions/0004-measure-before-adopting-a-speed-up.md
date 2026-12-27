@@ -1,7 +1,8 @@
 # 4. Measure a speed-up first, and weigh it against what it costs
 
 Status: accepted (2026-10-19), amended 2026-10-27, 2026-11-30 (a measured gain counts at any
-size; a cost is weighed, not priced at 5%) and 2026-12-03 (noise includes code layout)
+size; a cost is weighed, not priced at 5%), 2026-12-03 (noise includes code layout)
+and 2026-12-27 (#350 is not to be timed again)
 
 ## Context
 
@@ -92,8 +93,9 @@ Speed-up PRs show `hyperfine -N` numbers; the `bench` job fails on +1% instructi
 
 ## Revisit if
 
-- A speed-up above was turned down on gaps under 10% timed on one build per side, such as
-  #350's four loops: time it again over several link orders.
+- A speed-up above was turned down on gaps under 10% timed on one build per side: time it again
+  over several link orders. This leaves out #350 and its four loops. The scanner of #367 speeds up
+  the same text, with no slowdown on strings with one accent.
 - The parser or compiler changes enough that PGO could differ.
 - UTF-8 validation or file reading takes a share of a run large enough for a faster version to
   measure beyond noise.

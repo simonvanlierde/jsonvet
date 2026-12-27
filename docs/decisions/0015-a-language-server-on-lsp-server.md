@@ -1,6 +1,7 @@
 # 15. A language server in the CLI, on lsp-server, with messages in serde_json
 
-Status: accepted (2026-11-06)
+Status: accepted (2026-11-06), amended 2026-12-27 (background downloads, cancels and kept
+schemas)
 
 ## Context
 
@@ -41,6 +42,13 @@ documents. The schema watches change with the open documents. A change to a watc
 every open document again. Changes queued behind a running check are checked once, at their
 latest text, so a slow check does not fall behind typing.
 
+Update, 2026-12-27: a schema is no longer read again for each check. The server keeps the compiled
+local schemas of open documents, and reads one again when it or the config file that applies
+changes (#406). A thread of its own downloads remote schemas while the server answers from the
+cache (#392). A queued request that the client cancels, or whose document changes or closes later
+in the queue, gets an error instead of an answer (#407). Checks and answers still run one at a
+time, and one that has started runs to its end, so lsp-server alone still fits.
+
 The config search stops at the workspace folder holding the document, or a nearer `.git`
 directory. The server takes folders from `initialize` and follows later folder changes. A
 `.git` directory above the workspace does not widen its search or the schema confinement root
@@ -54,5 +62,5 @@ including when no folder is open, stops at its own folder.
 
 ## Revisit if
 
-The server needs to do work in parallel or cancel it, such as checks that take longer than a
-keystroke, or the protocol types it uses grow past what is easy to keep by hand.
+The server needs to run checks in parallel or cancel a running one, because a check takes too long
+for the user to wait, or the protocol types it uses grow past what is easy to keep by hand.
