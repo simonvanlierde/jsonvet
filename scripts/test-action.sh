@@ -12,6 +12,12 @@ fail() {
   failures=$((failures + 1))
 }
 
+# Under a git hook these name the real repository; the scratch ones below must not write to it.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+# The scratch repositories are not in a CI job's workspace.
+unset GITHUB_WORKSPACE
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '[workspace.package]\nversion = "9.8.7"\n' > "$tmp/Cargo.toml"
@@ -96,6 +102,189 @@ want="sp ace/a"$'\n'"b.json|node_modules/x/bad.json|"
 # Outside a git work tree the default list is an error, not an empty pass.
 (cd "$tmp/outside" && GIT_CEILING_DIRECTORIES="$tmp" list_files "" python3 2>/dev/null) && fail "default list passed outside a git work tree"
 
+# A path outside the work tree, a submodule or a name git reads as pathspec magic leaves the filter
+# on for the other files.
+echo '{}' > "$tmp/outside/d.tmp.json"
+mkdir -p "$ign/mod" "$ign/deep/er"
+echo '{}' > "$ign/mod/m.json"
+echo '{}' > "$ign/deep/er/e.json"
+echo '{}' > "$ign/deep/er/e.tmp.json"
+echo '{}' > "$ign/:(x)y.json"
+got=$(cd "$ign" && list_files "node_modules/x/*.json ../outside/*.json deep/**/*.json" python3 && printf '%s|' "${files[@]}")
+want="node_modules/x/*.json|../outside/c.json|../outside/d.tmp.json|deep/er/e.json|"
+[[ "$got" == "$want" ]] || fail "a glob outside the work tree: got [$got], want [$want]"
+got=$(cd "$ign" && list_files "node_modules/x/*.json :*.json" python3 && printf '%s|' "${files[@]}")
+want="node_modules/x/*.json|:(x)y.json|"
+[[ "$got" == "$want" ]] || fail "a name with pathspec magic: got [$got], want [$want]"
+rm "$ign/:(x)y.json"
+# Other spellings of a path in the work tree, from a folder below its top. Resolved first: macOS
+# keeps temporary files under a symlink, which no pattern enters.
+real=$(cd "$ign" && pwd -P)
+got=$(cd "$ign/deep" && list_files "./er/*.json ../deep/er/*.json $real/deep/er/*.json" python3 && printf '%s|' "${files[@]}")
+want="./er/e.json|../deep/er/e.json|$real/deep/er/e.json|"
+[[ "$got" == "$want" ]] || fail "spellings of a path: got [$got], want [$want]"
+git -C "$ign" update-index --add --cacheinfo "160000,0123456789abcdef0123456789abcdef01234567,mod"
+got=$(cd "$ign" && list_files "node_modules/x/*.json mod/*.json" python3 && printf '%s|' "${files[@]}")
+want="node_modules/x/*.json|mod/m.json|"
+[[ "$got" == "$want" ]] || fail "a glob into a submodule: got [$got], want [$want]"
+
+# A tracked file that is not on disk, as in a sparse checkout, is not listed.
+sparse="$tmp/sparse"
+mkdir -p "$sparse/keep" "$sparse/cfg"
+echo '{}' > "$sparse/keep/a.json"
+echo '{}' > "$sparse/cfg/bad.json"
+(
+  cd "$sparse" || exit 1
+  git init -q .
+  git add keep cfg
+  git update-index --skip-worktree cfg/bad.json
+  rm cfg/bad.json
+)
+got=$(cd "$sparse" && list_files "" python3 && printf '%s|' "${files[@]}")
+[[ "$got" == "keep/a.json|" ]] || fail "sparse checkout: got [$got], want [keep/a.json|]"
+# One that an earlier step deleted is listed, so jsonvet reports it.
+rm "$sparse/keep/a.json"
+got=$(cd "$sparse" && list_files "" python3 && printf '%s|' "${files[@]}")
+[[ "$got" == "keep/a.json|" ]] || fail "deleted file: got [$got], want [keep/a.json|]"
+
+# A checkout another user owns, as in a container job: git refuses it unless told to trust it, and
+# the script trusts the workspace only. No setting of the repository runs a command.
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\necho "$*" >> "%s/ran.log"\nexit 1\n' "$tmp" > "$tmp/ran"
+chmod +x "$tmp/ran"
+git -C "$ign" add .gitignore deep/er/e.json
+git -C "$ign" config core.fsmonitor "$tmp/ran"
+for files_input in "" "deep/er/*.json"; do
+  got=$(cd "$ign" && list_files "$files_input" python3 && printf '%s|' "${files[@]}")
+  [[ "$got" == "deep/er/e.json|" ]] || fail "core.fsmonitor set, files '$files_input': got [$got]"
+done
+[[ ! -e "$tmp/ran.log" ]] || fail "the repository's core.fsmonitor ran"
+if (cd "$ign" && GIT_TEST_ASSUME_DIFFERENT_OWNER=1 git rev-parse 2> /dev/null); then
+  echo "skipped another user's checkout: $(git version) does not check who owns one"
+elif (cd "$ign" && ! GIT_TEST_ASSUME_DIFFERENT_OWNER=1 git -c safe.directory="$(pwd -P)" rev-parse 2> /dev/null); then
+  echo "skipped trusting another user's checkout: $(git version) takes no safe.directory on the command line"
+  out=$(cd "$ign" && GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GITHUB_WORKSPACE="$ign" list_files "" python3 2>&1) && fail "listed a checkout that git refuses"
+  [[ "$out" == *"needs git 2.38 or later"* ]] || fail "an old git is not named as the reason: [$out]"
+else
+  trusts=yes
+  export GIT_TEST_ASSUME_DIFFERENT_OWNER=1
+  for files_input in "" "deep/er/*.json"; do
+    got=$(cd "$ign" && GITHUB_WORKSPACE="$ign" list_files "$files_input" python3 && printf '%s|' "${files[@]}")
+    [[ "$got" == "deep/er/e.json|" ]] || fail "another user's checkout, files '$files_input': got [$got]"
+  done
+  out=$(cd "$ign" && GITHUB_WORKSPACE="$repo" list_files "" python3 2>&1) && fail "trusted a checkout outside the workspace"
+  [[ "$out" == *safe.directory* ]] || fail "git's reason for refusing a checkout is hidden: [$out]"
+  out=$(cd "$ign" && GITHUB_WORKSPACE="$repo" list_files "deep/er/*.json" python3 2>&1)
+  [[ "$out" == *"::warning"*safe.directory* ]] || fail "a glob lost the ignore filter without a warning: [$out]"
+  unset GIT_TEST_ASSUME_DIFFERENT_OWNER
+fi
+
+# Outside a repository, a glob has no ignore filter to lose, so there is nothing to warn about. A
+# git that succeeds may still print trace lines or a hint.
+out=$(cd "$tmp/outside" && GIT_CEILING_DIRECTORIES="$tmp" list_files "*.json" python3 2>&1)
+[[ -z "$out" ]] || fail "a glob outside a repository warned: [$out]"
+out=$(cd "$ign" && GIT_TRACE=1 list_files "deep/er/*.json" python3 2>&1)
+[[ "$out" != *::warning* ]] || fail "git's trace lines became a warning: [$out]"
+
+# A partial clone whose .gitignore is neither on disk nor in the object store: git would fetch it
+# with the repository's core.sshCommand. In another user's checkout it does not.
+(
+  cd "$ign" || exit 1
+  blob=$(git rev-parse :.gitignore)
+  git -c core.fsmonitor=false update-index --skip-worktree .gitignore
+  rm -f .gitignore ".git/objects/${blob:0:2}/${blob:2}" "$tmp/ran.log"
+  git config core.repositoryformatversion 1
+  git config extensions.partialClone origin
+  git config remote.origin.url ssh://host.invalid/x
+  git config remote.origin.promisor true
+  git config core.sshCommand "$tmp/ran"
+)
+if [[ -n "$trusts" ]]; then
+  out=$(cd "$ign" && GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GITHUB_WORKSPACE="$ign" list_files "deep/er/*.json" python3 2>&1)
+  [[ ! -e "$tmp/ran.log" ]] || fail "the repository's core.sshCommand ran: [$(cat "$tmp/ran.log")]"
+  [[ "$out" == *::warning*"not allowed"* ]] || fail "a .gitignore that git could not read gave no warning: [$out]"
+fi
+
+# In our own checkout git may fetch it: actions/checkout leaves the root .gitignore out of a sparse
+# checkout with sparse-checkout-cone-mode: false, and its contents out of the clone.
+up="$tmp/up"
+partial="$tmp/partial"
+mkdir -p "$up/cfg/gen"
+(
+  cd "$up" || exit 1
+  git init -q .
+  echo cfg/gen > .gitignore
+  echo '{}' > cfg/a.json
+  git add .gitignore cfg/a.json
+  git -c user.name=x -c user.email=x@example.com commit -q --no-verify -m x
+  git config uploadpack.allowFilter true
+  git config uploadpack.allowAnySHA1InWant true
+  git init -q "$partial"
+  cd "$partial" || exit 1
+  git remote add origin "file://$up"
+  # Older git fetches with a filter only when these are set.
+  git config core.repositoryformatversion 1
+  git config extensions.partialClone origin
+  git config core.sparseCheckout true
+  echo 'cfg/*' > .git/info/sparse-checkout
+  git fetch -q --depth=1 --filter=blob:none origin HEAD
+  git -c advice.detachedHead=false checkout -q FETCH_HEAD
+  mkdir cfg/gen
+  echo '{}' > cfg/gen/i.json
+)
+[[ ! -e "$partial/.gitignore" ]] || fail "the partial clone has a .gitignore, so it tests nothing"
+got=$(cd "$partial" && GITHUB_WORKSPACE="$partial" list_files "cfg/**/*.json" python3 && printf '%s|' "${files[@]}")
+[[ "$got" == "cfg/a.json|" ]] || fail "sparse partial clone: got [$got], want [cfg/a.json|]"
+
+# Files laid out as a git repository, which a pull request can commit, are not one: the index there
+# lists only the good file.
+bare="$tmp/bare"
+mkdir "$bare"
+cp -R "$repo/.git/." "$bare"
+echo '{bad' > "$bare/bad.json"
+echo '{}' > "$bare/a.json"
+git config --file "$bare/config" core.bare false
+git config --file "$bare/config" core.worktree "$bare"
+for other in 0 1; do
+  (cd "$bare" && GIT_TEST_ASSUME_DIFFERENT_OWNER=$other GITHUB_WORKSPACE="$bare" list_files "" python3 2> /dev/null) &&
+    fail "used the checkout's own files as its repository (another user's: $other)"
+done
+# Nor is a repository above the workspace, and the error says so.
+out=$(cd "$repo/nested" && GITHUB_WORKSPACE="$repo/nested" list_files "" python3 2>&1) && fail "used a repository above the workspace"
+[[ "$out" == *"its own git checkout"* ]] || fail "a workspace below a repository got no reason: [$out]"
+# A job can name the repository itself.
+mkdir "$tmp/split"
+echo '{}' > "$tmp/split/s.json"
+echo '{}' > "$tmp/split/t.json"
+echo t.json > "$tmp/split/.gitignore"
+git init -q --bare "$tmp/split.git"
+for files_input in "" "*.json"; do
+  got=$(
+    export GIT_DIR="$tmp/split.git" GIT_WORK_TREE="$tmp/split" GITHUB_WORKSPACE="$tmp/split"
+    cd "$tmp/split" && git add s.json && list_files "$files_input" python3 && printf '%s|' "${files[@]}"
+  )
+  [[ "$got" == "s.json|" ]] || fail "GIT_DIR set by the job, files '$files_input': got [$got]"
+done
+
+# A listing that fails is an error, not an empty pass.
+echo junk > "$sparse/.git/index"
+(cd "$sparse" && list_files "" python3 2> /dev/null) && fail "a failing git ls-files passed"
+(cd "$sparse" && list_files "*.json" false 2> /dev/null) && fail "a failing glob expansion passed"
+
+# Python gets the full path of git: on Windows it looks for a bare name in the current directory
+# first.
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\necho "$4" > "%s/git-path"\n' "$tmp" > "$tmp/showgit"
+chmod +x "$tmp/showgit"
+(cd "$repo" && list_files "*.json" "$tmp/showgit")
+[[ "$(cat "$tmp/git-path")" == "$(type -P git)" ]] || fail "Python got git as [$(cat "$tmp/git-path")]"
+# Without git, no file of the repository stands in for it. bash 3.2 would remember where git was.
+mkdir "$tmp/nogit"
+touch "$tmp/nogit/.exe"
+for tool in bash env mktemp rm; do ln -s "$(type -P "$tool")" "$tmp/nogit/$tool"; done
+(cd "$tmp/nogit" && hash -r && PATH="$tmp/nogit" list_files "*.json" "$tmp/showgit")
+[[ -z "$(cat "$tmp/git-path")" ]] || fail "without git, Python got [$(cat "$tmp/git-path")]"
+
 # A file named `-` is passed as `./-`, or jsonvet reads standard input instead.
 mkdir "$tmp/dash"
 echo '{}' > "$tmp/dash/-"
@@ -132,8 +321,10 @@ write_sarif "$tmp/jsonvet" python3 "$tmp/out.sarif" -- a.json 2>/dev/null && fai
 fake 'echo "unknown rule" >&2; exit 2'
 out=$(write_sarif "$tmp/jsonvet" python3 "$tmp/out.sarif" -- a.json 2>&1) && fail "a usage error passed"
 [[ "$out" == *"args input"* && "$out" != *"needs jsonvet 3.0.0"* ]] || fail "a usage error blamed the version: [$out]"
-write_sarif "$tmp/jsonvet" python3 "$tmp/no/such/dir/out.sarif" -- a.json 2>/dev/null && fail "an unwritable path passed"
+out=$(write_sarif "$tmp/jsonvet" python3 "$tmp/Cargo.toml/out.sarif" -- a.json 2>&1) && fail "an unwritable path passed"
+[[ "$out" == *"cannot write the sarif file"* && "$out" != *"needs jsonvet 3.0.0"* ]] || fail "an unwritable path blamed the version: [$out]"
 fake 'echo "{\"version\": \"2.1.0\", \"runs\": []}"'
+write_sarif "$tmp/jsonvet" python3 "$tmp/no/such/dir/out.sarif" -- a.json 2>/dev/null || fail "a missing SARIF folder was not made"
 (cd "$tmp/evil" && write_sarif "$tmp/jsonvet" python3 "$tmp/out.sarif" -- a.json 2>/dev/null) || fail "SARIF check ran the repository's json.py"
 
 # The wheel's attestation: checked with gh from 3.1.0 on, unless verify is false.

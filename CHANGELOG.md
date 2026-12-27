@@ -106,6 +106,22 @@ breaking public contract.
   name. A run downloads at most 32, the cache drops entries not downloaded for four weeks, `:443`
   matches a prefix without a port, `..;`, `%25` and `%00` never match, and a path-relative
   redirect is refused as such ([Remote schemas](docs/usage.md#remote-schemas)).
+- GitHub Action: a glob in `files` that also matches a file in a submodule or outside the
+  checkout still skips the files git ignores. One such file turned the check off for the whole
+  step, so `node_modules` was checked. When git cannot say what it ignores, the step warns.
+- GitHub Action: a job with `container:`, where another user owns the checkout, works. git refused
+  the checkout with "detected dubious ownership", so the default `files` failed and a glob matched
+  ignored files. The step trusts the workspace folder for its own git calls only. This needs git
+  2.38 or later, or Ubuntu 22.04's git; with an older one the step names the reason.
+- GitHub Action: the default `files` leaves out the files a sparse checkout did not write. They
+  failed the step with "no such file".
+- GitHub Action: when git cannot list the files, the step fails with exit code 2. It passed with
+  nothing checked.
+- GitHub Action: the default `files` needs the workspace to have its own checkout. In a workspace
+  that is a folder of a larger repository, the step now fails with exit code 2, and a glob in
+  `files` works but no longer skips ignored files.
+- GitHub Action: `sarif` creates the folder of its path. A missing one failed with "the sarif input
+  needs jsonvet 3.0.0 or later".
 
 ### Security
 
@@ -113,6 +129,10 @@ breaking public contract.
   `release.yml` for the release tag: archives, wheels, VS Code packages, the SBOM and
   `SHA256SUMS`, and the archives and wheels against their SBOM attestation too. Before, only
   the archives and wheels were checked, against provenance only and not against the tag.
+- GitHub Action: on Windows, a glob in `files` no longer runs a `git.exe` at the top of the
+  checked-out repository. The step's git calls no longer run the repository's
+  `core.fsmonitor` command. In a workspace without a `.git`, such as an unpacked tarball, they no
+  longer take files that a pull request lays out like a `.git` folder for the repository.
 
 - The language server marks each quick fix as preferred and names the diagnostics it fixes, so
   VS Code's Auto Fix (`Shift+Alt+.`) applies it ([VS Code](editors/vscode/README.md#formatting)).

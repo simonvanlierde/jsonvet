@@ -396,6 +396,15 @@ jobs:
           # A tracked symlink to a file that does not exist: checking it would fail.
           target=$(printf 'missing.json' | git hash-object -w --stdin)
           git update-index --add --cacheinfo "120000,$target,link.json"
+          # A glob skips this one, so the SARIF check below fails if git's answer goes missing. On
+          # Windows it does when Python runs this git.exe, which knows no git command, as it does
+          # when it looks for a bare `git`: the current directory comes before PATH.
+          mkdir ignored
+          echo ignored > .gitignore
+          printf '{"a": 1, "a": 2}\n' > ignored/dup.json
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp /c/Windows/System32/whoami.exe git.exe
+          fi
       - name: The default list passes (dup.json is untracked, link.json a symlink)
         # $/ is GitHub's self-repository syntax: actionlint flags it, zizmor's
         # self-repository audit wants it over ./

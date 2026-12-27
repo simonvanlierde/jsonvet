@@ -42,27 +42,60 @@ resolve_spec() {
   fi
 }
 
-# Fills `files` with what to check. Arguments: the `files` input, the Python that expands globs.
-list_files() {
-  local input="$1" python="$2" file line
-  files=()
-  if [[ -n "$input" ]]; then
-    # Word splitting is the point: the input is a space-separated list. Python expands the globs,
-    # since bash 3.2 has no globstar. A pattern that matches nothing stays as it is, so jsonvet
-    # reports it as unreadable rather than checking nothing. A file two patterns match is checked
-    # once. Wildcards skip symlinks, like the default list: glob.glob follows them, so a link
-    # `loop -> .` repeats the tree under `**` and `out -> /` leaves the repository. Wildcards also
-    # skip what git ignores, such as node_modules, as jsonvet does for a folder.
-    set -f
-    # shellcheck disable=SC2206
-    local words=($input)
-    set +f
-    # jsonvet reads a file named `-` as standard input, so it gets a `./`.
-    while IFS= read -r -d '' file; do
-      [[ "$file" == - ]] && file=./-
-      files+=("$file")
-    done < <(
-      "$python" -I -c '
+# Sets up this script's git calls: `git_options` for all of them, and a `git` that passes them.
+# Call it in a subshell, so that nothing else trusts the folder.
+prepare_git() {
+  local workspace reason
+  # git runs core.fsmonitor as a command when it reads the index.
+  git_options=(-c core.fsmonitor=false)
+  git() { command git "${git_options[@]}" "$@"; }
+  [[ -n "$GITHUB_WORKSPACE" ]] || return 0
+  if [[ ! -e "$GITHUB_WORKSPACE/.git" ]]; then
+    # git would take a workspace laid out like a .git folder, which a pull request can commit, for
+    # the repository. Naming the .git that is not there stops the search, unless the job itself
+    # says where the repository is.
+    [[ -n "$GIT_DIR" ]] || git_options+=("--git-dir=$GITHUB_WORKSPACE/.git")
+  elif ! reason=$(git rev-parse 2>&1) && [[ "$reason" == *safe.directory* ]]; then
+    # In a container job another user can own the checkout, and git then refuses it with advice to
+    # set safe.directory. Trust the workspace, the folder the job checked out to: a pull request
+    # cannot commit its .git.
+    workspace=$(cd "$GITHUB_WORKSPACE" && pwd -P) || return
+    git_options+=(-c "safe.directory=$workspace")
+    # In a partial clone, reading a missing object fetches it with commands the repository's
+    # settings can name, such as core.sshCommand. No allowed protocol means no fetch.
+    export GIT_ALLOW_PROTOCOL=
+    if ! reason=$(git rev-parse 2>&1) && [[ "$reason" == *safe.directory* ]]; then
+      echo "::warning title=jsonvet action::another user owns the checkout, and $(git version) is too old for this step to trust it: that needs git 2.38 or later" >&2
+    fi
+  fi
+}
+
+# Prints the index entries of the default list, each with its `ls-files -t` tag and ending in NUL:
+# the same file names as the pre-commit hook's `files` pattern. A pathspec `*` also matches `/`, so
+# `*.json` finds files at any depth.
+tracked_files() (
+  prepare_git
+  git ls-files -z -s -t -- '*.json' '*.jsonc' '*.json5' '*.geojson' \
+    '*.jsonld' '*.hujson' '*.jwcc' '*.code-workspace' '*.code-snippets' \
+    '*.webmanifest' '*.jsonl' '*.ndjson' '.babelrc' '*/.babelrc'
+)
+
+# Prints the files that paths and globs name, each ending in NUL. Arguments: the Python, then the
+# paths and globs. Python expands the globs, since bash 3.2 has no globstar. A pattern that matches
+# nothing stays as it is, so jsonvet reports it as unreadable rather than checking nothing. A file
+# two patterns match is checked once. Wildcards skip symlinks, like the default list: glob.glob
+# follows them, so a link `loop -> .` repeats the tree under `**` and `out -> /` leaves the
+# repository. Wildcards also skip what git ignores, such as node_modules, as jsonvet does for a
+# folder.
+expand_globs() (
+  python="$1"
+  shift
+  prepare_git
+  # The full path: on Windows, Python looks for a bare `git` in the current directory first, where
+  # the checked-out repository can hold a git.exe.
+  git=$(type -P git)
+  [[ -n "$git" && -f "$git.exe" ]] && git="$git.exe"
+  "$python" -I -c '
 import glob, os, subprocess, sys
 from fnmatch import fnmatch
 
@@ -95,19 +128,49 @@ def expand(done, parts):
         elif fnmatch(entry.name, head) and (not rest or entry.is_dir()):
             yield from expand(done + [entry.name], rest)
 
-def ignored(paths):
-    # Outside a git work tree, or without git, nothing is ignored. Exit 1 means none is ignored.
-    # shortcut: a path outside the work tree fails the whole call (exit 128), so that run filters
-    # nothing; call git per pattern if that matters.
+def run_git(*args, stdin=b"", codes=(0,)):
     try:
-        done = subprocess.run(["git", "check-ignore", "-z", "--stdin"], capture_output=True,
-                              input=b"".join(os.fsencode(p) + b"\0" for p in paths))
-    except OSError:
-        return set()
-    return set(done.stdout.split(b"\0")) if done.returncode in (0, 1) else set()
+        done = subprocess.run([*git, *args], input=stdin, capture_output=True)
+        code, reason, output = done.returncode, os.fsdecode(done.stderr), done.stdout
+    except OSError as error:
+        code, reason, output = None, str(error), None
+    # Outside a git work tree nothing is ignored, and that is no problem to report. A fetch this
+    # script blocks leaves out a .gitignore, though git succeeds.
+    if code not in codes and "not a git repository" not in reason or "not allowed" in reason:
+        print("::warning title=jsonvet action::globs in the files input may match files git "
+              f"ignores: git {args[0]} said:", *reason.split(), file=sys.stderr)
+    return output if code in codes else None
 
+def ignored(paths):
+    top = run_git("rev-parse", "--show-toplevel") if git[0] and paths else None
+    if top is None:
+        return set()
+    top = os.path.join(os.path.realpath(os.fsdecode(top.rstrip(b"\r\n"))), "")
+    index = run_git("ls-files", "-z", "-s", "--full-name", "--", ":(top)")
+    if index is None:
+        return set()
+    # One path outside the work tree or in a submodule makes check-ignore refuse them all, so
+    # those are not asked about and count as not ignored.
+    submodules = tuple(os.fsdecode(entry.split(b"\t", 1)[1]) + "/"
+                       for entry in index.split(b"\0") if entry.startswith(b"160000 "))
+    asked = {}
+    for path in paths:
+        folder, name = os.path.split(path)
+        full = os.path.join(os.path.realpath(folder or "."), name)
+        inside = full[len(top):].replace(os.sep, "/")
+        if full.startswith(top) and not inside.startswith(submodules):
+            # With the :(top) prefix, a name that itself starts with a colon is only a name.
+            asked[path] = os.fsencode(":(top)" + inside)
+    # Exit 1 means none is ignored.
+    found = run_git("check-ignore", "-z", "--stdin", codes=(0, 1),
+                    stdin=b"".join(spec + b"\0" for spec in asked.values()))
+    found = set((found or b"").split(b"\0"))
+    return {path for path, spec in asked.items() if spec in found}
+
+split = sys.argv.index("--")
+git = sys.argv[1:split]
 matches = []
-for pattern in sys.argv[1:]:
+for pattern in sys.argv[split + 1:]:
     # Wildcards match files only: jsonvet cannot check a folder.
     matches.append((pattern, [p for p in sorted(expand([], pattern.replace(os.sep, "/").split("/")))
                               if not (glob.has_magic(pattern) and os.path.isdir(p))]))
@@ -115,30 +178,52 @@ skip = ignored([p for pattern, matched in matches if glob.has_magic(pattern) for
 seen = set()
 for pattern, matched in matches:
     # A name given in full is checked even when git ignores it.
-    matched = [p for p in matched if not (glob.has_magic(pattern) and os.fsencode(p) in skip)]
+    matched = [p for p in matched if not (glob.has_magic(pattern) and p in skip)]
     for path in matched or [pattern]:
         if path not in seen:
             seen.add(path)
             sys.stdout.buffer.write(os.fsencode(path.replace(os.sep, "/")) + b"\0")
-' "${words[@]}"
-    )
-  else
-    # The same file names as the pre-commit hook's `files` pattern. A pathspec `*` also matches
-    # `/`, so `*.json` finds files at any depth. Only regular files: pre-commit's `types: [text]`
-    # skips symlinks (mode 120000) and submodules (160000).
-    if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
-      error "the default file list needs a git checkout in the working directory: run actions/checkout first, or set the files input"
-      return 2
+' "$git" "${git_options[@]}" -- "$@"
+)
+
+# Fills `files` with what to check. Arguments: the `files` input, the Python that expands globs.
+list_files() {
+  local input="$1" python="$2" file line list temp status=0
+  files=()
+  # A file, not a pipe: bash loses the exit status of a process substitution.
+  temp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+  list=$(mktemp "${temp//\\//}/jsonvet-files.XXXXXX") || return 2
+  if [[ -n "$input" ]]; then
+    # Word splitting is the point: the input is a space-separated list.
+    set -f
+    # shellcheck disable=SC2206
+    local words=($input)
+    set +f
+    if expand_globs "$python" "${words[@]}" > "$list"; then
+      # jsonvet reads a file named `-` as standard input, so it gets a `./`.
+      while IFS= read -r -d '' file; do
+        [[ "$file" == - ]] && file=./-
+        files+=("$file")
+      done < "$list"
+    else
+      error "could not expand the files input, as the error above says"
+      status=2
     fi
+  elif tracked_files > "$list"; then
+    # Only regular files: pre-commit's `types: [text]` skips symlinks (mode 120000) and submodules
+    # (160000). A file that a sparse checkout left out (tag S) is not on disk. jsonvet reports any
+    # other missing file.
     while IFS= read -r -d '' line; do
-      [[ "$line" == 100* ]] || continue
-      files+=("${line#*$'\t'}")
-    done < <(
-      git ls-files -z -s -- '*.json' '*.jsonc' '*.json5' '*.geojson' \
-        '*.jsonld' '*.hujson' '*.jwcc' '*.code-workspace' '*.code-snippets' \
-        '*.webmanifest' '*.jsonl' '*.ndjson' '.babelrc' '*/.babelrc'
-    )
+      file="${line#*$'\t'}"
+      [[ "$line" == ?" 100"* ]] || continue
+      [[ "$line" == S* && ! -e "$file" ]] || files+=("$file")
+    done < "$list"
+  else
+    error "git could not list the tracked files, as its error above says. The default file list needs the workspace to have its own git checkout, not one in a folder above it: run actions/checkout first, or set the files input, which works without one"
+    status=2
   fi
+  rm -f "$list"
+  return "$status"
 }
 
 # Checks the build provenance attestation of a downloaded jsonvet wheel: it must come from this
@@ -184,6 +269,10 @@ write_sarif() {
   local jsonvet="$1" python="$2" sarif="$3"
   shift 3
   local status=0
+  if ! mkdir -p -- "$(dirname -- "$sarif")" || ! : > "$sarif"; then
+    error "cannot write the sarif file $sarif, as the error above says"
+    return 2
+  fi
   "$jsonvet" "$@" > "$sarif" || status=$?
   if [[ $status -gt 1 ]] || ! "$python" -I -c '
 import json, sys
@@ -197,7 +286,7 @@ except (OSError, ValueError, AttributeError):
     elif [[ $status -eq 2 ]]; then
       error "jsonvet did not write SARIF to $sarif (exit 2): check the args input and jsonvet.toml, as its error above says"
     else
-      error "jsonvet did not write SARIF to $sarif (exit $status); the sarif input needs jsonvet 3.0.0 or later"
+      error "jsonvet did not write SARIF to $sarif (exit $status); the sarif input needs jsonvet 3.0.0 or later, and no -- in the args input"
     fi
     return 2
   fi
