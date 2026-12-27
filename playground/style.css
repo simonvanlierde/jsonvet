@@ -274,7 +274,12 @@ kbd { padding: 0 4px; font-size: .8em; border: 1px solid var(--rule-strong); bor
   .gutter div::before { width: 2.6ch; }
 }
 @media (forced-colors: active) {
-  :root { --pen: Highlight; --ink: CanvasText; --faint: CanvasText; --dim: GrayText; --rule: GrayText; --active: Canvas; }
+  /* Doubled to outrank the dark theme's selectors. */
+  :root:root { --pen: Highlight; --ink: CanvasText; --faint: CanvasText; --dim: GrayText; --rule: GrayText; --active: Canvas; }
+  /* Forced text gets an opaque ground, which would cover the marks in the layer behind it. */
+  textarea { forced-color-adjust: none; scrollbar-color: auto; }
+  textarea::selection { background: Highlight; color: HighlightText; }
+  .shape::before { forced-color-adjust: none; }
   .stages button[aria-checked="true"] { border-bottom: 2px solid CanvasText; }
   .tabs button[aria-selected="true"] { border-bottom: 2px solid CanvasText; }
   .margin .note { background: Canvas; }

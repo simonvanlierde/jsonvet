@@ -63,6 +63,8 @@ const MAX_ITEMS = 200;
 const MAX_ROWS = 5000;
 // Above this many characters a check waits for a pause in typing and checks only the chosen dialect.
 const BIG = 200_000;
+// So does one after a check that took longer than this many ms, or each key would wait for it.
+const SLOW = 50;
 // Past this many notes, or when they would stack past the end of the text, the margin gives way to
 // a numbered list under the proof.
 const MAX_NOTES = 30;
@@ -322,11 +324,13 @@ const lineHeight = () => parseFloat(getComputedStyle(input).lineHeight);
 
 let checkFrame;
 let checkTimer;
+// How long the last check and redraw took. Thousands of problems make it slow in a text under BIG.
+let runMs = 0;
 function schedule() {
   if (!loaded) return;
   cancelAnimationFrame(checkFrame);
   clearTimeout(checkTimer);
-  if (input.value.length > BIG) checkTimer = setTimeout(run, 300);
+  if (input.value.length > BIG || runMs > SLOW) checkTimer = setTimeout(run, 300);
   else checkFrame = requestAnimationFrame(run);
 }
 
@@ -471,8 +475,9 @@ function run() {
   $("took").hidden = false;
   mark(dialect, problems, empty);
   fixState();
-  others(text, big || text.length > BIG);
   layout();
+  runMs = performance.now() - t0;
+  others(text, big || text.length > BIG);
 }
 
 // A rule can flag text that parses.
@@ -727,17 +732,43 @@ input.addEventListener("keydown", (e) => {
 });
 // Fix and Format replace the text through the editing commands, so Ctrl+Z undoes them, and the
 // input event they raise re-runs the check.
+let before;
 function replaceText(text) {
-  const caret = input.selectionStart;
+  const old = input.value;
+  const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = input;
   input.focus({ preventScroll: true });
-  input.select();
-  if (!document.execCommand("insertText", false, text)) {
+  // A last newline both texts have stays out of it: Chrome's redo empties the editor otherwise, and
+  // Safari's `insertHTML` drops it.
+  const kept = old.endsWith("\n") && text.endsWith("\n") ? 1 : 0;
+  const part = text.slice(0, text.length - kept);
+  const insert = (command, value) => {
+    input.setSelectionRange(0, old.length - kept);
+    return document.execCommand(command, false, value);
+  };
+  // `insertText` takes time quadratic in the lines in Chrome and Safari: 15 s for 4,000. `insertHTML`
+  // does not. With `&` and `<` escaped, the HTML is one piece of text. The second try gives Safari
+  // the newline it drops. Firefox refuses `insertHTML` here, and HTML cannot hold a NUL.
+  const html = part.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+  const inserted = [html, `${html}\n`].some((h) => {
+    if (!insert("insertHTML", h)) return false;
+    if (input.value === text) return true;
+    // An unchanged text may have no step to undo, and this would then undo the visitor's own edit.
+    if (input.value !== old) document.execCommand("undo");
+    return false;
+  });
+  if (!inserted && !insert("insertText", part)) {
     input.value = text;
     input.dispatchEvent(new Event("input"));
   }
-  input.setSelectionRange(Math.min(caret, text.length), Math.min(caret, text.length));
+  before = { text: old, start, end, direction };
+  input.setSelectionRange(Math.min(start, text.length), Math.min(start, text.length));
   sync();
 }
+// Undo selects what was replaced, which is the whole text: put the visitor's selection back.
+input.addEventListener("input", (e) => {
+  if (e.inputType === "historyUndo" && input.value === before?.text)
+    input.setSelectionRange(before.start, before.end, before.direction);
+});
 
 // What an action did, with its time beside the verdict, under the proof, and for screen readers.
 function report(verb, ms, message) {
